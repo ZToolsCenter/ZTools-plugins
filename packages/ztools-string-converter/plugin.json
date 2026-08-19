@@ -1,0 +1,28 @@
+{
+  "name": "ztools-string-converter",
+  "title": "字符串格式转换器",
+  "description": "粘贴多行/逗号/分号/正则/双引号/单引号/制表符/空格分隔的文本，自动识别并一键转换为各种格式",
+  "version": "1.5.2",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "string-converter",
+      "explain": "字符串格式转换",
+      "cmds": [
+        "字符串转换",
+        "格式转换",
+        "多行转逗号",
+        "双引号数组",
+        "单引号数组",
+        {
+          "type": "over",
+          "label": "转换为多种格式",
+          "minLength": 2,
+          "maxLength": 10000
+        }
+      ]
+    }
+  ]
+}
