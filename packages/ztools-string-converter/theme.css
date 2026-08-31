@@ -1,0 +1,44 @@
+/* ZTools String Converter Theme — modern card UI */
+:root {
+  --accent: #4A90D9;
+  --accent-2: #6B73FF;
+  --accent-soft: rgba(74,144,217,.10);
+  --success: #22a55b;
+  --bg: #f4f6fb;
+  --bg-soft: #eaeef6;
+  --card: #ffffff;
+  --border: #e5e9f2;
+  --border-strong: #d2d8e6;
+  --text: #171a24;
+  --text-muted: #5b616f;
+  --text-faint: #9aa0ae;
+  --code-bg: #eef1f7;
+  --success-bg: #e8f7ef;
+  --ring: rgba(74,144,217,.16);
+  --shadow-sm: 0 1px 2px rgba(16,24,40,.05);
+  --shadow: 0 1px 3px rgba(16,24,40,.07), 0 1px 2px rgba(16,24,40,.05);
+  --shadow-hover: 0 10px 24px rgba(74,144,217,.18);
+  --radius: 16px;
+  --radius-md: 12px;
+  --radius-sm: 9px;
+  --transition: 160ms cubic-bezier(.4,0,.2,1);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12131a;
+    --bg-soft: #1a1b24;
+    --card: #1d1f29;
+    --border: #2b2e3a;
+    --border-strong: #3a3d4d;
+    --text: #f1f2f6;
+    --text-muted: #a6abb8;
+    --text-faint: #71758a;
+    --code-bg: #171820;
+    --success-bg: rgba(52,168,83,.16);
+    --accent-soft: rgba(74,144,217,.18);
+    --shadow-sm: 0 1px 2px rgba(0,0,0,.32);
+    --shadow: 0 1px 3px rgba(0,0,0,.35), 0 1px 2px rgba(0,0,0,.28);
+    --shadow-hover: 0 10px 24px rgba(0,0,0,.45);
+    --ring: rgba(74,144,217,.26);
+  }
+}
