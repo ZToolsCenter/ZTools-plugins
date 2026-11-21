@@ -42,3 +42,9 @@ next-env.d.ts
 
 # OS
 Thumbs.db
+
+# ZTools 插件开发归档（历史快照与遗留资产，不入库）
+packages/dev-archive/
+
+# 构建产物不入库
+*.zpx
