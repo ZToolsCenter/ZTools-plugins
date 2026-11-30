@@ -1,6 +1,6 @@
 {
   "name": "colors",
-  "version": "1.1.0",
+  "version": "1.5.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,7 +12,8 @@
     "lint": "oxlint",
     "lint:fix": "oxlint --fix",
     "preview": "vite preview",
-    "release": "npm run check-all && ztools release",
+    "publish": "npm run check-all && ztools publish",
+    "release": "node scripts/release.js",
     "type-check": "vue-tsc --build --noEmit"
   },
   "dependencies": {
@@ -21,7 +22,8 @@
     "colord": "^2.9.3",
     "pinia": "^3.0.4",
     "tailwindcss": "^4.2.2",
-    "vue": "3.5.33"
+    "vue": "3.5.33",
+    "vue-router": "^5.0.6"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.2.2",

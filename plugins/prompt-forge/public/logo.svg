@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="48" y1="32" x2="464" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4338CA"/>
+      <stop offset="0.52" stop-color="#6D3DF2"/>
+      <stop offset="1" stop-color="#9333EA"/>
+    </linearGradient>
+    <radialGradient id="light" cx="0" cy="0" r="1" gradientTransform="translate(394 104) rotate(128) scale(330)">
+      <stop stop-color="#C4B5FD" stop-opacity="0.34"/>
+      <stop offset="1" stop-color="#C4B5FD" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="metal" x1="122" y1="100" x2="370" y2="232" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.48" stop-color="#F1F5F9"/>
+      <stop offset="1" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="handle" x1="226" y1="204" x2="290" y2="424" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FFFFFF"/>
+      <stop offset="0.58" stop-color="#F1F5F9"/>
+      <stop offset="1" stop-color="#CBD5E1"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="350" y1="250" x2="404" y2="312" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FEF3C7"/>
+      <stop offset="0.45" stop-color="#FCD34D"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <filter id="hammerShadow" x="20" y="20" width="460" height="460" filterUnits="userSpaceOnUse">
+      <feDropShadow dx="0" dy="14" stdDeviation="13" flood-color="#2E1065" flood-opacity="0.34"/>
+    </filter>
+    <filter id="sparkGlow" x="310" y="210" width="130" height="140" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="rounded">
+      <rect width="512" height="512" rx="116"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#rounded)">
+    <rect width="512" height="512" fill="url(#bg)"/>
+    <rect width="512" height="512" fill="url(#light)"/>
+    <circle cx="54" cy="454" r="190" fill="#312E81" opacity="0.13"/>
+    <path d="M384 0C430 92 476 128 512 142V0H384Z" fill="#FFFFFF" opacity="0.055"/>
+  </g>
+
+  <g transform="rotate(-42 256 256)" filter="url(#hammerShadow)">
+    <rect x="226" y="184" width="60" height="248" rx="29" fill="url(#handle)"/>
+    <rect x="237" y="213" width="10" height="176" rx="5" fill="#FFFFFF" opacity="0.48"/>
+    <rect x="105" y="100" width="290" height="128" rx="42" fill="url(#metal)"/>
+    <rect x="132" y="119" width="220" height="22" rx="11" fill="#FFFFFF" opacity="0.7"/>
+    <path d="M113 184C119 208 137 220 163 220H337C363 220 382 207 388 184C339 199 168 201 113 184Z" fill="#94A3B8" opacity="0.24"/>
+  </g>
+
+  <g filter="url(#sparkGlow)">
+    <path d="M374 238C380 261 390 271 414 278C390 285 380 295 374 318C367 295 357 285 334 278C357 271 367 261 374 238Z" fill="url(#spark)"/>
+    <circle cx="413" cy="229" r="9" fill="#FDE68A"/>
+    <circle cx="326" cy="330" r="7" fill="#FBBF24"/>
+  </g>
+</svg>

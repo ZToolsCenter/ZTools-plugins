@@ -1,12 +1,31 @@
 #!/usr/bin/env node
 import { Octokit } from '@octokit/rest';
-import { existsSync, mkdirSync, createWriteStream, readdirSync, unlinkSync, readFileSync } from 'fs';
+import { existsSync, mkdirSync, createWriteStream, readdirSync, unlinkSync } from 'fs';
 import { join, extname } from 'path';
 import { get } from 'https';
 import { execSync } from 'child_process';
 
 const RELEASE_DIR = 'release';
+const PREVIOUS_MANIFEST_FILE = 'plugins.previous.json';
 const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
+const DOWNLOAD_MAX_ATTEMPTS = 5;
+const DOWNLOAD_RETRY_DELAY_MS = 2000;
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function removeFileIfExists(filePath) {
+  if (!existsSync(filePath)) {
+    return;
+  }
+
+  try {
+    unlinkSync(filePath);
+  } catch (error) {
+    console.warn(`删除未完成文件失败: ${filePath} - ${error.message}`);
+  }
+}
 
 /**
  * 比较两个版本号
@@ -59,12 +78,23 @@ async function downloadFile(url, destPath) {
   return new Promise((resolve, reject) => {
     get(url, (response) => {
       if (response.statusCode === 302 || response.statusCode === 301) {
-        // 处理重定向
-        downloadFile(response.headers.location, destPath).then(resolve).catch(reject);
+        // Consume the redirect response so its HTTPS socket can be released.
+        const redirectUrl = response.headers.location;
+        response.resume();
+
+        if (!redirectUrl) {
+          reject(new Error('下载失败: 重定向响应缺少 Location'));
+          return;
+        }
+
+        downloadFile(redirectUrl, destPath).then(resolve).catch(reject);
         return;
       }
 
       if (response.statusCode !== 200) {
+        // Drain the response before retrying so failed requests do not leave
+        // an active socket waiting for the Node process to exit.
+        response.resume();
         reject(new Error(`下载失败: ${response.statusCode}`));
         return;
       }
@@ -80,6 +110,34 @@ async function downloadFile(url, destPath) {
       fileStream.on('error', reject);
     }).on('error', reject);
   });
+}
+
+/**
+ * 带重试的下载，避免 GitHub 临时 502 导致历史插件丢失
+ */
+async function downloadFileWithRetry(url, destPath, fileName) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= DOWNLOAD_MAX_ATTEMPTS; attempt++) {
+    try {
+      if (attempt > 1) {
+        console.log(`  重试 ${attempt}/${DOWNLOAD_MAX_ATTEMPTS}: ${fileName}`);
+      }
+
+      await downloadFile(url, destPath);
+      return;
+    } catch (error) {
+      lastError = error;
+      removeFileIfExists(destPath);
+
+      if (attempt < DOWNLOAD_MAX_ATTEMPTS) {
+        console.warn(`  第 ${attempt}/${DOWNLOAD_MAX_ATTEMPTS} 次下载失败: ${fileName} - ${error.message}，${DOWNLOAD_RETRY_DELAY_MS / 1000} 秒后重试...`);
+        await sleep(DOWNLOAD_RETRY_DELAY_MS);
+      }
+    }
+  }
+
+  throw new Error(`已重试 ${DOWNLOAD_MAX_ATTEMPTS} 次仍失败: ${lastError.message}`);
 }
 
 /**
@@ -176,6 +234,12 @@ async function main() {
     mkdirSync(RELEASE_DIR, { recursive: true });
   }
 
+  // 不允许将复用工作目录中的旧清单当作本次下载结果。
+  const previousManifestPath = join(RELEASE_DIR, PREVIOUS_MANIFEST_FILE);
+  if (existsSync(previousManifestPath)) {
+    unlinkSync(previousManifestPath);
+  }
+
   try {
     // 获取最新的release
     console.log('获取最新release...');
@@ -185,34 +249,17 @@ async function main() {
     });
 
     console.log(`找到最新release: ${latestRelease.tag_name}`);
-    console.log(`资产数量: ${latestRelease.assets.length}`);
+    const manifestAsset = latestRelease.assets.find(asset => asset.name === 'plugins.json');
 
-    if (latestRelease.assets.length === 0) {
-      console.log('最新release没有资产，跳过下载');
+    if (!manifestAsset) {
+      console.log('最新release没有 plugins.json，跳过历史 manifest 下载');
       return;
     }
 
-    // 下载所有资产
-    for (const asset of latestRelease.assets) {
-      const destPath = join(RELEASE_DIR, asset.name);
-
-      // 如果文件已存在（本次构建的新文件），跳过
-      if (existsSync(destPath)) {
-        console.log(`跳过已存在的文件: ${asset.name}`);
-        continue;
-      }
-
-      console.log(`下载: ${asset.name} (${(asset.size / 1024).toFixed(2)} KB)`);
-
-      try {
-        await downloadFile(asset.browser_download_url, destPath);
-        console.log(`✓ 下载完成: ${asset.name}`);
-      } catch (error) {
-        console.error(`✗ 下载失败: ${asset.name} - ${error.message}`);
-      }
-    }
-
-    console.log('\n✓ 所有历史资产下载完成');
+    const destPath = join(RELEASE_DIR, PREVIOUS_MANIFEST_FILE);
+    console.log(`下载历史 manifest: ${manifestAsset.name}`);
+    await downloadFileWithRetry(manifestAsset.browser_download_url, destPath, manifestAsset.name);
+    console.log(`✓ 历史 manifest 已保存到 ${destPath}`);
   } catch (error) {
     if (error.status === 404) {
       console.log('没有找到历史release，这可能是首次发布');

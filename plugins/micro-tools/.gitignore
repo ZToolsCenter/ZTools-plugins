@@ -1,0 +1,15 @@
+# macOS
+.DS_Store
+
+# Build / dependency artifacts (CLI ignores these on publish too)
+node_modules/
+dist/
+.env
+.env.*
+
+# Logs
+*.log
+
+# Small, pinned proxy runtime shipped with the plugin.
+!vendor/proxy/node_modules/
+!vendor/proxy/node_modules/**

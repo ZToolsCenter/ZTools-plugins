@@ -1,0 +1,37 @@
+{
+  "name": "color-helper",
+  "version": "1.1.0",
+  "description": "颜色助手",
+  "type": "module",
+  "packageManager": "pnpm@10.33.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest",
+    "test:run": "vitest run"
+  },
+  "dependencies": {
+    "@emotion/cache": "^11.14.0",
+    "@emotion/css": "^11.13.5",
+    "@emotion/react": "^11.11.1",
+    "@emotion/styled": "^11.11.0",
+    "@jaames/iro": "^5.5.2",
+    "@mui/icons-material": "^7.3.11",
+    "@mui/material": "^7.3.11",
+    "chroma-js": "^3.2.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
+  },
+  "devDependencies": {
+    "@types/chroma-js": "^3.1.2",
+    "@types/node": "^26.6.4",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "happy-dom": "^20.14.5",
+    "typescript": "^5.1.6",
+    "vite": "^8.3.2",
+    "vitest": "4.1.11"
+  }
+}
