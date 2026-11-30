@@ -1,0 +1,48 @@
+{
+  "main": "dist/index.html",
+  "preload": "preload/home.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "home",
+      "explain": "打开便签列表",
+      "cmds": [
+        "便签",
+        "悬浮便签",
+        "便签列表"
+      ]
+    },
+    {
+      "code": "new-note",
+      "explain": "新建悬浮便签",
+      "cmds": [
+        "新便签",
+        "普通便签"
+      ]
+    },
+    {
+      "code": "view-recent-note",
+      "explain": "打开最近创建的5个便签",
+      "cmds": [
+        "批量打开便签"
+      ]
+    }
+  ],
+  "pluginSetting": {
+    "height": 600
+  },
+  "platform": [
+    "win32",
+    "darwin",
+    "linux"
+  ],
+  "name": "sticky-note",
+  "description": "悬浮便签：✨固定悬浮任意位置，✨mardown语法，✨待办todo列表",
+  "author": "Zing",
+  "homepage": null,
+  "version": "1.0.16",
+  "title": "悬浮便签",
+  "development": {
+    "main": "http://127.0.0.1:15186/"
+  }
+}
