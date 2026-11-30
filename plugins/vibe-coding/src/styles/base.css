@@ -1,0 +1,120 @@
+/* 设计令牌、基础重置、版本拦截层与 Tooltip。 */
+:root {
+  font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  color: #17211b;
+  background: transparent;
+  font-synthesis: none;
+  --primary: var(--plugin-primary-color, #16845b);
+  --primary-strong: color-mix(in srgb, var(--primary) 82%, #000);
+  --primary-soft: color-mix(in srgb, var(--primary) 10%, transparent);
+  --message-user-bubble: color-mix(in srgb, var(--primary) 16%, transparent);
+  --surface-app: transparent;
+  --surface: rgba(255, 255, 255, 0.52);
+  --surface-sidebar: rgba(245, 248, 246, 0.48);
+  --surface-panel: rgba(255, 255, 255, 0.5);
+  --surface-raised: rgba(255, 255, 255, 0.68);
+  --surface-modal: #f7f9f8;
+  --surface-hover: rgba(70, 78, 74, 0.08);
+  --text: #17211b;
+  --muted: #68746d;
+  --faint: #929c96;
+  --border: rgba(30, 52, 41, 0.12);
+  --border-strong: rgba(30, 52, 41, 0.2);
+  --danger: #bd3b3b;
+  --warning: #a76713;
+  --tooltip-bg: #2c2c2e;
+  --shadow: 0 18px 55px rgba(21, 46, 33, 0.16);
+  --radius-control: 8px;
+  --radius-panel: 12px;
+  --radius-button: 18px;
+  --radius-composer: 22px;
+  --radius-dialog: 24px;
+  --radius-round: 999px;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color: #e8eee9;
+    --primary: var(--plugin-primary-color, #45c68d);
+    --primary-strong: color-mix(in srgb, var(--primary) 78%, #fff);
+    --primary-soft: color-mix(in srgb, var(--primary) 13%, transparent);
+    --surface-app: transparent;
+    --surface: rgba(24, 25, 32, 0.46);
+    --surface-sidebar: rgba(29, 34, 30, 0.5);
+    --surface-panel: rgba(35, 40, 36, 0.56);
+    --surface-raised: rgba(41, 47, 42, 0.7);
+    --surface-modal: #252b27;
+    --surface-hover: rgba(220, 230, 224, 0.1);
+    --text: #e8eee9;
+    --muted: #aab5ae;
+    --faint: #79837d;
+    --border: rgba(224, 240, 229, 0.11);
+    --border-strong: rgba(224, 240, 229, 0.2);
+    --danger: #f07a77;
+    --warning: #e8ad57;
+    --tooltip-bg: #43454a;
+    --shadow: 0 22px 65px rgba(0, 0, 0, 0.38);
+  }
+}
+
+* { box-sizing: border-box; }
+html, body, #app { width: 100%; height: 100%; margin: 0; background: transparent !important; background-color: transparent !important; }
+button, input, select, textarea { font: inherit; letter-spacing: 0; }
+button { color: inherit; }
+
+.ztools-version-gate {
+  position: fixed;
+  z-index: 9999;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  color: var(--text);
+  background: rgba(247, 249, 248, 0.96);
+  backdrop-filter: blur(12px);
+}
+.ztools-version-gate-card {
+  width: min(420px, 100%);
+  padding: 28px 30px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-dialog);
+  background: var(--surface-modal);
+  box-shadow: var(--shadow);
+  text-align: center;
+}
+.ztools-version-gate-card h1 { margin: 0; font-size: 20px; }
+.ztools-version-gate-card p { margin: 12px 0 0; color: var(--muted); font-size: 13px; line-height: 1.7; }
+
+@media (prefers-color-scheme: dark) {
+  .ztools-version-gate { background: rgba(20, 24, 21, 0.96); }
+}
+
+.zvc-tooltip {
+  position: fixed;
+  z-index: 1000;
+  width: max-content;
+  max-width: 50vw;
+  padding: 3px 7px;
+  color: #fff;
+  border-radius: 8px;
+  background: var(--tooltip-bg);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  font-size: 13px;
+  line-height: 20px;
+  white-space: pre-line;
+  overflow-wrap: break-word;
+  pointer-events: none;
+  animation: zvc-tooltip-in 150ms ease-in-out;
+}
+.zvc-tooltip[hidden] { display: none; }
+.zvc-tooltip[data-side='right'] { transform: translateY(-50%); }
+.zvc-tooltip[data-side='bottom'] { transform: translateX(-50%); }
+.zvc-tooltip[data-side='top'] { transform: translate(-50%, -100%); }
+
+@keyframes zvc-tooltip-in {
+  from { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zvc-tooltip { animation: none; }
+}

@@ -9,7 +9,7 @@ const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
-const pluginConfigPath = path.join(projectRoot, "public", "plugin.json");
+const pluginConfigPath = path.join(projectRoot, "src-ztools", "plugin.json");
 const pluginDevelopmentPath = path.dirname(pluginConfigPath);
 const pluginUrl = "http://127.0.0.1:15240";
 const settingsUrlFragment = process.env.ZTOOLS_E2E_APP_ROOT
@@ -233,13 +233,13 @@ test("运行中的 Session 支持排队、安全插话和停止后继续队列",
     );
     expect(imported).toMatchObject({
       success: true,
-      pluginName: "ztools-vibe-coding",
+      pluginName: "vibe-coding",
     });
     expect(
       await executeInContents(
         electronApp,
         settingsUrlFragment,
-        `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`,
+        `window.ztools.internal.installDevPlugin('vibe-coding')`,
       ),
     ).toMatchObject({ success: true });
     const pluginList = await executeInContents(
@@ -249,7 +249,7 @@ test("运行中的 Session 支持排队、安全插话和停止后继续队列",
     );
     const developmentPlugin = pluginList.find(
       (plugin) =>
-        plugin.name === "ztools-vibe-coding__dev" && plugin.isDevelopment,
+        plugin.name === "vibe-coding__dev" && plugin.isDevelopment,
     );
     expect(
       await executeInContents(

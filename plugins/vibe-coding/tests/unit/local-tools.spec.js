@@ -8,25 +8,25 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { createFileTools } = require('../../public/runtime/tools/file-tools.js')
-const { createProcessManager } = require('../../public/runtime/tools/process-manager.js')
-const { createSearchTools } = require('../../public/runtime/tools/search-tools.js')
+const { createFileTools } = require('../../src-ztools/preload/runtime/tools/file-tools.js')
+const { createProcessManager } = require('../../src-ztools/preload/runtime/tools/process-manager.js')
+const { createSearchTools } = require('../../src-ztools/preload/runtime/tools/search-tools.js')
 const {
   TOOL_MANIFEST,
   downloadAsset,
   resolveManagedAsset,
   resolvePlatformKey,
   validateArchiveEntries,
-} = require('../../public/runtime/tools/binary-manager.js')
+} = require('../../src-ztools/preload/runtime/tools/binary-manager.js')
 const {
   createShellInvocation,
   normalizePathEnvironment,
   resolveShellCommand,
-} = require('../../public/runtime/tools/shell-command.js')
-const { detectLineEnding } = require('../../public/runtime/tools/edit-diff.js')
+} = require('../../src-ztools/preload/runtime/tools/shell-command.js')
+const { detectLineEnding } = require('../../src-ztools/preload/runtime/tools/edit-diff.js')
 const {
   resolveRuntimeToolName,
-} = require('../../public/runtime/tools/shell-tool-name.js')
+} = require('../../src-ztools/preload/runtime/tools/shell-tool-name.js')
 
 test('read 按行读取且 edit 原子应用多个修改并保留 BOM 与 CRLF', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'zvc-file-tools-'))

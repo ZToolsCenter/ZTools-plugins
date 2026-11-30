@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createZToolsLaunchOptions, getZToolsSettingsUrlFragment } from './ztools-launch.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrl = getZToolsSettingsUrlFragment()
@@ -78,9 +78,9 @@ test('超过数据库单文档上限的会话通过 JSONL 切换并重载', asyn
     await expect.poll(() => readContentsText(electronApp, settingsUrl), { timeout: 15_000 }).toContain('开机自动启动')
 
     await executeInContents(electronApp, settingsUrl, `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`)
-    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`)
+    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('vibe-coding')`)
     const plugins = await executeInContents(electronApp, settingsUrl, 'window.ztools.internal.getAllPlugins()')
-    const developmentPlugin = plugins.find((plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment)
+    const developmentPlugin = plugins.find((plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment)
     await executeInContents(
       electronApp,
       settingsUrl,
@@ -117,7 +117,7 @@ test('超过数据库单文档上限的会话通过 JSONL 切换并重载', asyn
     expect(created.contentLength).toBe(700000)
     expect(created.indexBytes).toBeLessThan(10_000)
     expect(created.indexHasMessages).toBe(false)
-    expect(created.logPath).toContain(path.join('plugins-data', 'ztools-vibe-coding', 'sessions'))
+    expect(created.logPath).toContain(path.join('plugins-data', 'vibe-coding__dev', 'sessions'))
     expect((await fs.stat(created.logPath)).size).toBeGreaterThan(1024 * 1024)
 
     await executeInContents(electronApp, pluginUrl, 'location.reload()')

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { normalizeConversationMessages } = require('../../public/conversation-messages.js')
+const { normalizeConversationMessages } = require('../../src-ztools/preload/storage/conversation-messages.js')
 
 test('会话恢复时清除工具调用数组中的 null 和稀疏空位', () => {
   const sparse = []

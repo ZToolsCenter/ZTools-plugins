@@ -1,0 +1,154 @@
+/* 工具调用卡片、终端输出、文件读取与差异卡片。 */
+.tool-call-list { display: grid; gap: 5px; margin-top: 8px; }
+.tool-call { overflow: hidden; color: var(--muted); }
+.tool-call.is-error .tool-description, .tool-call.is-error .tool-icon { color: var(--danger); }
+.tool-call.is-cancelled { opacity: 0.72; }
+.tool-summary { position: relative; display: flex; align-items: center; width: 100%; height: 26px; min-width: 0; overflow: hidden; padding: 0; color: inherit; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.tool-name { font-size: 13px; }
+.tool-description { font-size: 13px; }
+.tool-status { flex: 0 0 auto; margin-left: 9px; color: var(--faint); font-size: 11px; }
+.tool-details { display: flex; max-height: 280px; overflow: auto; flex-direction: column; margin: 4px 0 4px 24px; border: 1px solid var(--border); border-radius: var(--radius-control); background: rgba(20, 27, 23, 0.04); }
+.tool-detail-section { display: grid; grid-template-columns: 42px minmax(0, 1fr); align-items: start; padding: 9px 11px; }
+.tool-detail-section + .tool-detail-section { border-top: 1px solid var(--border); }
+.tool-detail-label { position: sticky; top: 0; padding-top: 2px; color: var(--faint); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.tool-details pre { max-height: 190px; margin: 0; overflow: auto; color: var(--muted); background: transparent; font-size: 11px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; }
+.tool-details pre.is-error-output { color: var(--danger); }
+.shell-terminal {
+  overflow: hidden;
+  margin: 4px 0 4px 24px;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+}
+.shell-terminal-header {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 10px;
+  max-height: 150px;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+.shell-terminal-header.settled { border-bottom: 1px solid var(--border); }
+.shell-terminal-dot { width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--faint); }
+.shell-terminal-dot.done { background: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); }
+.shell-terminal-dot.error { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 14%, transparent); }
+.shell-terminal-dot.running { background: var(--warning); animation: shell-dot-pulse 1.3s ease-in-out infinite; }
+.shell-terminal-command {
+  min-width: 0;
+  margin: 0;
+  overflow-x: auto;
+  color: var(--text);
+  background: transparent;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  line-height: 20px;
+  white-space: pre;
+}
+.shell-terminal-exit {
+  min-height: 20px;
+  padding: 1px 7px;
+  color: var(--danger);
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-round);
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.shell-terminal-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0;
+  color: var(--muted);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.shell-terminal-copy:hover { color: var(--text); }
+.shell-terminal-output {
+  max-height: 240px;
+  min-height: 42px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px 13px 32px;
+  color: var(--muted);
+  background: transparent;
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: pre;
+}
+.shell-terminal-output.error { color: var(--danger); }
+.shell-terminal-empty { padding: 12px 14px 13px 32px; color: var(--faint); font-family: "SFMono-Regular", Consolas, monospace; font-size: 11px; }
+.file-card { 
+  position: relative;
+  overflow: hidden;
+  margin: 5px 0 5px 24px;
+  color: var(--text);
+  border-radius: var(--radius-panel);
+  background: color-mix(in srgb, var(--surface-raised) 72%, transparent);
+  font-family: "SFMono-Regular", Consolas, monospace;
+  font-size: 12px;
+  line-height: 21px;
+}
+.image-tool-card .image-gallery { padding: 10px 13px 13px; }
+.image-tool-card .image-attachment { width: min(320px, 100%); height: auto; aspect-ratio: 4 / 3; }
+.file-card-header { display: flex; align-items: center; gap: 12px; padding: 9px 13px; background: color-mix(in srgb, var(--surface-hover) 72%, transparent); }
+.file-card-path {
+  min-width: 0;
+  overflow: hidden;
+  flex: 1;
+  padding: 0;
+  color: var(--text);
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.file-card-count, .file-card-language { flex: 0 0 auto; color: var(--faint); font-size: 11px; }
+.file-card-copy { flex: 0 0 auto; padding: 0; color: var(--muted); border: 0; background: transparent; cursor: pointer; font-family: inherit; font-size: 11px; }
+.file-card-copy:hover, .file-card-expand:hover { color: var(--text); }
+.file-read-body, .file-diff-body { overflow-x: auto; overflow-y: hidden; padding: 10px 0; }
+.file-read-line { display: flex; min-width: max-content; min-height: 21px; white-space: pre; }
+.file-read-number { width: 48px; flex: 0 0 auto; padding-right: 13px; color: var(--faint); text-align: right; user-select: none; }
+.file-read-line code { padding-right: 14px; color: var(--text); font: inherit; }
+.file-card-expand { display: block; width: 100%; height: 21px; padding: 0 14px 0 48px; color: var(--faint); border: 0; background: transparent; cursor: pointer; font: inherit; text-align: left; white-space: nowrap; }
+.file-diff-card { padding-top: 1px; }
+.file-diff-copy { position: absolute; z-index: 1; top: 9px; right: 13px; }
+.file-diff-body { padding: 10px 13px 4px; }
+.file-diff-line { min-width: max-content; min-height: 21px; padding-right: 58px; white-space: pre; }
+.file-diff-line.is-path { color: var(--text); font-weight: 650; }
+.file-diff-line.is-gap { color: var(--faint); }
+.file-diff-line.is-del { color: #dd3b3b; }
+.file-diff-line.is-del::before { content: '- '; }
+.file-diff-line.is-add { color: #18a957; }
+.file-diff-line.is-add::before { content: '+ '; }
+.file-diff-footer { padding: 0 13px 10px; color: var(--faint); }
+.file-card .hljs-comment, .file-card .hljs-quote { color: #7f8a83; }
+.file-card .hljs-keyword, .file-card .hljs-selector-tag, .file-card .hljs-literal { color: #7257e7; }
+.file-card .hljs-string, .file-card .hljs-attr, .file-card .hljs-template-variable { color: #188d47; }
+.file-card .hljs-number, .file-card .hljs-symbol, .file-card .hljs-variable { color: #b25b18; }
+.file-card .hljs-title, .file-card .hljs-section, .file-card .hljs-name { color: #1679be; }
+@media (prefers-color-scheme: dark) {
+  .file-diff-line.is-del { color: #ff7b7b; }
+  .file-diff-line.is-add { color: #55d98a; }
+  .file-card .hljs-comment, .file-card .hljs-quote { color: #89958e; }
+  .file-card .hljs-keyword, .file-card .hljs-selector-tag, .file-card .hljs-literal { color: #b79cff; }
+  .file-card .hljs-string, .file-card .hljs-attr, .file-card .hljs-template-variable { color: #7bdc9c; }
+  .file-card .hljs-number, .file-card .hljs-symbol, .file-card .hljs-variable { color: #efb26b; }
+  .file-card .hljs-title, .file-card .hljs-section, .file-card .hljs-name { color: #75bdf2; }
+}
+@keyframes shell-dot-pulse { 0%, 100% { opacity: 0.45; } 50% { opacity: 1; } }
+.tool-actions { justify-content: flex-end; gap: 7px; padding: 7px 0 4px 24px; }
+.tool-actions button { min-height: 30px; font-size: 12px; }
+@keyframes activity-sweep { 0% { left: -240px; } 90%, 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .reasoning-block.is-running summary::after, .tool-call .tool-summary::after, .shell-terminal-dot.running { animation: none; } }

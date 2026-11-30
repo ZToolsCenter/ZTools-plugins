@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { addHostAiProvider } from './host-ai-fixture.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrlFragment = 'internal-plugins/setting/index.html'
@@ -122,11 +122,11 @@ test('Flymux gpt-5.6-sol 返回并显示真实思考内容', async ({}, testInfo
       settingsUrlFragment,
       `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`
     )
-    expect(imported).toMatchObject({ success: true, pluginName: 'ztools-vibe-coding' })
+    expect(imported).toMatchObject({ success: true, pluginName: 'vibe-coding' })
     const installed = await executeInContents(
       electronApp,
       settingsUrlFragment,
-      `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`
+      `window.ztools.internal.installDevPlugin('vibe-coding')`
     )
     expect(installed).toMatchObject({ success: true })
 
@@ -136,7 +136,7 @@ test('Flymux gpt-5.6-sol 返回并显示真实思考内容', async ({}, testInfo
       'window.ztools.internal.getAllPlugins()'
     )
     const developmentPlugin = pluginList.find(
-      (plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment
+      (plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment
     )
     const launchResult = await executeInContents(
       electronApp,

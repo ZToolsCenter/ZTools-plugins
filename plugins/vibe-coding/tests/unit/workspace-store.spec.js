@@ -6,7 +6,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { createWorkspaceStore } = require('../../public/workspace-store.js')
+const { createWorkspaceStore } = require('../../src-ztools/preload/storage/workspace-store.js')
 
 /**
  * 创建使用内存键值存储和临时根目录的工作区服务。

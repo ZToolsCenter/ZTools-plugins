@@ -11,7 +11,7 @@ const {
   TAIL_WINDOW_FILE_NAME,
   TAIL_WINDOW_MESSAGE_LIMIT,
   createConversationStore,
-} = require('../../public/conversation-store.js')
+} = require('../../src-ztools/preload/storage/conversation-store.js')
 
 /**
  * 创建满足 ZTools 同步数据库返回契约的内存数据库。

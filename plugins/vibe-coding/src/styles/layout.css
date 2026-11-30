@@ -1,0 +1,83 @@
+/* 应用外壳、侧栏骨架、顶栏与通用按钮。 */
+.app-shell {
+  --sidebar-width: 220px;
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 480px;
+  overflow: hidden;
+  background: transparent;
+  background-color: transparent !important;
+  backdrop-filter: blur(24px) saturate(135%);
+}
+
+.app-shell.sidebar-collapsed { grid-template-columns: 0 minmax(0, 1fr); }
+.app-shell.sidebar-resizing { cursor: col-resize; user-select: none; }
+.app-shell.sidebar-resizing * { cursor: col-resize !important; }
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  background: transparent;
+  background-color: transparent !important;
+  backdrop-filter: blur(22px) saturate(130%);
+  border-right: 1px solid var(--border);
+  transition: transform 160ms ease, opacity 160ms ease;
+}
+.sidebar-collapsed .sidebar { opacity: 0; pointer-events: none; transform: translateX(-16px); }
+.sidebar-resize-handle {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.topbar, .modal-header, .modal-footer, .composer-footer, .tool-summary, .tool-actions {
+  display: flex;
+  align-items: center;
+}
+
+.icon-button, .send-button {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  cursor: pointer;
+}
+.send-button { border-radius: var(--radius-round); }
+.icon-button, .send-button, .button-primary, .button-secondary, .new-conversation-button, .composer-tool-button, .project-item, .starter-grid button, .tool-summary {
+  transition: border-color 150ms ease, background-color 150ms ease, color 150ms ease;
+}
+.icon-button:hover { color: var(--text); background: var(--surface-hover); }
+
+.conversation-actions { display: flex; gap: 8px; padding: 12px 14px 14px; }
+.button-primary, .button-secondary, .composer-tool-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-button);
+  border: 1px solid transparent;
+  cursor: pointer;
+}
+.button-primary { color: #fff; background: var(--primary); }
+.button-primary:hover { background: color-mix(in srgb, var(--primary) 84%, #202522); }
+.button-primary:disabled { opacity: 0.45; cursor: default; }
+.button-secondary { color: var(--text); border-color: var(--border); background: var(--surface-panel); }
+.button-secondary:hover { border-color: var(--border-strong); background: var(--surface-hover); }
+.new-conversation-button { display: flex; height: 38px; flex: 1; align-items: center; justify-content: center; gap: 6px; padding: 0 14px; color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-panel); cursor: pointer; font-size: 14px; font-weight: 500; }
+.new-conversation-button:hover { border-color: var(--border-strong); background: var(--surface-hover); }

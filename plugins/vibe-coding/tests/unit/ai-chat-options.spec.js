@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { normalizeOptionalTemperature } = require('../../public/ai-chat-options.js')
+const { normalizeOptionalTemperature } = require('../../src-ztools/preload/ai-chat-options.js')
 
 test('未配置温度时不向宿主注入默认值', () => {
   assert.equal(normalizeOptionalTemperature(undefined), undefined)

@@ -1,0 +1,8 @@
+/* 窄窗口下的布局覆盖，必须最后加载。 */
+@media (max-width: 780px) {
+  .app-shell { grid-template-columns: 220px minmax(0, 1fr); }
+  .model-reasoning-trigger { max-width: min(220px, 40vw); }
+  .starter-grid { grid-template-columns: 1fr; }
+  .welcome-state { margin-top: 36px; }
+  .capability-popover { right: 10px; }
+}

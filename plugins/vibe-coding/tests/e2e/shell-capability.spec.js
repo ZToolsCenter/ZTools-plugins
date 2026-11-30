@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createZToolsLaunchOptions, getZToolsSettingsUrlFragment } from './ztools-launch.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrl = getZToolsSettingsUrlFragment()
@@ -119,11 +119,11 @@ test('Shell Executor 分组切换后能力弹窗仍正常绘制', async ({}, tes
       settingsUrl,
       `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`
     )
-    expect(imported).toMatchObject({ success: true, pluginName: 'ztools-vibe-coding' })
+    expect(imported).toMatchObject({ success: true, pluginName: 'vibe-coding' })
     const installed = await executeInContents(
       electronApp,
       settingsUrl,
-      `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`
+      `window.ztools.internal.installDevPlugin('vibe-coding')`
     )
     expect(installed).toMatchObject({ success: true })
 
@@ -133,7 +133,7 @@ test('Shell Executor 分组切换后能力弹窗仍正常绘制', async ({}, tes
       'window.ztools.internal.getAllPlugins()'
     )
     const developmentPlugin = pluginList.find(
-      (plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment
+      (plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment
     )
     expect(developmentPlugin?.path).toBe(pluginDevelopmentPath)
 

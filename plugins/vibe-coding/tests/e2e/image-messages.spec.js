@@ -7,7 +7,7 @@ import { addHostAiProvider } from './host-ai-fixture.js'
 import { createZToolsLaunchOptions, getZToolsSettingsUrlFragment } from './ztools-launch.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrl = getZToolsSettingsUrlFragment()
@@ -88,9 +88,9 @@ test('用户图片和 read 工具图片使用附件引用进入模型上下文',
       models: [{ modelId: 'image-model', inputModalities: ['text', 'image'] }],
     })
     await executeInContents(electronApp, settingsUrl, `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`)
-    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`)
+    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('vibe-coding')`)
     const plugins = await executeInContents(electronApp, settingsUrl, 'window.ztools.internal.getAllPlugins()')
-    const developmentPlugin = plugins.find((plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment)
+    const developmentPlugin = plugins.find((plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment)
     await executeInContents(electronApp, settingsUrl, `window.ztools.internal.launch({path: ${JSON.stringify(developmentPlugin?.path || pluginDevelopmentPath)}, type: 'plugin', name: 'ZTools Vibe Coding', param: {payload: '', type: 'text', code: 'zvc-home'}})`)
     await expect.poll(() => readContentsText(electronApp, pluginUrl), { timeout: 15_000 }).toContain('全能 AI 助手')
 

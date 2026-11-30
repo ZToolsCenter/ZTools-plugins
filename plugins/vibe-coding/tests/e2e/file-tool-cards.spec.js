@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createZToolsLaunchOptions, getZToolsSettingsUrlFragment } from './ztools-launch.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrl = getZToolsSettingsUrlFragment()
@@ -79,9 +79,9 @@ test('读取和写入工具使用可持久化的专用文件卡片', async ({}, 
     await expect.poll(() => readContentsText(electronApp, settingsUrl), { timeout: 15_000 }).toContain('开机自动启动')
 
     await executeInContents(electronApp, settingsUrl, `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`)
-    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`)
+    await executeInContents(electronApp, settingsUrl, `window.ztools.internal.installDevPlugin('vibe-coding')`)
     const plugins = await executeInContents(electronApp, settingsUrl, 'window.ztools.internal.getAllPlugins()')
-    const developmentPlugin = plugins.find((plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment)
+    const developmentPlugin = plugins.find((plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment)
     await executeInContents(
       electronApp,
       settingsUrl,

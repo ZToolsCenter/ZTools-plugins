@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { addHostAiProvider } from './host-ai-fixture.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrlFragment = 'internal-plugins/setting/index.html'
@@ -294,7 +294,7 @@ test('使用真实 Fly 模型回放指定 JSONL 会话并定位工具流失败�
   // 只复制会话引用的附件对象，避免原会话图片在隔离实例中无法物化。
   await fs.cp(
     path.join(sourceDataRoot, 'attachments'),
-    path.join(dataRoot, 'plugins-data', 'ztools-vibe-coding', 'attachments'),
+    path.join(dataRoot, 'plugins-data', 'vibe-coding', 'attachments'),
     { recursive: true },
   )
   await fs.mkdir(legacyRoot, { recursive: true })
@@ -335,9 +335,9 @@ test('使用真实 Fly 模型回放指定 JSONL 会话并定位工具流失败�
       }],
     })
     await expect(executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`)).resolves.toMatchObject({ success: true })
-    await expect(executeInContents(electronApp, settingsUrlFragment, 'window.ztools.internal.installDevPlugin("ztools-vibe-coding")')).resolves.toMatchObject({ success: true })
+    await expect(executeInContents(electronApp, settingsUrlFragment, 'window.ztools.internal.installDevPlugin("vibe-coding")')).resolves.toMatchObject({ success: true })
     const plugins = await executeInContents(electronApp, settingsUrlFragment, 'window.ztools.internal.getAllPlugins()')
-    const developmentPlugin = plugins.find((plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment)
+    const developmentPlugin = plugins.find((plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment)
     await expect(executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.launch({path: ${JSON.stringify(developmentPlugin?.path || pluginDevelopmentPath)}, type: 'plugin', name: 'ZTools Vibe Coding', param: {payload: '', type: 'text', code: 'zvc-home'}})`)).resolves.toMatchObject({ success: true })
     await expect.poll(() => readPluginText(electronApp), { timeout: 15_000 }).toContain('全能 AI 助手')
 

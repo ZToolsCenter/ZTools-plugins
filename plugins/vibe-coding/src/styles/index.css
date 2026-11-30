@@ -1,0 +1,12 @@
+/* 按原样式表顺序导入，保持层叠顺序不变；新增样式放入对应功能文件。 */
+@import './base.css';
+@import './layout.css';
+@import './sidebar.css';
+@import './chat.css';
+@import './markdown.css';
+@import './tool-call.css';
+@import './task-strip.css';
+@import './composer.css';
+@import './capabilities.css';
+@import './dialogs.css';
+@import './responsive.css';

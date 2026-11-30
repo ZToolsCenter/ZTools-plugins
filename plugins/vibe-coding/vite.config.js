@@ -34,8 +34,10 @@ export default defineConfig({
     port: 15240,
     strictPort: true,
   },
+  // 插件根目录是 src-ztools/，页面构建结果只进入其中的 dist/；清单、Logo、preload 与 Skill 不经过 Vite。
+  publicDir: false,
   build: {
-    outDir: 'dist',
+    outDir: 'src-ztools/dist',
     emptyOutDir: true,
   },
 })

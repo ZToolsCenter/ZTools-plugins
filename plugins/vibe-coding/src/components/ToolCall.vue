@@ -2,9 +2,12 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Check, ChevronDown, CircleAlert, Copy, FileSearch, FileText, Globe2, ListTodo, Search, SquareTerminal, Wrench, X } from '@lucide/vue'
 import ImageGallery from './ImageGallery.vue'
-import { isShellToolName } from '../tools.js'
 
-const props = defineProps({ call: { type: Object, required: true } })
+const props = defineProps({
+  call: { type: Object, required: true },
+  // 是否为平台 Shell 命令（Bash 或 PowerShell）；由工具目录判定，决定是否使用终端视图。
+  shell: { type: Boolean, default: false },
+})
 const emit = defineEmits(['approve', 'reject'])
 const expanded = ref(false)
 const copied = ref(false)
@@ -240,7 +243,7 @@ function buildVisibleRows(rows, maxLines) {
  * @returns {boolean} 是否使用专用终端视图。
  */
 function isShellExecutionCall() {
-  return isShellToolName(props.call.name)
+  return props.shell
 }
 
 /**

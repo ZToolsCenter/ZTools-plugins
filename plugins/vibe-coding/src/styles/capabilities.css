@@ -1,0 +1,48 @@
+/* 会话能力弹窗。 */
+.tool-menu-wrap { position: relative; }
+.capability-popover-layer { position: fixed; inset: 0; z-index: 39; isolation: isolate; }
+.capability-popover { position: absolute; top: 58px; right: 18px; display: flex; width: min(370px, calc(100vw - 36px)); max-height: min(650px, calc(100vh - 78px)); overflow: hidden; flex-direction: column; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); background: var(--surface-modal); box-shadow: var(--shadow); }
+.capability-popover-header, .capability-section-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.capability-popover-header { flex: 0 0 auto; padding: 9px 10px 8px 12px; border-bottom: 1px solid var(--border); }
+.capability-popover-header strong { display: block; font-size: 13px; }
+.capability-popover-header small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; font-weight: 400; }
+.capability-popover-body { min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 8px 10px 10px; }
+.plugin-development-toggle { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 8px; color: var(--primary-strong); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border)); border-radius: var(--radius-panel); background: var(--primary-soft); cursor: pointer; }
+.plugin-development-copy { flex: 1; min-width: 0; }
+.plugin-development-copy strong { display: block; font-size: 12px; }
+.plugin-development-copy small { display: block; margin-top: 2px; color: var(--muted); font-size: 10px; }
+.plugin-development-toggle > input, .capability-row > input, .tool-capability-row > input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }
+.checkbox-mark { display: inline-grid; width: 20px; height: 20px; flex: 0 0 auto; place-items: center; color: transparent; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface-panel); }
+.plugin-development-toggle > input:checked + .checkbox-mark, .tool-group-check .checkbox-mark.checked { color: #fff; border-color: var(--primary); background: var(--primary); }
+.plugin-development-toggle > input:indeterminate + .checkbox-mark, .tool-group-check .checkbox-mark.mixed { color: var(--primary); border-color: var(--primary); background: var(--primary-soft); }
+.capability-row > input:checked + .checkbox-mark { color: #fff; border-color: var(--primary); background: var(--primary); }
+.capability-section { margin-top: 8px; padding-top: 7px; border-top: 1px solid var(--border); }
+.capability-section-title strong, .capability-section > strong { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+.capability-section-title small { color: var(--faint); font-size: 10px; }
+.capability-row { display: flex; align-items: center; gap: 8px; min-height: 29px; color: var(--text); font-size: 11px; font-weight: 400; cursor: pointer; }
+.capability-copy { display: flex; min-width: 0; flex-direction: column; gap: 3px; }
+.capability-copy strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.capability-copy small { overflow: hidden; color: var(--muted); font-size: 10px; font-weight: 400; line-height: 1.35; text-overflow: ellipsis; white-space: nowrap; }
+.skill-section .capability-row { padding-left: 3px; }
+.skills-empty { padding: 8px 3px; color: var(--faint); font-size: 11px; }
+.tools-section-heading + .tool-group-section { margin-top: 0; border-top: 0; }
+.tool-group-section { padding-top: 0; }
+.tool-group-header { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.tool-group-check { display: inline-grid; padding: 0; border: 0; background: transparent; place-items: center; cursor: pointer; }
+.tool-group-icon { flex: 0 0 auto; color: var(--primary); }
+.tool-group-title { display: flex; flex: 1; align-items: center; min-width: 0; gap: 7px; padding: 0; color: var(--text); border: 0; background: transparent; text-align: left; cursor: pointer; }
+.tool-group-title span { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 3px; }
+.tool-group-title strong { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.tool-group-title small { overflow: hidden; color: var(--muted); font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.tool-group-title em { min-width: 42px; flex: 0 0 42px; margin-left: auto; color: var(--faint); font-size: 12px; font-style: normal; text-align: right; }
+.group-collapse { flex: 0 0 auto; width: 28px; height: 28px; color: var(--faint); }
+.tool-group-tools { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 1px; padding: 0 0 5px 27px; border-top: 1px dashed var(--border); }
+.tool-capability-row { display: flex; width: 100%; min-width: 0; overflow: hidden; align-items: center; gap: 9px; min-height: 43px; padding: 4px 4px 4px 0; border-radius: var(--radius-control); cursor: pointer; }
+.tool-capability-row:hover { background: var(--surface-hover); }
+.tool-switch { display: inline-flex; width: 34px; height: 20px; flex: 0 0 auto; align-items: center; padding: 2px; border-radius: 999px; background: var(--border-strong); transition: background 150ms ease; }
+.tool-switch > span { width: 16px; height: 16px; border-radius: 50%; background: var(--surface-raised); box-shadow: 0 1px 3px rgba(0, 0, 0, .18); transition: transform 150ms ease; }
+.tool-capability-row > input:checked + .tool-switch { background: var(--primary); }
+.tool-capability-row > input:checked + .tool-switch > span { transform: translateX(14px); }
+.tool-capability-row .capability-copy { min-width: 0; flex: 1 1 0; }
+.capability-approval { display: flex; margin: 8px 0 0; padding-top: 8px; border-top: 1px solid var(--border); }
+.inline-error { display: flex; align-items: center; gap: 7px; width: min(860px, 100%); margin: 0 auto; padding: 10px 12px; color: var(--danger); border: 1px solid color-mix(in srgb, var(--danger) 35%, transparent); border-radius: var(--radius-panel); font-size: 12px; }

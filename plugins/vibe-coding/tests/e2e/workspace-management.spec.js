@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { createZToolsLaunchOptions, getZToolsSettingsUrlFragment } from './ztools-launch.js'
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..')
-const pluginConfigPath = path.join(projectRoot, 'public', 'plugin.json')
+const pluginConfigPath = path.join(projectRoot, 'src-ztools', 'plugin.json')
 const pluginDevelopmentPath = path.dirname(pluginConfigPath)
 const pluginUrl = 'http://127.0.0.1:15240'
 const settingsUrlFragment = getZToolsSettingsUrlFragment()
@@ -70,7 +70,7 @@ test('工作区选择、分组和会话锁定在真实 ZTools 中保持一致', 
   const legacyRoot = path.join(dataRoot, 'legacy')
   const workspaceRoot = path.join(dataRoot, 'workspaces')
   const skillRoot = path.join(dataRoot, 'skills')
-  const bundledSkillRoot = path.join(projectRoot, 'public', 'skills', 'develop-ztools-plugin')
+  const bundledSkillRoot = path.join(projectRoot, 'src-ztools', 'skills', 'develop-ztools-plugin')
   const installedSkillRoot = path.join(skillRoot, 'develop-ztools-plugin')
   let electronApp = null
   await fs.mkdir(legacyRoot, { recursive: true })
@@ -97,9 +97,9 @@ test('工作区选择、分组和会话锁定在真实 ZTools 中保持一致', 
     await page.locator('.app-item, .list-item').filter({ hasText: '通用设置' }).first().click()
     await expect.poll(() => readContentsText(electronApp, settingsUrlFragment), { timeout: 15_000 }).toContain('开机自动启动')
     expect(await executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.importDevPlugin(${JSON.stringify(pluginConfigPath)})`)).toMatchObject({ success: true })
-    expect(await executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`)).toMatchObject({ success: true })
+    expect(await executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.installDevPlugin('vibe-coding')`)).toMatchObject({ success: true })
     const plugins = await executeInContents(electronApp, settingsUrlFragment, 'window.ztools.internal.getAllPlugins()')
-    const developmentPlugin = plugins.find((plugin) => plugin.name === 'ztools-vibe-coding__dev' && plugin.isDevelopment)
+    const developmentPlugin = plugins.find((plugin) => plugin.name === 'vibe-coding__dev' && plugin.isDevelopment)
     expect(await executeInContents(electronApp, settingsUrlFragment, `window.ztools.internal.launch({path: ${JSON.stringify(developmentPlugin?.path || pluginDevelopmentPath)}, type: 'plugin', name: 'ZTools Vibe Coding', param: {payload: '', type: 'text', code: 'zvc-home'}})`)).toMatchObject({ success: true })
     await expect.poll(() => readContentsText(electronApp, pluginUrl), { timeout: 20_000 }).toContain('今天想完成什么')
 
@@ -118,7 +118,7 @@ test('工作区选择、分组和会话锁定在真实 ZTools 中保持一致', 
     expect(bundledSkillState.instructionText).toContain('# 开发 ZTools 插件')
     expect(bundledSkillState.instructionText).toContain('scripts/create_plugin.py')
     expect(bundledSkillState.instructionText).toContain('禁止交付模板自带或通用占位图标')
-    expect(bundledSkillState.instructionText).toContain('生成独立 SVG 源图标')
+    expect(bundledSkillState.instructionText).toContain('设计独立 SVG 源图标')
     expect(bundledSkillState.assetPaths).toEqual(expect.arrayContaining([
       'references/ai-plugin-guide.md',
       'references/plugin-contract.md',
@@ -127,7 +127,7 @@ test('工作区选择、分组和会话锁定在真实 ZTools 中保持一致', 
       'assets/templates/vue-vite/src/App.vue',
     ]))
     expect(await fs.readFile(path.join(installedSkillRoot, 'SKILL.md'), 'utf8')).toBe(await fs.readFile(path.join(bundledSkillRoot, 'SKILL.md'), 'utf8'))
-    expect(await fs.readFile(path.join(installedSkillRoot, '.zvc-bundled-revision'), 'utf8')).toBe('12')
+    expect(await fs.readFile(path.join(installedSkillRoot, '.zvc-bundled-revision'), 'utf8')).toBe('14')
 
     const seeded = await executeInContents(electronApp, pluginUrl, `(() => {
       const alpha = window.zvcBridge.createWorkspace({ name: 'Alpha 工作区' })

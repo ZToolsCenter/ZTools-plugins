@@ -1,0 +1,19 @@
+/* 任务条。 */
+.task-strip { width: min(860px, calc(100% - 48px)); grid-row: 2; grid-column: 1; margin: 0 auto 10px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-panel); }
+.task-strip-header { display: flex; width: 100%; min-width: 0; height: 38px; align-items: center; gap: 9px; padding: 0 12px; color: var(--text); border: 0; background: transparent; cursor: pointer; text-align: left; }
+.task-strip-header:hover { background: var(--surface-hover); }
+.task-strip-icon, .task-strip-chevron { flex: 0 0 auto; color: var(--faint); }
+.task-strip-header strong { flex: 0 0 auto; font-size: 13px; font-weight: 600; }
+.task-strip-progress { min-width: 0; overflow: hidden; flex: 1; color: var(--faint); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.task-list { display: flex; max-height: 180px; overflow-y: auto; flex-direction: column; gap: 7px; padding: 0 12px 10px; }
+.task-line { display: flex; min-width: 0; align-items: center; gap: 9px; color: var(--muted); font-size: 12px; line-height: 20px; }
+.task-status-glyph { display: grid; width: 16px; height: 16px; flex: 0 0 auto; place-items: center; color: var(--faint); }
+.task-status-glyph > span { width: 13px; height: 13px; border: 1.2px dashed currentColor; border-radius: 50%; }
+.task-line.in_progress { color: var(--text); }
+.task-line.in_progress .task-status-glyph { color: var(--primary); }
+.task-line.in_progress .task-status-glyph > span { border-style: solid; border-color: currentColor transparent currentColor currentColor; animation: task-progress-spin 900ms linear infinite; }
+.task-line.completed { color: var(--faint); }
+.task-line.completed .task-status-glyph { color: var(--primary); }
+.task-line.completed .task-status-glyph { border: 1px solid currentColor; border-radius: 50%; }
+.task-content { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes task-progress-spin { to { transform: rotate(360deg); } }

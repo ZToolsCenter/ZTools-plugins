@@ -4,7 +4,7 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { createPluginDataPaths } = require('../../public/data-paths.js')
+const { createPluginDataPaths } = require('../../src-ztools/preload/storage/data-paths.js')
 
 test('默认将全部受管文件写入宿主分配的插件数据目录', () => {
   const pluginDataRoot = path.resolve('/tmp/ztools-data/plugins-data/ztools-vibe-coding')

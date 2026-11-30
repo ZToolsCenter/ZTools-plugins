@@ -13,7 +13,7 @@ const projectRoot = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../..",
 );
-const pluginConfigPath = path.join(projectRoot, "public", "plugin.json");
+const pluginConfigPath = path.join(projectRoot, "src-ztools", "plugin.json");
 const pluginDevelopmentPath = path.dirname(pluginConfigPath);
 const pluginUrl = "http://127.0.0.1:15240";
 const settingsUrlFragment = getZToolsSettingsUrlFragment();
@@ -168,13 +168,13 @@ test("完整 Turn 支持复制与分叉且会话菜单使用归档", async ({}, 
     );
     expect(imported).toMatchObject({
       success: true,
-      pluginName: "ztools-vibe-coding",
+      pluginName: "vibe-coding",
     });
     expect(
       await executeInContents(
         electronApp,
         settingsUrlFragment,
-        `window.ztools.internal.installDevPlugin('ztools-vibe-coding')`,
+        `window.ztools.internal.installDevPlugin('vibe-coding')`,
       ),
     ).toMatchObject({ success: true });
     const plugins = await executeInContents(
@@ -184,7 +184,7 @@ test("完整 Turn 支持复制与分叉且会话菜单使用归档", async ({}, 
     );
     const developmentPlugin = plugins.find(
       (plugin) =>
-        plugin.name === "ztools-vibe-coding__dev" && plugin.isDevelopment,
+        plugin.name === "vibe-coding__dev" && plugin.isDevelopment,
     );
     expect(
       await executeInContents(

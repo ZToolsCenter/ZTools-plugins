@@ -1,0 +1,61 @@
+/* Markdown 正文、思考面板、代码块与公式。 */
+/* Markdown 使用聊天正文的密度和语义色，避免第三方默认样式变成文档页或蓝色标签。 */
+.markdown-content { display: grid; width: 100%; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; font-size: 14px; line-height: 1.62; color: var(--text); }
+.markdown-content.is-streaming { row-gap: 8px; }
+.message-text { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; word-break: break-word; }
+.reasoning-block { margin-bottom: 8px; overflow: hidden; color: var(--muted); }
+.reasoning-block summary { position: relative; display: flex; align-items: center; min-width: 0; height: 26px; overflow: hidden; color: var(--muted); cursor: pointer; font-size: 13px; list-style: none; user-select: none; }
+.reasoning-block summary::-webkit-details-marker { display: none; }
+.reasoning-leading, .tool-leading { position: relative; display: inline-grid; width: 17px; height: 17px; flex: 0 0 auto; place-items: center; margin-right: 7px; }
+.reasoning-icon, .reasoning-chevron, .tool-icon, .tool-chevron { position: absolute; transition: opacity 100ms ease; }
+.reasoning-chevron, .tool-chevron { opacity: 0; }
+.reasoning-block summary:hover .reasoning-icon, .tool-summary:hover .tool-icon, .reasoning-block[open] .reasoning-icon, .tool-summary[aria-expanded='true'] .tool-icon { opacity: 0; }
+.reasoning-block summary:hover .reasoning-chevron, .tool-summary:hover .tool-chevron, .reasoning-block[open] .reasoning-chevron, .tool-summary[aria-expanded='true'] .tool-chevron { opacity: 1; }
+.reasoning-block[open] .reasoning-chevron, .tool-summary[aria-expanded='true'] .tool-chevron { transform: rotate(180deg); }
+.reasoning-title, .tool-name { flex: 0 0 auto; color: var(--muted); font-weight: 500; }
+.reasoning-separator, .tool-separator { width: 3px; height: 3px; flex: 0 0 auto; margin: 0 9px; border-radius: 50%; background: var(--faint); }
+.reasoning-summary, .tool-description { min-width: 0; overflow: hidden; flex: 1 1 auto; color: var(--faint); text-overflow: ellipsis; white-space: nowrap; }
+.reasoning-content { padding: 5px 0 5px 24px; color: var(--muted); font-size: 13px; line-height: 1.7; }
+.reasoning-rendered-content { width: 100%; min-width: 0; }
+.reasoning-stream-text { overflow-wrap: anywhere; white-space: pre-wrap; word-break: break-word; }
+.reasoning-block.is-running summary::after, .tool-call.is-running .tool-summary::after, .tool-call.is-streaming .tool-summary::after, .tool-call.is-queued .tool-summary::after {
+  content: ''; position: absolute; inset-block: 0; left: 0; width: 240px; pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--surface-raised) 72%, transparent) 55%, transparent 100%);
+  animation: activity-sweep 2.6s ease-out infinite;
+}
+.markdown-content p { margin: 0 0 8px; }
+.markdown-content p:last-child { margin-bottom: 0; }
+.markdown-content h1, .markdown-content h2, .markdown-content h3, .markdown-content h4, .markdown-content h5, .markdown-content h6 { color: var(--text); line-height: 1.4; font-weight: 650; }
+.markdown-content h1 { margin: 16px 0 7px; font-size: 18px; }
+.markdown-content h2 { margin: 16px 0 7px; font-size: 16px; }
+.markdown-content h3 { margin: 14px 0 6px; font-size: 15px; }
+.markdown-content h4, .markdown-content h5, .markdown-content h6 { margin: 12px 0 5px; font-size: 14px; }
+.markdown-content ul, .markdown-content ol { margin: 6px 0; padding-left: 19px; }
+.markdown-content li + li { margin-top: 3px; }
+.markdown-content li > ul, .markdown-content li > ol { margin-top: 3px; margin-bottom: 3px; }
+.markdown-content li::marker { color: var(--muted); }
+.markdown-content a { color: var(--primary); text-decoration: none; }
+.markdown-content a:hover, .markdown-content a:focus-visible { text-decoration: underline; }
+.markdown-content blockquote { margin: 10px 0; padding: 1px 0 1px 12px; color: var(--muted); border-left: 2px solid color-mix(in srgb, var(--primary) 42%, var(--border)); }
+.markdown-content hr { margin: 16px 0; border: 0; border-top: 1px solid var(--border); }
+.markdown-content pre { max-width: 100%; overflow: auto; margin: 10px 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--surface-hover) 78%, transparent); line-height: 1.55; }
+.markdown-content code { font-family: "SFMono-Regular", Consolas, monospace; font-size: 12px; }
+.markdown-content :not(pre) > code { display: inline; padding: 1px 4px; color: var(--text); border: 0; border-radius: 5px; background: var(--surface-hover); font-size: 0.88em; }
+.markdown-content h1 code, .markdown-content h2 code, .markdown-content h3 code, .markdown-content h4 code, .markdown-content h5 code, .markdown-content h6 code { font-size: 0.9em; }
+.markdown-content .katex { font-size: 1.08em; }
+.markdown-content .katex-display { max-width: 100%; margin: 8px 0; overflow-x: auto; overflow-y: hidden; padding-bottom: 3px; }
+.markdown-content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; }
+.markdown-content th, .markdown-content td { padding: 5px 8px; border: 1px solid var(--border); white-space: nowrap; }
+.markdown-content th { color: var(--text); background: var(--surface-hover); font-weight: 600; }
+.markdown-table-scroll { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.markdown-table-scroll table { display: table; width: max-content; min-width: 100%; overflow: visible; }
+.markdown-code-block { max-width: 100%; overflow: hidden; margin: 10px 0; border: 1px solid var(--border); border-radius: var(--radius-panel); background: color-mix(in srgb, var(--surface-hover) 78%, transparent); }
+.markdown-code-header { display: flex; min-height: 30px; align-items: center; justify-content: space-between; gap: 12px; padding: 5px 10px; color: var(--muted); border-bottom: 1px solid var(--border); font: 11px/18px "SFMono-Regular", Consolas, monospace; }
+.markdown-code-header button { padding: 0; color: inherit; border: 0; background: transparent; cursor: pointer; font: inherit; }
+.markdown-code-header button:hover { color: var(--primary); }
+.markdown-code-block pre { max-width: 100%; overflow: auto; margin: 0; padding: 11px 12px; border: 0; border-radius: 0; background: transparent; }
+.markdown-code-block code { font: inherit; white-space: pre-wrap; word-break: break-word; }
+.markdown-content .markdown-image { display: block; max-width: 100%; height: auto; margin: 8px 0; border-radius: 8px; object-fit: contain; }
+.markdown-image-alt { color: var(--muted); font-style: italic; }
+.markdown-math { display: inline; }
+.markdown-math-display { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: 8px 0; padding-bottom: 3px; }
