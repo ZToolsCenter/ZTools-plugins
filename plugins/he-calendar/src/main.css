@@ -6,11 +6,13 @@ body,
   height: 100vh;
   width: 100vw;
   overflow: hidden;
+  /* clip 不允许程序化滚动：避免聚焦弹层（scrollIntoView）把整个页面顶偏，露出大片空白 */
+  overflow: clip;
 }
 
 /* 网页版背景 - 大屏幕时显示简约优雅的背景 */
 @media (min-width: 1024px) {
-  body:not(.is-utools) {
+  body:not(.is-plugin) {
     background-color: #f8fafc;
     background-image: 
       radial-gradient(at 0% 0%, var(--bg-color, #f8fafc) 0px, transparent 50%),
@@ -24,7 +26,10 @@ body,
   box-sizing: border-box;
 }
 
-/* Scrollbar Style */
+/* Scrollbar Style
+   注意：Chromium 里一旦使用了标准属性 scrollbar-width / scrollbar-color，
+   就会忽略 ::-webkit-scrollbar 定义的细滚动条，退回系统原生粗滚动条（带箭头、约 16px）。
+   所以这里统一只用 ::-webkit-scrollbar，保证网页版与 uTools 都是细滚动条。 */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -41,5 +46,36 @@ body,
 
 ::-webkit-scrollbar-thumb:hover {
   background: var(--scrollbar-thumb-hover, rgba(0, 0, 0, 0.2));
+}
+
+/* 插件 WebView 滚动条兼容：显式颜色，宽度与网页版保持一致 */
+.is-plugin ::-webkit-scrollbar {
+  width: 6px !important;
+  height: 6px !important;
+}
+
+.is-plugin ::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05) !important;
+  border-radius: 3px !important;
+}
+
+.is-plugin ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2) !important;
+  border-radius: 3px !important;
+}
+
+.is-plugin ::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.35) !important;
+}
+
+/* 插件中面板与天气卡片使用更细的滚动条（4px） */
+.is-plugin .almanac-panel::-webkit-scrollbar,
+.is-plugin .settings-panel::-webkit-scrollbar,
+.is-plugin .weather-card::-webkit-scrollbar {
+  width: 4px !important;
+}
+
+.is-plugin .weather-hourly-scroll::-webkit-scrollbar {
+  height: 4px !important;
 }
 
