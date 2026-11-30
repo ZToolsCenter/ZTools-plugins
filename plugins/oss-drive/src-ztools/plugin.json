@@ -1,0 +1,38 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "oss-drive",
+  "title": "OSS 网盘",
+  "description": "上传文件到 S3 兼容对象存储并复制链接",
+  "author": "Zing",
+  "version": "1.0.1",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://127.0.0.1:15184/"
+  },
+  "features": [
+    {
+      "code": "open",
+      "explain": "打开上传队列与历史",
+      "cmds": [
+        "OSS 网盘",
+        "OSS网盘",
+        "上传文件"
+      ]
+    },
+    {
+      "code": "upload-files",
+      "explain": "把选中文件加入上传队列",
+      "cmds": [
+        {
+          "type": "files",
+          "label": "上传到 OSS 网盘",
+          "fileType": "file",
+          "minLength": 1,
+          "maxLength": 50
+        }
+      ]
+    }
+  ]
+}

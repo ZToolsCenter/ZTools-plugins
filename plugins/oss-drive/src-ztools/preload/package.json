@@ -1,0 +1,12 @@
+{
+  "name": "oss-drive-preload",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1180.0",
+    "@aws-sdk/lib-storage": "3.1180.0",
+    "@aws-sdk/s3-request-presigner": "3.1180.0",
+    "@smithy/node-http-handler": "4.14.2",
+    "mime-types": "3.0.2"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "oss-drive",
+  "version": "1.0.1",
+  "description": "上传文件到 S3 兼容对象存储并复制链接",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 15184 --strictPort",
+    "build": "vue-tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test:e2e": "npm run build && playwright test --config=playwright.e2e.config.js",
+    "postinstall": "npm ci --prefix src-ztools/preload --omit=dev --ignore-scripts"
+  },
+  "dependencies": {
+    "vue": "^3.5.13"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@ztools-center/ztools-api-types": "^1.0.1",
+    "typescript": "^5.3.0",
+    "vite": "^6.0.11",
+    "vue-tsc": "^2.0.0"
+  }
+}
