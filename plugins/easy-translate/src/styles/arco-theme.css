@@ -1,0 +1,24 @@
+body {
+  --arcoblue-1: 232, 237, 255;
+  --arcoblue-2: 204, 212, 255;
+  --arcoblue-3: 176, 186, 255;
+  --arcoblue-4: 147, 158, 255;
+  --arcoblue-5: 119, 128, 255;
+  --arcoblue-6: 91, 97, 255;
+  --arcoblue-7: 56, 56, 210;
+  --arcoblue-8: 34, 30, 166;
+  --arcoblue-9: 18, 11, 121;
+  --arcoblue-10: 8, 0, 77;
+}
+body[arco-theme="dark"] {
+  --arcoblue-1: 8, 0, 77;
+  --arcoblue-2: 15, 8, 121;
+  --arcoblue-3: 33, 29, 166;
+  --arcoblue-4: 60, 60, 210;
+  --arcoblue-5: 101, 107, 255;
+  --arcoblue-6: 129, 138, 255;
+  --arcoblue-7: 157, 167, 255;
+  --arcoblue-8: 185, 194, 255;
+  --arcoblue-9: 213, 220, 255;
+  --arcoblue-10: 241, 244, 255;
+}

@@ -1,0 +1,489 @@
+{
+  "languages": {
+    "auto": "自动检测",
+    "zh": "简体中文",
+    "en": "英语",
+    "jp": "日语",
+    "ru": "俄语",
+    "kor": "韩语",
+    "de": "德语",
+    "fra": "法语",
+    "spa": "西班牙语",
+    "it": "意大利语",
+    "pt": "葡萄牙语",
+    "th": "泰语",
+    "cht": "繁体中文",
+    "yue": "粤语",
+    "wyw": "文言文"
+  },
+  "providers": [
+    {
+      "id": "google",
+      "label": "谷歌翻译",
+      "fields": [
+        {
+          "name": "apiKey",
+          "label": "Google Cloud API Key（可选）",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "yue",
+        "wyw"
+      ],
+      "limit": 5000
+    },
+    {
+      "id": "ali",
+      "label": "阿里翻译",
+      "fields": [
+        {
+          "name": "accessKeyId",
+          "label": "AccessKey ID",
+          "secret": false
+        },
+        {
+          "name": "accessKeySecret",
+          "label": "AccessKey Secret",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "wyw"
+      ],
+      "limit": 5000
+    },
+    {
+      "id": "baidu",
+      "label": "百度翻译",
+      "fields": [
+        {
+          "name": "appid",
+          "label": "APP ID",
+          "secret": false
+        },
+        {
+          "name": "token",
+          "label": "密钥",
+          "secret": true
+        }
+      ],
+      "limit": 18000,
+      "unit": "bytes"
+    },
+    {
+      "id": "huoshan",
+      "label": "火山翻译",
+      "fields": [
+        {
+          "name": "accessKeyId",
+          "label": "AccessKey ID",
+          "secret": false
+        },
+        {
+          "name": "secretAccessKey",
+          "label": "Secret Access Key",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "wyw"
+      ],
+      "limit": 5000
+    },
+    {
+      "id": "tencent",
+      "label": "腾讯云翻译",
+      "fields": [
+        {
+          "name": "secretId",
+          "label": "Secret ID",
+          "secret": false
+        },
+        {
+          "name": "secretKey",
+          "label": "Secret Key",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "yue",
+        "wyw"
+      ],
+      "limit": 6000
+    },
+    {
+      "id": "transmart",
+      "label": "腾讯交互",
+      "fields": [
+        {
+          "name": "user",
+          "label": "用户名",
+          "secret": false
+        },
+        {
+          "name": "token",
+          "label": "Token",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "yue",
+        "wyw"
+      ],
+      "limit": 6000
+    },
+    {
+      "id": "xiaoniu",
+      "label": "小牛翻译",
+      "fields": [
+        {
+          "name": "xiaoniuApiKey",
+          "label": "API Key",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "wyw"
+      ],
+      "limit": 5000
+    },
+    {
+      "id": "youdao",
+      "label": "有道翻译",
+      "fields": [
+        {
+          "name": "appid",
+          "label": "应用 ID",
+          "secret": false
+        },
+        {
+          "name": "appkey",
+          "label": "应用密钥",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "wyw"
+      ],
+      "limit": 5000
+    },
+    {
+      "id": "deepl",
+      "label": "DeepL / DeepLX",
+      "fields": [
+        {
+          "name": "key",
+          "label": "API Key",
+          "secret": true
+        },
+        {
+          "name": "deeplxUrl",
+          "label": "API 地址",
+          "secret": false
+        },
+        {
+          "name": "deeplxToken",
+          "label": "Token（可选）",
+          "secret": true
+        }
+      ],
+      "exclude": [
+        "cht",
+        "yue",
+        "wyw",
+        "th"
+      ],
+      "limit": 131072,
+      "unit": "requestBytes"
+    },
+    {
+      "id": "caiyun",
+      "label": "彩云小译",
+      "fields": [
+        {
+          "name": "token",
+          "label": "Token",
+          "secret": true
+        }
+      ],
+      "only": [
+        "zh",
+        "en",
+        "jp",
+        "ru"
+      ],
+      "limit": 6000
+    }
+  ],
+  "naming": [
+    {
+      "id": "camelCase",
+      "label": "小驼峰",
+      "example": "userName",
+      "keywords": [
+        "mmxt(小驼峰)"
+      ]
+    },
+    {
+      "id": "pascalCase",
+      "label": "大驼峰",
+      "example": "UserName",
+      "keywords": [
+        "mmdt(大驼峰)",
+        "mmpsk(帕斯卡)"
+      ]
+    },
+    {
+      "id": "snakeCase",
+      "label": "下划线",
+      "example": "user_name",
+      "keywords": [
+        "mmxh(下划线)"
+      ]
+    },
+    {
+      "id": "paramCase",
+      "label": "中划线小",
+      "example": "user-name",
+      "keywords": [
+        "mmzhx(中划线小)"
+      ]
+    },
+    {
+      "id": "headerCase",
+      "label": "中划线大",
+      "example": "User-Name",
+      "keywords": [
+        "mmzhd(中划线大)"
+      ]
+    },
+    {
+      "id": "noCase",
+      "label": "分词小",
+      "example": "user name",
+      "keywords": [
+        "mmfcx(分词小)"
+      ]
+    },
+    {
+      "id": "capitalCase",
+      "label": "分词大",
+      "example": "User Name",
+      "keywords": [
+        "mmfcd(分词大)"
+      ]
+    },
+    {
+      "id": "dotCase",
+      "label": "对象属性",
+      "example": "user.name",
+      "keywords": [
+        "mmdx(对象属性)"
+      ]
+    },
+    {
+      "id": "pathCase",
+      "label": "文件路径",
+      "example": "user/name",
+      "keywords": [
+        "mmwj(文件路径)"
+      ]
+    },
+    {
+      "id": "constantCase",
+      "label": "常量",
+      "example": "USER_NAME",
+      "keywords": [
+        "mmcl(常量)"
+      ]
+    },
+    {
+      "id": "constantLineCase",
+      "label": "常量中线",
+      "example": "USER-NAME",
+      "keywords": [
+        "mmclzx(常量中划线)"
+      ]
+    },
+    {
+      "id": "startCase",
+      "label": "英文标题",
+      "example": "An English Headline",
+      "keywords": [
+        "mmbt(英文标题)",
+        "mmtitle(英文标题)"
+      ]
+    }
+  ],
+  "wireLanguages": {
+    "zh": {
+      "baidu": "zh",
+      "tencent": "zh",
+      "ali": "zh",
+      "youdao": "zh-CHS",
+      "google": "zh",
+      "caiyun": "zh",
+      "huoshan": "zh",
+      "xiaoniu": "zh",
+      "transmart": "zh",
+      "deepl": "ZH"
+    },
+    "cht": {
+      "baidu": "cht",
+      "tencent": "zh-TW",
+      "ali": "zh-tw",
+      "youdao": "zh-CHT",
+      "google": "zh-TW",
+      "caiyun": "",
+      "huoshan": "zh-Hant",
+      "xiaoniu": "cht",
+      "transmart": "zh-tr",
+      "deepl": ""
+    },
+    "wyw": {
+      "baidu": "wyw",
+      "tencent": "",
+      "ali": "",
+      "youdao": "",
+      "google": "",
+      "caiyun": "",
+      "huoshan": "",
+      "xiaoniu": "",
+      "transmart": "",
+      "deepl": ""
+    },
+    "yue": {
+      "baidu": "yue",
+      "tencent": "",
+      "ali": "yue",
+      "youdao": "yue",
+      "google": "",
+      "caiyun": "",
+      "huoshan": "",
+      "xiaoniu": "yue",
+      "transmart": "",
+      "deepl": ""
+    },
+    "en": {
+      "baidu": "en",
+      "tencent": "en",
+      "ali": "en",
+      "youdao": "en",
+      "google": "en",
+      "caiyun": "en",
+      "huoshan": "en",
+      "xiaoniu": "en",
+      "transmart": "en",
+      "deepl": "EN"
+    },
+    "jp": {
+      "baidu": "jp",
+      "tencent": "ja",
+      "ali": "ja",
+      "youdao": "ja",
+      "google": "ja",
+      "caiyun": "ja",
+      "huoshan": "ja",
+      "xiaoniu": "ja",
+      "transmart": "ja",
+      "deepl": "JA"
+    },
+    "ru": {
+      "baidu": "ru",
+      "tencent": "ru",
+      "ali": "ru",
+      "youdao": "ru",
+      "google": "ru",
+      "caiyun": "ru",
+      "huoshan": "ru",
+      "xiaoniu": "ru",
+      "transmart": "ru",
+      "deepl": "RU"
+    },
+    "de": {
+      "baidu": "de",
+      "tencent": "de",
+      "ali": "de",
+      "youdao": "de",
+      "google": "de",
+      "caiyun": "",
+      "huoshan": "de",
+      "xiaoniu": "de",
+      "transmart": "de",
+      "deepl": "DE"
+    },
+    "fra": {
+      "baidu": "fra",
+      "tencent": "fr",
+      "ali": "fr",
+      "youdao": "fr",
+      "google": "fr",
+      "caiyun": "",
+      "huoshan": "fr",
+      "xiaoniu": "fr",
+      "transmart": "fr",
+      "deepl": "FR"
+    },
+    "it": {
+      "baidu": "it",
+      "tencent": "it",
+      "ali": "it",
+      "youdao": "it",
+      "google": "it",
+      "caiyun": "it",
+      "huoshan": "it",
+      "xiaoniu": "it",
+      "transmart": "it",
+      "deepl": "IT"
+    },
+    "kor": {
+      "baidu": "kor",
+      "tencent": "ko",
+      "ali": "ko",
+      "youdao": "ko",
+      "google": "ko",
+      "caiyun": "",
+      "huoshan": "ko",
+      "xiaoniu": "ko",
+      "transmart": "ko",
+      "deepl": "KO"
+    },
+    "th": {
+      "baidu": "th",
+      "tencent": "th",
+      "ali": "th",
+      "youdao": "th",
+      "google": "th",
+      "caiyun": "th",
+      "huoshan": "th",
+      "xiaoniu": "th",
+      "transmart": "th",
+      "deepl": ""
+    },
+    "spa": {
+      "baidu": "spa",
+      "tencent": "es",
+      "ali": "es",
+      "youdao": "es",
+      "google": "es",
+      "caiyun": "es",
+      "huoshan": "es",
+      "xiaoniu": "es",
+      "transmart": "es",
+      "deepl": "ES"
+    },
+    "pt": {
+      "baidu": "pt",
+      "tencent": "pt",
+      "ali": "pt",
+      "youdao": "pt",
+      "google": "pt",
+      "caiyun": "pt",
+      "huoshan": "pt",
+      "xiaoniu": "pt",
+      "transmart": "pt",
+      "deepl": "PT"
+    }
+  }
+}
