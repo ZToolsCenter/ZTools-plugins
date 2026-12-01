@@ -3,7 +3,7 @@
   "pluginName": "ztools-quick-pwd",
   "title": "快速密码填充",
   "description": "本地 AES-256-GCM 加密存储密码，长按鼠标中键或快捷指令一键将密码填入当前光标所在输入框",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "author": "wangtao",
   "homepage": "https://github.com",
   "main": "index.html",

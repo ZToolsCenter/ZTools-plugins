@@ -436,6 +436,18 @@ function updateEntryPasswordStrength() {
   entryPwdStrengthText.style.color = info.color;
 }
 
+// 检查并提示密码库加载健康状态（例如关机异常后自动从备份恢复或隔离损坏文件）
+function notifyVaultHealthIfNeeded() {
+  if (!window.pwdApi || typeof window.pwdApi.getVaultHealth !== 'function') return;
+  const health = window.pwdApi.getVaultHealth();
+  if (health && health.status && health.status !== 'ok') {
+    showToast(health.message || '密码库已触发容灾保护', 4500);
+    if (typeof window.pwdApi.clearVaultHealth === 'function') {
+      window.pwdApi.clearVaultHealth();
+    }
+  }
+}
+
 // 切换视图（修复：先重置 quickFilterInput 与选中索引再渲染，避免旧过滤词残留）
 function switchView(viewName, initialQuery = '') {
   [viewUnlock, viewQuick, viewManager].forEach((v) => v.classList.remove('active'));
@@ -444,12 +456,14 @@ function switchView(viewName, initialQuery = '') {
     viewUnlock.classList.add('active');
     safeSetExpendHeight(280);
     setupUnlockView();
+    notifyVaultHealthIfNeeded();
   } else if (viewName === 'quick') {
     viewQuick.classList.add('active');
     quickFilterInput.value = initialQuery;
     quickSelectedIndex = 0;
     updateQuickModeDisplay();
     renderQuickList(true);
+    notifyVaultHealthIfNeeded();
     setTimeout(() => quickFilterInput.focus(), 20);
   } else if (viewName === 'manager') {
     viewManager.classList.add('active');
@@ -459,6 +473,7 @@ function switchView(viewName, initialQuery = '') {
     }
     syncMasterPinUiState();
     renderManagerList();
+    notifyVaultHealthIfNeeded();
     setTimeout(() => mgrSearchInput.focus(), 20);
   }
 }
@@ -1387,17 +1402,25 @@ if (btnCloseGuideBtn) {
   });
 }
 
-// 点击遮罩空白区域关闭弹窗
+// 点击遮罩空白区域关闭弹窗（仅当按下与松开均在遮罩自身上时才触发，避免弹窗内鼠标拖选文本滑出边界时误关）
 document.querySelectorAll('.modal-overlay').forEach((overlay) => {
+  let mouseDownOnOverlay = false;
+
+  overlay.addEventListener('mousedown', (e) => {
+    mouseDownOnOverlay = e.target === overlay;
+  });
+
   overlay.addEventListener('click', (e) => {
-    if (e.target === overlay) {
-      if (overlay === modalConfirm) {
-        closeConfirmDialog(false);
-      } else if (overlay === modalChangePin) {
-        closePinModal(true);
-      } else {
-        overlay.classList.remove('active');
-      }
+    const shouldClose = mouseDownOnOverlay && e.target === overlay;
+    mouseDownOnOverlay = false;
+    if (!shouldClose) return;
+
+    if (overlay === modalConfirm) {
+      closeConfirmDialog(false);
+    } else if (overlay === modalChangePin) {
+      closePinModal(true);
+    } else {
+      overlay.classList.remove('active');
     }
   });
 });
