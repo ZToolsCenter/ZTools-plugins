@@ -1,0 +1,63 @@
+{
+  "name": "qr-to-link",
+  "title": "二维码转链接",
+  "description": "支持桌面截屏、剪贴板粘贴、本地图片及单图多码的二维码快速识别与链接提取",
+  "version": "1.0.0",
+  "author": "kk",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "qr-capture",
+      "explain": "截取桌面区域识别二维码并提取链接",
+      "cmds": [
+        "截屏扫码",
+        {
+          "type": "regex",
+          "label": "截屏扫码",
+          "match": "/^(扫一扫|截图扫码|qrscan)$/i",
+          "minLength": 3
+        }
+      ]
+    },
+    {
+      "code": "qr-main",
+      "explain": "打开二维码转链接面板（支持截屏/粘贴/拖拽/多码选择）",
+      "cmds": [
+        "二维码转链接",
+        {
+          "type": "regex",
+          "label": "二维码转链接",
+          "match": "/^(扫码|扫一扫|qr|qrcode)$/i",
+          "minLength": 2
+        }
+      ]
+    },
+    {
+      "code": "qr-decode-img",
+      "explain": "识别剪贴板图片中的二维码",
+      "cmds": [
+        {
+          "type": "img",
+          "label": "识别二维码"
+        }
+      ]
+    },
+    {
+      "code": "qr-decode-file",
+      "explain": "识别图片文件中的二维码",
+      "cmds": [
+        {
+          "type": "files",
+          "label": "识别图片二维码",
+          "fileType": "file",
+          "extensions": ["png", "jpg", "jpeg", "webp", "bmp", "gif"]
+        }
+      ]
+    }
+  ]
+}
