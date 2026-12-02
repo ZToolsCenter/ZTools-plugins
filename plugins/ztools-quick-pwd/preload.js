@@ -313,6 +313,24 @@ const pwdApi = {
   },
 
   /**
+   * 获取密码库最近一次加载的健康状态（用于提示自动恢复或损坏隔离）
+   */
+  getVaultHealth() {
+    return typeof store.getLoadHealth === 'function'
+      ? store.getLoadHealth()
+      : { status: 'ok', message: '', corruptBackupPath: null };
+  },
+
+  /**
+   * 消费并重置密码库加载健康状态
+   */
+  clearVaultHealth() {
+    if (typeof store.clearLoadHealth === 'function') {
+      store.clearLoadHealth();
+    }
+  },
+
+  /**
    * 判断是否首次运行（未设置主密码）
    */
   isFirstRun() {
