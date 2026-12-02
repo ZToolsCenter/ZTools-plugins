@@ -42,7 +42,7 @@ const XML_PARSER = new XMLParser({
 });
 
 // IDE 扫描结果缓存（ZTools dbStorage）：避免每次进入插件都全量扫描
-// - 缓存超过 TTL：同步全量扫描
+// - 缓存已过期：先用旧缓存渲染，后台全量扫描供下次使用（stale-while-revalidate）
 // - 缓存未过期但已较旧：先用缓存渲染，再后台刷新供下次使用
 // v2：通道信息新增 Windows 安装目录/启动命令来源，且需让旧版本写入的空结果立即失效
 const CHANNELS_CACHE_KEY = "channels.v2";
@@ -78,6 +78,14 @@ class InitService {
       if (Date.now() - cached.scannedAt > CHANNELS_BACKGROUND_REFRESH_AFTER) {
         refreshChannelsCacheInBackground();
       }
+      return;
+    }
+    // 过期缓存也先用于渲染（stale-while-revalidate）：扫描可能秒级（Windows 注册表兜底），
+    // 不能让它阻塞列表首屏；新装 IDE 最晚下次进入时出现
+    const stale = readRawChannelsCache();
+    if (stale) {
+      this.channels = stale.channels;
+      refreshChannelsCacheInBackground();
       return;
     }
     this.channels = await scanChannels();
@@ -133,18 +141,25 @@ async function scanChannels() {
  * @returns { scannedAt: number, channels: object } | null；无缓存/已过期/宿主不支持时返回 null
  */
 function readChannelsCache() {
+  const cached = readRawChannelsCache();
+  if (!cached || Date.now() - cached.scannedAt > CHANNELS_CACHE_TTL) {
+    return null;
+  }
+  return cached;
+}
+
+/**
+ * 读取原始 channels 缓存（只做结构校验，不判断新鲜度；过期缓存供 stale-while-revalidate 使用）
+ * @returns { scannedAt: number, channels: object } | null；无缓存/结构无效/宿主不支持时返回 null
+ */
+function readRawChannelsCache() {
   const dbStorage = getDbStorage();
   if (!dbStorage) {
     return null;
   }
   try {
     const cached = dbStorage.getItem(CHANNELS_CACHE_KEY);
-    if (
-      !cached ||
-      !cached.channels ||
-      !cached.scannedAt ||
-      Date.now() - cached.scannedAt > CHANNELS_CACHE_TTL
-    ) {
+    if (!cached || !cached.channels || !cached.scannedAt) {
       return null;
     }
     return cached;

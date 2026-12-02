@@ -2,3 +2,5 @@
 node_modules
 package-lock.json
 .codebuddy
+# 源仓库中已跟踪不受影响；publish 复制到 fork 后，git add 据此排除，避免内部协作指引进入插件中心 PR
+AGENTS.md
