@@ -1,0 +1,19 @@
+{
+  "name": "translatehub",
+  "version": "1.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "sortablejs": "1.15.6",
+    "vue": "3.5.45"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.56.1",
+    "@vitejs/plugin-vue": "5.2.4",
+    "vite": "6.4.6"
+  }
+}

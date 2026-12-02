@@ -1,0 +1,19 @@
+{
+  "name": "translatehub",
+  "title": "聚合翻译",
+  "version": "1.0.1",
+  "author": "Zing",
+  "description": "浏览器方式聚合在线网页翻译",
+  "main": "dist/index.html",
+  "preload": "preload/launcher.cjs",
+  "logo": "logo.png",
+  "platform": ["darwin", "win32", "linux"],
+  "features": [
+    {
+      "code": "translatehub",
+      "mainHide": true,
+      "explain": "浏览器方式聚合在线网页翻译",
+      "cmds": ["翻译", { "type": "over", "label": "翻译", "minLength": 1, "maxLength": 5000 }]
+    }
+  ]
+}
