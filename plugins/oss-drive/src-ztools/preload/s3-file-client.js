@@ -97,6 +97,20 @@ class S3FileClient {
     return getSignedUrl(this.client, command, { expiresIn: 3600 })
   }
 
+  async deleteObject(key) {
+    try {
+      await this.client.send(new this.sdk.DeleteObjectCommand({
+        Bucket: this.profile.bucket,
+        Key: key,
+      }), { abortSignal: AbortSignal.timeout(30_000) })
+    } catch (error) {
+      if (error?.$metadata?.httpStatusCode === 403) {
+        throw new Error('删除被拒绝，请检查访问密钥的对象删除权限和 Bucket 的保留策略')
+      }
+      throw new Error(friendlyError(error))
+    }
+  }
+
   publicLink(key) {
     if (!this.profile.publicBase) throw new Error('此连接未配置公开访问域名')
     const relative = key.split('/').map(encodeURIComponent).join('/')

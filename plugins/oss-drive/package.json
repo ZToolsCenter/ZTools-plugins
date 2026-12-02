@@ -1,6 +1,6 @@
 {
   "name": "oss-drive",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "上传文件到 S3 兼容对象存储并复制链接",
   "type": "module",
   "scripts": {

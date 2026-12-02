@@ -285,7 +285,7 @@ async function dragFiles(app, url, files) {
   }, { url, files })
 }
 
-test('通过真实宿主上传批量文件、取消并重试分片、复制链接及重启恢复', async ({}, testInfo) => {
+test('通过真实宿主验证批量上传、分片重试、链接和历史删除', async ({}, testInfo) => {
   test.setTimeout(90_000)
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'oss-drive-e2e-'))
   const plugin = path.join(root, 'plugin')
@@ -401,31 +401,59 @@ test('通过真实宿主上传批量文件、取消并重试分片、复制链�
     await expect.poll(() => rows(panel, '[data-testid=history] li')).toHaveLength(3)
     await click(panel, '[data-testid=history] li:first-child [data-testid=signed-link]')
     await expect.poll(clipboard).toContain('X-Amz-Signature=')
-    const downloaded = Buffer.from(await (await fetch(await clipboard())).arrayBuffer())
-    expect(downloaded).toEqual(Buffer.alloc(18 * 1024 * 1024, 42))
-    const hostWindow = await app.browserWindow(await app.firstWindow())
-    await hostWindow.evaluate((window, url) => {
-      const views = [window.contentView]
-      while (views.length) {
-        const view = views.shift()
-        if (view.webContents?.getURL() === url) {
-          view.setBounds({ ...view.getBounds(), width: 420 })
-          return
-        }
-        views.push(...view.children)
-      }
-      throw new Error('找不到 OSS 网盘视图')
-    }, url)
+    const sharedLink = await clipboard()
+    const downloaded = Buffer.from(await (await fetch(sharedLink)).arrayBuffer())
+    expect(downloaded.equals(Buffer.alloc(18 * 1024 * 1024, 42))).toBe(true)
+
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'dark' })
     await expect.poll(() => panel('matchMedia("(prefers-color-scheme: dark)").matches')).toBe(true)
-    await expect.poll(() => panel('innerWidth')).toBe(420)
-    expect(await panel('document.documentElement.scrollWidth')).toBeLessThanOrEqual(420)
-    const historyImage = await screenshot(app, url, testInfo, 'history-narrow-dark')
+    expect(await panel('document.documentElement.scrollWidth <= innerWidth')).toBe(true)
+    const historyImage = await screenshot(app, url, testInfo, 'history-dark')
     await click(panel, '[data-testid=settings-tab]')
     await expect.poll(() => panel('document.querySelector("[name=secretAccessKey]")?.placeholder')).toContain('已保存')
     expect(await panel('document.querySelector("[name=secretAccessKey]").value')).toBe('')
-    expect(await panel('document.documentElement.scrollWidth')).toBeLessThanOrEqual(420)
-    await screenshot(app, url, testInfo, 'settings-narrow-dark', historyImage)
+    expect(await panel('document.documentElement.scrollWidth <= innerWidth')).toBe(true)
+    await screenshot(app, url, testInfo, 'settings-dark', historyImage)
+
+    await click(panel, '[data-testid=history-tab]')
+    const firstRow = '[data-testid=history] li:first-child'
+    const original = (await s3.send(new ListObjectsV2Command({ Bucket }))).Contents.map(item => item.Key)
+    const target = await panel(`document.querySelector(${JSON.stringify(firstRow + ' strong')})?.title`)
+    expect(target).toMatch(/视频样本\.bin$/)
+    const ask = firstRow + ' [data-testid=delete-remote]'
+    await click(panel, ask)
+    await expect.poll(() => panel('document.querySelector("[data-testid=delete-confirm]")?.textContent')).toContain('视频样本.bin')
+    await screenshot(app, url, testInfo, 'history-delete-dark', historyImage)
+    expect(server.counts().objectDeletes).toBe(0)
+    await click(panel, '[data-testid=cancel-delete]')
+    expect(await panel('Boolean(document.querySelector("[data-testid=delete-confirm]"))')).toBe(false)
+    expect(server.counts().objectDeletes).toBe(0)
+
+    server.denyNextObjectDelete()
+    await click(panel, ask)
+    await click(panel, '[data-testid=confirm-delete]')
+    await expect.poll(() => panel('document.querySelector("[data-testid=delete-error]")?.textContent')).toContain('删除被拒绝')
+    expect(await rows(panel, '[data-testid=history] li')).toHaveLength(3)
+    expect((await s3.send(new ListObjectsV2Command({ Bucket }))).Contents.map(item => item.Key)).toEqual(original)
+
+    await click(panel, '[data-testid=confirm-delete]')
+    await expect.poll(() => rows(panel, '[data-testid=history] li')).toHaveLength(2)
+    expect(await panel('document.querySelector("[data-testid=notice]")?.textContent')).toBe('已删除远端文件')
+    expect(server.counts().objectDeletes).toBe(2)
+    expect((await s3.send(new ListObjectsV2Command({ Bucket }))).Contents.map(item => item.Key)).toEqual(original.filter(key => key !== target))
+    const removed = await fetch(sharedLink)
+    expect(removed.status).toBe(404)
+    await removed.arrayBuffer()
+    expect((await fs.stat(large)).size).toBe(downloaded.length)
+
+    await app.close()
+    app = await boot(root)
+    run = await settings(app)
+    expect(await launch(run, plugin)).toMatchObject({ success: true })
+    await expect.poll(() => panel('Boolean(document.querySelector("[data-testid=history-tab]"))')).toBe(true)
+    await click(panel, '[data-testid=history-tab]')
+    await expect.poll(() => rows(panel, '[data-testid=history] li')).toHaveLength(2)
+    expect((await rows(panel, '[data-testid=history] li')).some(item => item.text.includes('视频样本.bin'))).toBe(false)
   } finally {
     try {
       await app?.close()

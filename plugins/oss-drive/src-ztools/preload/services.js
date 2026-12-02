@@ -73,6 +73,7 @@ window.ossDrive = {
   remove: queue.remove,
   clearFinished: queue.clearFinished,
   history: queue.history,
+  deleteRemote: queue.deleteRemote,
   async copyLink(id, kind) {
     await copyText(await queue.link(id, kind))
   },

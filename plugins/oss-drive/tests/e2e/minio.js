@@ -33,6 +33,8 @@ export async function startMinIO(root) {
   let gate
   let aborts = 0
   let multipart = 0
+  let objectDeletes = 0
+  let denyObjectDelete = false
   const proxy = http.createServer(async (request, response) => {
     const url = new URL(request.url, 'http://fixture')
     if (request.method === 'PUT' && url.searchParams.has('partNumber') && gate) {
@@ -40,7 +42,19 @@ export async function startMinIO(root) {
       await gate.wait
     }
     if (request.method === 'POST' && url.searchParams.has('uploads')) multipart += 1
-    if (request.method === 'DELETE' && url.searchParams.has('uploadId')) aborts += 1
+    if (request.method === 'DELETE') {
+      if (url.searchParams.has('uploadId')) {
+        aborts += 1
+      } else {
+        objectDeletes += 1
+        if (denyObjectDelete) {
+          denyObjectDelete = false
+          response.writeHead(403, { 'Content-Type': 'application/xml' })
+          response.end('<Error><Code>AccessDenied</Code><Message>Access denied</Message></Error>')
+          return
+        }
+      }
+    }
     if (response.destroyed) return
     const upstream = http.request({ hostname: '127.0.0.1', port, path: request.url,
       method: request.method, headers: request.headers }, result => {
@@ -72,7 +86,8 @@ export async function startMinIO(root) {
       if (health?.ok) {
         return {
           endpoint, accessKeyId, secretAccessKey, close,
-          counts: () => ({ aborts, multipart }),
+          counts: () => ({ aborts, multipart, objectDeletes }),
+          denyNextObjectDelete() { denyObjectDelete = true },
           holdParts() {
             let resolve
             const wait = new Promise(done => { resolve = done })

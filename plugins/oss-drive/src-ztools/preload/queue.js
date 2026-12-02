@@ -22,6 +22,8 @@ function makeKey(prefix, name, id) {
 
 function createQueue(storage, profiles) {
   const tasks = new Map()
+  const deleting = new Set()
+  const deletedRemotely = new Set()
   let running = 0
   let revision = 0
 
@@ -163,6 +165,7 @@ function createQueue(storage, profiles) {
   }
 
   async function link(id, kind) {
+    if (deleting.has(id) || deletedRemotely.has(id)) throw new Error('此文件正在删除或已删除')
     const task = tasks.get(id)
     const item = task?.status === 'done' ? task : history().find(record => record.id === id)
     if (!item) throw new Error('此文件尚未上传成功')
@@ -177,7 +180,37 @@ function createQueue(storage, profiles) {
     }
   }
 
-  return { add, start, cancel, retry, remove, clearFinished, cancelOutstanding, link, history, snapshot }
+  async function deleteRemote(id) {
+    const item = history().find(record => record.id === id)
+    if (!item) throw new Error('未找到此上传记录')
+    if (!item.profileId || typeof item.target !== 'string' || !item.target || !item.key) {
+      throw new Error('此记录缺少原始存储位置，无法删除远端文件')
+    }
+    if (deleting.has(id)) throw new Error('此文件正在删除')
+    deleting.add(id)
+    let client
+    try {
+      if (!deletedRemotely.has(id)) {
+        const { profile, credentials } = profiles.get(item.profileId, item.target)
+        client = new S3FileClient(profile, credentials)
+        await client.deleteObject(item.key)
+        deletedRemotely.add(id)
+        tasks.delete(id)
+      }
+      try {
+        storage.setItem(HISTORY_KEY, history().filter(record => record.id !== id))
+      } catch {
+        throw new Error('远端文件已删除，但历史保存失败，请重试')
+      }
+      deletedRemotely.delete(id)
+      revision += 1
+    } finally {
+      deleting.delete(id)
+      client?.close()
+    }
+  }
+
+  return { add, start, cancel, retry, remove, clearFinished, cancelOutstanding, link, history, snapshot, deleteRemote }
 }
 
 module.exports = { createQueue }

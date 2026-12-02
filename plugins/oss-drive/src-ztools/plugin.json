@@ -4,7 +4,7 @@
   "title": "OSS 网盘",
   "description": "上传文件到 S3 兼容对象存储并复制链接",
   "author": "Zing",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "main": "dist/index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",

@@ -62,6 +62,7 @@ export interface DriveBridge {
   remove(id: string): void
   clearFinished(): void
   history(): HistoryItem[]
+  deleteRemote(id: string): Promise<void>
   copyLink(id: string, kind: LinkKind): Promise<void>
 }
 

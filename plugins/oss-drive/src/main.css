@@ -76,6 +76,21 @@ h2 { font-size: 14px; font-weight: 700; }
 .truncate { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-meta { column-gap: 9px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
 .row-actions { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+.history-row { flex-wrap: wrap; }
+.delete-confirm {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--panel);
+  font-size: 12px;
+}
+.delete-confirm .row-error { flex-basis: 100%; }
 .status.done { color: var(--good); }
 .status.failed, .row-error, .notice.error { color: var(--danger); }
 .row-error { font-size: 12px; }

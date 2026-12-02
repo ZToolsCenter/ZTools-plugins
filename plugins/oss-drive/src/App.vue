@@ -14,6 +14,9 @@ const message = ref('')
 const failed = ref(false)
 const dragging = ref(false)
 const picking = ref(false)
+const confirmDeleteId = ref('')
+const deletingId = ref('')
+const deleteError = ref('')
 let interval: number | undefined
 let historyRevision = -1
 
@@ -45,6 +48,7 @@ function showError(error: unknown) {
 }
 
 function show(next: typeof view.value) {
+  if (next !== view.value) cancelDelete()
   view.value = next
   notice('')
   refresh()
@@ -107,6 +111,38 @@ async function copy(id: string, kind: LinkKind) {
   }
 }
 
+function askDelete(id: string) {
+  if (deletingId.value) return
+  confirmDeleteId.value = id
+  deleteError.value = ''
+  notice('')
+}
+
+function cancelDelete() {
+  confirmDeleteId.value = ''
+  deleteError.value = ''
+}
+
+async function deleteRemote(id: string) {
+  if (!bridge || confirmDeleteId.value !== id || deletingId.value) return
+  deletingId.value = id
+  deleteError.value = ''
+  try {
+    await bridge.deleteRemote(id)
+    refresh()
+    if (confirmDeleteId.value === id) cancelDelete()
+    if (view.value === 'history') notice('已删除远端文件')
+  } catch (error) {
+    if (confirmDeleteId.value === id) {
+      deleteError.value = error instanceof Error ? error.message : '删除失败，请重试'
+    } else {
+      showError(error)
+    }
+  } finally {
+    deletingId.value = ''
+  }
+}
+
 function hasPublic(id?: string) {
   return Boolean(profileState.value.profiles.find(profile => profile.id === id)?.publicBase)
 }
@@ -130,6 +166,7 @@ onMounted(() => {
     window.clearInterval(interval)
     interval = undefined
     dragging.value = false
+    cancelDelete()
   })
   interval ??= window.setInterval(refresh, 200)
 })
@@ -199,15 +236,27 @@ onUnmounted(() => window.clearInterval(interval))
         <div class="section-head"><h2>上传历史 <span v-if="history.length" class="count">{{ history.length }}</span></h2></div>
         <p v-if="!history.length" class="empty">上传成功的文件会显示在这里。</p>
         <ul v-else class="rows" data-testid="history">
-          <li v-for="item in history" :key="item.id" class="row">
+          <li v-for="item in history" :key="item.id" class="row history-row" :data-history-id="item.id">
             <div class="row-info">
               <strong class="truncate" :title="item.key">{{ item.name }}</strong>
               <div class="row-meta"><span>{{ item.profileName }}</span><span>{{ formatBytes(item.size) }}</span><span>{{ new Date(item.completedAt).toLocaleString() }}</span></div>
             </div>
             <div class="row-actions">
-              <button v-if="hasPublic(item.profileId)" class="compact" data-testid="public-link" @click="copy(item.id, 'public')">公开直链</button>
-              <button v-if="hasProfile(item.profileId)" class="compact" data-testid="signed-link" @click="copy(item.id, 'signed')">临时链接</button>
-              <button class="compact ghost" @click="copy(item.id, 'key')">对象路径</button>
+              <button v-if="hasPublic(item.profileId)" class="compact" data-testid="public-link" :disabled="deletingId === item.id" @click="copy(item.id, 'public')">公开直链</button>
+              <button v-if="hasProfile(item.profileId)" class="compact" data-testid="signed-link" :disabled="deletingId === item.id" @click="copy(item.id, 'signed')">临时链接</button>
+              <button class="compact ghost" :disabled="deletingId === item.id" @click="copy(item.id, 'key')">对象路径</button>
+              <button v-if="hasProfile(item.profileId)" class="compact ghost danger" data-testid="delete-remote"
+                :disabled="!!deletingId" :aria-expanded="confirmDeleteId === item.id" @click="askDelete(item.id)">删除远端</button>
+            </div>
+            <div v-if="confirmDeleteId === item.id" class="delete-confirm" data-testid="delete-confirm">
+              <p>从「{{ item.profileName }}」删除文件「{{ item.name }}」？</p>
+              <div class="button-row">
+                <button class="compact ghost" data-testid="cancel-delete" :disabled="!!deletingId" @click="cancelDelete">取消</button>
+                <button class="compact danger" data-testid="confirm-delete" :disabled="!!deletingId" @click="deleteRemote(item.id)">
+                  {{ deletingId === item.id ? '正在删除…' : '确认删除' }}
+                </button>
+              </div>
+              <p v-if="deleteError" class="row-error" role="status" data-testid="delete-error">{{ deleteError }}</p>
             </div>
           </li>
         </ul>
