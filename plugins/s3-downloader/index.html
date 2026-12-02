@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>S3 下载</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-header">
+        <div class="brand">
+          <img class="brand-logo" src="./logo.png" alt="" />
+          <div class="brand-copy">
+            <h1>S3 下载</h1>
+            <p id="runtime-summary">S3 / S3 兼容存储下载器</p>
+          </div>
+        </div>
+        <nav class="main-nav" aria-label="主导航">
+          <button class="nav-btn is-active" type="button" data-view="download">下载</button>
+          <button class="nav-btn" type="button" data-view="manage">凭证与桶</button>
+        </nav>
+      </header>
+
+      <main class="app-main">
+        <section id="view-download" class="view is-active">
+          <div id="setup-warning" class="notice notice-warn hidden">
+            <span id="setup-warning-text">先添加至少一个凭证和一个桶，再开始下载。</span>
+            <button id="go-manage" class="btn btn-small btn-warn" type="button">去配置</button>
+          </div>
+
+          <div class="card download-card">
+            <div class="card-head">
+              <div>
+                <h2>下载对象</h2>
+                <p>选择凭证和桶，输入 object key 后直接保存到本地。</p>
+              </div>
+            </div>
+
+            <div class="selector-grid">
+              <label class="field">
+                <span class="field-label">凭证</span>
+                <select id="credential-select" aria-label="选择凭证"></select>
+              </label>
+              <label class="field">
+                <span class="field-label">桶</span>
+                <select id="bucket-select" aria-label="选择桶"></select>
+              </label>
+            </div>
+
+            <div id="selection-summary" class="selection-summary"></div>
+
+            <div class="key-row">
+              <label class="key-field">
+                <span class="field-label">Object Key</span>
+                <input
+                  id="object-key"
+                  type="text"
+                  placeholder="例如 exports/2026/report.zip"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </label>
+              <button id="download-btn" class="btn btn-download" type="button">
+                下载
+              </button>
+            </div>
+
+            <div class="key-hint-row">
+              <p class="hint">最终 key：<code id="key-preview">等待填写</code></p>
+              <button id="test-btn" class="text-btn" type="button">测试连接</button>
+            </div>
+            <div id="download-error" class="notice notice-error hidden"></div>
+          </div>
+
+          <div id="progress-card" class="card progress-card hidden" aria-live="polite">
+            <div class="progress-head">
+              <div class="progress-copy">
+                <strong id="progress-name">准备下载</strong>
+                <span id="progress-phase" class="muted">正在读取对象信息…</span>
+              </div>
+              <button id="cancel-btn" class="btn btn-danger-ghost btn-small" type="button">
+                取消
+              </button>
+            </div>
+            <div id="progress-track" class="progress-track is-indeterminate">
+              <div id="progress-bar" class="progress-bar"></div>
+            </div>
+            <div class="progress-stats">
+              <span id="progress-bytes">已下载 0 B</span>
+              <span id="progress-percent">—</span>
+            </div>
+          </div>
+
+          <div id="result-card" class="card result-card hidden">
+            <div class="result-icon" aria-hidden="true">✓</div>
+            <div class="result-body">
+              <h3 id="result-title">下载完成</h3>
+              <p id="result-meta" class="muted"></p>
+              <code id="result-path" class="result-path"></code>
+            </div>
+            <div class="result-actions">
+              <button id="open-folder-btn" class="btn btn-primary btn-small" type="button">
+                打开位置
+              </button>
+              <button id="copy-path-btn" class="btn btn-ghost btn-small" type="button">
+                复制路径
+              </button>
+            </div>
+          </div>
+
+          <section id="recent-card" class="card recent-card hidden">
+            <div class="section-head">
+              <div>
+                <h2>最近下载</h2>
+                <p>点击记录可直接打开所在文件夹。</p>
+              </div>
+              <button id="clear-recent-btn" class="text-btn" type="button">清空</button>
+            </div>
+            <div id="recent-list" class="recent-list"></div>
+          </section>
+        </section>
+
+        <section id="view-manage" class="view">
+          <div class="manage-tabs" role="tablist" aria-label="管理内容">
+            <button
+              class="manage-tab is-active"
+              type="button"
+              data-manage="credentials"
+              role="tab"
+              aria-selected="true"
+            >
+              凭证 <span id="credential-count" class="count">0</span>
+            </button>
+            <button
+              class="manage-tab"
+              type="button"
+              data-manage="buckets"
+              role="tab"
+              aria-selected="false"
+            >
+              桶 <span id="bucket-count" class="count">0</span>
+            </button>
+          </div>
+
+          <section id="manage-credentials" class="manage-panel">
+            <div class="section-head">
+              <div>
+                <h2>凭证</h2>
+                <p>保存 Endpoint、Region 和访问密钥，下载时直接选择。</p>
+              </div>
+              <button id="add-credential-btn" class="btn btn-primary" type="button">
+                新增凭证
+              </button>
+            </div>
+            <div id="credential-list" class="profile-list"></div>
+            <div id="credential-empty" class="empty-state hidden">
+              <div class="empty-icon">🔑</div>
+              <h3>还没有凭证</h3>
+              <p>添加 Access Key、Endpoint 和 Region 后即可下载私有对象。</p>
+              <button class="btn btn-primary" type="button" data-open-credential>新增第一个凭证</button>
+            </div>
+          </section>
+
+          <section id="manage-buckets" class="manage-panel hidden">
+            <div class="section-head">
+              <div>
+                <h2>桶</h2>
+                <p>预先保存 bucket 名称和可选的 key 前缀。</p>
+              </div>
+              <button id="add-bucket-btn" class="btn btn-primary" type="button">新增桶</button>
+            </div>
+            <div id="bucket-list" class="profile-list"></div>
+            <div id="bucket-empty" class="empty-state hidden">
+              <div class="empty-icon">🪣</div>
+              <h3>还没有桶</h3>
+              <p>添加常用 bucket 后，下载时就不需要反复填写。</p>
+              <button class="btn btn-primary" type="button" data-open-bucket>新增第一个桶</button>
+            </div>
+          </section>
+
+          <div class="card settings-card">
+            <div class="section-head">
+              <div>
+                <h2>下载设置</h2>
+                <p>不设置时保存到系统下载目录，重名文件会自动追加序号。</p>
+              </div>
+            </div>
+            <div class="directory-row">
+              <input id="download-dir" readonly aria-label="下载目录" />
+              <button id="choose-dir-btn" class="btn btn-ghost" type="button">选择目录</button>
+              <button id="reset-dir-btn" class="text-btn" type="button">恢复默认</button>
+            </div>
+            <p class="hint">
+              凭证保存在 ZTools 的本地插件数据库中，当前版本未加密。请勿在共用电脑上保存生产密钥。
+            </p>
+          </div>
+
+        </section>
+      </main>
+
+      <div id="toast" class="toast hidden" role="status"></div>
+    </div>
+
+    <div id="modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-backdrop" data-close-modal></div>
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2 id="modal-title">编辑配置</h2>
+          <button id="modal-close" class="icon-btn" type="button" aria-label="关闭">×</button>
+        </div>
+
+        <form id="credential-form" class="form hidden">
+          <input type="hidden" id="credential-id" />
+          <label class="field">
+            <span class="field-label">显示名称</span>
+            <input id="credential-name" type="text" placeholder="例如 AWS 生产" autocomplete="off" />
+          </label>
+          <div class="form-grid">
+            <label class="field">
+              <span class="field-label">Endpoint</span>
+              <input
+                id="credential-endpoint"
+                type="text"
+                placeholder="https://s3.us-east-1.amazonaws.com"
+                autocomplete="off"
+                spellcheck="false"
+              />
+            </label>
+            <label class="field">
+              <span class="field-label">Region</span>
+              <input id="credential-region" type="text" value="us-east-1" autocomplete="off" />
+            </label>
+          </div>
+          <div class="form-grid">
+            <label class="field">
+              <span class="field-label">Access Key ID</span>
+              <input id="credential-access-key" type="text" autocomplete="off" spellcheck="false" />
+            </label>
+            <label class="field">
+              <span class="field-label">Secret Access Key</span>
+              <span class="password-wrap">
+                <input
+                  id="credential-secret-key"
+                  type="password"
+                  autocomplete="new-password"
+                  spellcheck="false"
+                />
+                <button id="toggle-secret-btn" class="text-btn" type="button">显示</button>
+              </span>
+            </label>
+          </div>
+          <label class="field">
+            <span class="field-label">Session Token（可选）</span>
+            <input id="credential-session-token" type="text" autocomplete="off" spellcheck="false" />
+          </label>
+          <div class="check-row">
+            <label class="checkbox">
+              <input id="credential-anonymous" type="checkbox" />
+              <span>公开桶（匿名访问）</span>
+            </label>
+            <label class="checkbox">
+              <input id="credential-path-style" type="checkbox" checked />
+              <span>使用 Path Style</span>
+            </label>
+          </div>
+          <p class="hint">
+            AWS S3 通常关闭 Path Style；MinIO、Cloudflare R2 和大多数自建服务通常开启。
+          </p>
+          <p id="credential-form-error" class="form-error hidden"></p>
+          <div class="form-actions">
+            <button class="btn btn-ghost" type="button" data-close-modal>取消</button>
+            <button class="btn btn-primary" type="submit">保存凭证</button>
+          </div>
+        </form>
+
+        <form id="bucket-form" class="form hidden">
+          <input type="hidden" id="bucket-id" />
+          <label class="field">
+            <span class="field-label">显示名称</span>
+            <input id="bucket-name" type="text" placeholder="例如 生产资源" autocomplete="off" />
+          </label>
+          <label class="field">
+            <span class="field-label">Bucket 名称</span>
+            <input id="bucket-value" type="text" placeholder="my-bucket" autocomplete="off" spellcheck="false" />
+          </label>
+          <label class="field">
+            <span class="field-label">Object Key 前缀（可选）</span>
+            <input id="bucket-prefix" type="text" placeholder="例如 exports/" autocomplete="off" spellcheck="false" />
+          </label>
+          <p class="hint">下载时会自动拼成 <code>前缀/object-key</code>。</p>
+          <p id="bucket-form-error" class="form-error hidden"></p>
+          <div class="form-actions">
+            <button class="btn btn-ghost" type="button" data-close-modal>取消</button>
+            <button class="btn btn-primary" type="submit">保存桶</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <script src="./app.js" defer></script>
+  </body>
+</html>

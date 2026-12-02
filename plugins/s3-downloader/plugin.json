@@ -1,0 +1,27 @@
+{
+  "name": "s3-downloader",
+  "title": "S3 下载",
+  "description": "管理 S3 凭证与桶，输入 object key 即可下载到本地（macOS Apple Silicon）",
+  "version": "0.1.1",
+  "author": "fagao-ai",
+  "homepage": "https://github.com/fagao-ai/ztools-s3-downloader",
+  "platform": ["darwin"],
+  "categories": ["development"],
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "download",
+      "explain": "选择凭证和桶，输入 object key 下载文件",
+      "icon": "logo.png",
+      "cmds": ["s3", "S3下载", "s3下载", "S3 下载", "对象下载"]
+    },
+    {
+      "code": "manage",
+      "explain": "管理 S3 凭证、桶与下载目录",
+      "icon": "logo.png",
+      "cmds": ["S3管理", "S3 管理", "s3设置", "S3设置", "S3 设置"]
+    }
+  ]
+}
