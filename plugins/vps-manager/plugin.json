@@ -1,0 +1,440 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "vps-manager",
+  "title": "VPS 代理与运维管家",
+  "description": "SSH 管理 VPS 服务器，一键部署 sing-box / Xray / Mihomo / Hysteria2 / Shadowsocks，生成 Shadowrocket 分享链接与二维码，支持 Clash/Mihomo 节点切换、测速与分流规则编辑，内置 MCP Tools 与 Agent Skills。",
+  "author": "harris",
+  "version": "0.1.0",
+  "main": "dist/index.html",
+  "preload": "preload/services.cjs",
+  "logo": "logo.svg",
+  "categories": ["network"],
+  "platform": ["darwin", "win32", "linux"],
+  "pluginSetting": {
+    "single": true,
+    "height": 760,
+    "backgroundRunning": true
+  },
+  "features": [
+    {
+      "code": "vps-manager",
+      "explain": "打开 VPS 代理与运维管家（服务器监控、SSH 运维、代理一键部署）",
+      "icon": "logo.svg",
+      "cmds": [
+        "vps",
+        "VPS 管理",
+        "服务器管理",
+        "一键部署代理",
+        "SSH 运维"
+      ]
+    },
+    {
+      "code": "proxy-controller",
+      "explain": "Clash / Mihomo 节点切换、延迟测速与代理模式控制",
+      "icon": "logo.svg",
+      "cmds": [
+        "clash",
+        "mihomo",
+        "切换节点",
+        "代理切换",
+        "节点测速"
+      ]
+    },
+    {
+      "code": "deploy-proxy",
+      "explain": "在 VPS 一键部署代理服务端并生成 Shadowrocket 二维码与 Clash 配置",
+      "icon": "logo.svg",
+      "cmds": [
+        "shadowrocket",
+        "部署 clash",
+        "部署 sing-box",
+        "部署 xray",
+        "小火箭"
+      ]
+    },
+    {
+      "code": "rule-editor",
+      "explain": "编辑本地或远端 Clash / Mihomo 分流规则与订阅配置",
+      "icon": "logo.svg",
+      "cmds": [
+        "代理规则",
+        "分流规则",
+        "Clash 规则",
+        "规则编辑器"
+      ]
+    },
+    {
+      "code": "ip-check",
+      "explain": "多维度 IP 查询、纯净度评分、Claude / AI / 流媒体解锁、网站分流与 WebRTC/DNS 泄露检测",
+      "icon": "logo.svg",
+      "cmds": [
+        "ip检测",
+        "ip查询",
+        "纯净度检测",
+        "分流测试",
+        "claude检测"
+      ]
+    }
+  ],
+  "tools": {
+    "vps_list_servers": {
+      "title": "列出 VPS 服务器与隧道",
+      "description": "只读列出已保存的 VPS 服务器档案（自动脱敏密码与私钥）、活跃 SSH 隧道以及可选本机 ~/.ssh/config 主机。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "includeLocalSsh": {
+            "type": "boolean",
+            "description": "是否同时读取本机 ~/.ssh/config 中的主机列表"
+          }
+        }
+      }
+    },
+    "vps_get_metrics": {
+      "title": "采集 VPS 运维监控",
+      "description": "只读采集目标 VPS 的 CPU、内存、磁盘、网速、BBR、监听端口和 systemd 代理服务状态。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "服务器名称、ID 或主机 IP；留空默认使用当前选中或第一台 VPS"
+          },
+          "light": {
+            "type": "boolean",
+            "description": "轻量采集模式（跳过端口和 BBR 探测）"
+          }
+        }
+      }
+    },
+    "vps_discover_proxy": {
+      "title": "扫描服务器已有代理配置",
+      "description": "只读扫描目标 VPS 上已安装或运行中的代理内核、配置文件路径、端口、节点数与前 50 条分流规则摘要。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "服务器名称、ID 或主机 IP；留空默认当前选中 VPS"
+          },
+          "configPath": {
+            "type": "string",
+            "description": "指定要读取的远端配置文件路径"
+          }
+        }
+      }
+    },
+    "vps_manage_service": {
+      "title": "控制 VPS 代理服务",
+      "description": "status/logs 为只读；start/stop/restart 修改远端 systemd 服务状态，强制要求先返回预览并在用户明确同意后传 confirm=true 与 confirmHost。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "目标服务器名称、ID 或 IP"
+          },
+          "serviceName": {
+            "type": "string",
+            "description": "服务名，例如 sing-box、xray、mihomo、clash、hysteria-server、ssserver"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["status", "logs", "start", "stop", "restart"],
+            "description": "操作类型"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "仅用户二次确认后设为 true（start/stop/restart 必填）"
+          },
+          "confirmHost": {
+            "type": "string",
+            "description": "必须精确等于目标 VPS 的 host（IP 或域名）"
+          }
+        },
+        "required": ["serviceName", "action"]
+      }
+    },
+    "vps_deploy_proxy": {
+      "title": "一键部署代理服务",
+      "description": "生成代理部署配置、Shadowrocket URI 与 Clash YAML；仅当 execute=true 且同时传入 confirm=true 与匹配 confirmHost 时才通过 SSH 真实写入服务器。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "目标 VPS 名称、ID 或主机 IP"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": ["singbox-reality", "xray-reality", "hysteria2", "mihomo-node", "ss-rust"],
+            "description": "部署协议"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535,
+            "description": "服务端监听端口"
+          },
+          "host": {
+            "type": "string",
+            "description": "客户端连接地址（默认同 VPS host）"
+          },
+          "sni": {
+            "type": "string",
+            "description": "TLS/Reality 伪装域名"
+          },
+          "nodeName": {
+            "type": "string",
+            "description": "导出的节点名称"
+          },
+          "ssMethod": {
+            "type": "string",
+            "enum": ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm"],
+            "description": "Shadowsocks 2022 加密套件"
+          },
+          "openFirewall": {
+            "type": "boolean",
+            "description": "是否放行防火墙端口（默认 true）"
+          },
+          "exposeController": {
+            "type": "boolean",
+            "description": "是否对外暴露 Mihomo Controller（默认 false）"
+          },
+          "execute": {
+            "type": "boolean",
+            "description": "false 仅预览生成配置；true 时执行 SSH 部署（须配合 confirm/confirmHost）"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "execute=true 时必须为 true"
+          },
+          "confirmHost": {
+            "type": "string",
+            "description": "必须精确等于目标 VPS 的 host"
+          }
+        },
+        "required": ["protocol"]
+      }
+    },
+    "vps_exec_command": {
+      "title": "SSH 执行运维命令",
+      "description": "在目标 VPS 上执行 Shell 命令。始终强制两步二次确认：未传 confirm=true 与匹配 confirmHost 时仅返回待确认命令预览。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "目标服务器名称、ID 或 IP"
+          },
+          "command": {
+            "type": "string",
+            "minLength": 1,
+            "description": "拟执行的远端 Shell 命令"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 180000
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "仅用户二次确认后设为 true"
+          },
+          "confirmHost": {
+            "type": "string",
+            "description": "必须精确等于目标 VPS 的 host"
+          }
+        },
+        "required": ["command"]
+      }
+    },
+    "clash_get_status": {
+      "title": "获取 Clash / Mihomo 状态",
+      "description": "只读查询本地或远端 Clash 控制器的版本、运行模式、策略组与当前选中节点。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "控制器端点名称、ID 或 URL（例如 http://127.0.0.1:9090）；留空默认当前选中控制器"
+          },
+          "includeRules": {
+            "type": "boolean",
+            "description": "是否附带前 40 条运行规则样本"
+          },
+          "includeConnections": {
+            "type": "boolean",
+            "description": "是否附带活跃连接数与总流量汇总"
+          }
+        }
+      }
+    },
+    "clash_switch_proxy": {
+      "title": "切换 Clash 节点或模式",
+      "description": "切换 Clash 运行模式、策略组节点或重载配置；涉及远端或 SSH 隧道控制器时强制要求 confirm=true 与 confirmHost。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "控制器端点名称、ID 或 URL"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["set_mode", "select_proxy", "reload"],
+            "description": "操作类型"
+          },
+          "mode": {
+            "type": "string",
+            "enum": ["direct", "rule", "global"],
+            "description": "action=set_mode 时必填"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "策略组名称（action=select_proxy 时必填）"
+          },
+          "proxyName": {
+            "type": "string",
+            "description": "目标节点名称（action=select_proxy 时必填）"
+          },
+          "configPath": {
+            "type": "string",
+            "description": "可选重载配置文件路径"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "远端或隧道控制器修改时必填 true"
+          },
+          "confirmHost": {
+            "type": "string",
+            "description": "远端控制器主机名或名称"
+          }
+        },
+        "required": ["action"]
+      }
+    },
+    "clash_test_delay": {
+      "title": "代理节点延迟测速",
+      "description": "只读测试指定代理节点或策略组下全部节点的延迟并返回按耗时升序结果。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "endpoint": {
+            "type": "string",
+            "description": "控制器端点名称、ID 或 URL"
+          },
+          "proxyName": {
+            "type": "string",
+            "description": "单个节点名称；若不填则测整个策略组"
+          },
+          "groupName": {
+            "type": "string",
+            "description": "策略组名称；默认测第一个非内置策略组"
+          },
+          "testUrl": {
+            "type": "string",
+            "description": "测速 URL（默认 gstatic generate_204）"
+          },
+          "timeout": {
+            "type": "integer",
+            "minimum": 500,
+            "maximum": 15000
+          }
+        }
+      }
+    },
+    "vps_sync_rules": {
+      "title": "预览或同步远端分流规则",
+      "description": "preview 只读预览；add_rule/remove_rule/push_yaml 会修改服务器配置文件并重启/重载服务，强制要求先预览确认并传 confirm=true 与 confirmHost。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "server": {
+            "type": "string",
+            "description": "目标 VPS 名称、ID 或 IP"
+          },
+          "action": {
+            "type": "string",
+            "enum": ["preview", "add_rule", "remove_rule", "push_yaml"],
+            "description": "操作类型"
+          },
+          "remotePath": {
+            "type": "string",
+            "description": "远端配置文件路径（留空则自动识别）"
+          },
+          "rule": {
+            "type": "string",
+            "description": "add_rule 或 remove_rule 时传入的规则文本，如 DOMAIN-SUFFIX,openai.com,🤖 AI 服务"
+          },
+          "yamlText": {
+            "type": "string",
+            "description": "push_yaml 时传入的完整 YAML 文本"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "写操作确认标志，必须为 true 才实际写入服务器"
+          },
+          "confirmHost": {
+            "type": "string",
+            "description": "必须精确等于目标 VPS 的 host"
+          }
+        },
+        "required": ["action"]
+      }
+    },
+    "ip_check": {
+      "title": "IP 纯净度与分流检测",
+      "description": "只读执行多维度 IP 检测（本机代理/本机直连/VPS 出口/指定 IP）：归属地 ASN、Claude 风险评分、流媒体解锁、网站真实分流及 DNS 泄露排查。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": ["proxy", "direct", "vps", "custom-ip"],
+            "description": "检测模式"
+          },
+          "proxyUrl": {
+            "type": "string",
+            "description": "mode=proxy 时的本地代理地址，默认 http://127.0.0.1:7890"
+          },
+          "server": {
+            "type": "string",
+            "description": "mode=vps 时的目标 VPS 名称、ID 或 IP"
+          },
+          "customIp": {
+            "type": "string",
+            "description": "mode=custom-ip 时的目标 IPv4 或 IPv6 地址"
+          }
+        },
+        "required": ["mode"]
+      }
+    },
+    "vps_load_skill": {
+      "title": "读取内置 Skill 指南",
+      "description": "只读加载本插件内置的 Agent Skill (SKILL.md) 及操作规范手册（vps-ops / proxy-routing / safe-deploy / ip-diagnostics）。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "skill": {
+            "type": "string",
+            "enum": ["overview", "vps-ops", "proxy-routing", "safe-deploy", "ip-diagnostics"],
+            "description": "要加载的指南章节（默认 overview）"
+          }
+        }
+      }
+    }
+  }
+}

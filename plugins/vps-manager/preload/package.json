@@ -1,0 +1,10 @@
+{
+  "name": "vps-manager-preload",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "dependencies": {
+    "js-yaml": "^4.1.0",
+    "ssh2": "^1.16.0"
+  }
+}

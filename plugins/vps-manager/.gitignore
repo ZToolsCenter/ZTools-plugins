@@ -1,0 +1,5 @@
+node_modules/
+dist/
+preload/node_modules/
+*.zpx
+.DS_Store

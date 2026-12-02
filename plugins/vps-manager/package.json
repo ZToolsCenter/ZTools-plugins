@@ -1,0 +1,39 @@
+{
+  "name": "ztools-vps-manager",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "VPS operations, one-click proxy deployment (sing-box / Xray / Mihomo / Hysteria2 / SS), Shadowrocket/Clash export, and Clash/Mihomo node & rule controller for ZTools.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5195",
+    "ensure:preload": "node scripts/ensure-preload-deps.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:preload && npm run test:unit",
+    "test:preload": "npm run ensure:preload && node --test tests/preload/*.test.cjs",
+    "test:unit": "vitest run tests/unit",
+    "build": "npm run ensure:preload && npm run typecheck && npm test && vite build && node scripts/prepare-dist.mjs && npm run verify:dist",
+    "verify:dist": "node scripts/verify-dist.mjs",
+    "preview": "vite preview --host 127.0.0.1 --port 4195"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "@ztools-center/ztools-api-types": "^1.0.1",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.3"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
