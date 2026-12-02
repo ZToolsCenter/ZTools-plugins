@@ -1,0 +1,31 @@
+{
+  "name": "qr-to-link",
+  "version": "1.0.0",
+  "private": true,
+  "description": "ZTools 二维码转链接插件：支持桌面截屏、剪贴板粘贴、本地图片及单图多码识别",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build",
+    "pack": "npm run build && powershell -NoProfile -Command \"Compress-Archive -Path dist\\* -DestinationPath qr-to-link.zip -Force\"",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "vue": "^3.5.13",
+    "zxing-wasm": "^3.1.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/pngjs": "^6.0.5",
+    "@types/qrcode": "^1.5.5",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "@ztools-center/ztools-api-types": "latest",
+    "pngjs": "^7.0.0",
+    "qrcode": "^1.5.4",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7",
+    "vitest": "^3.0.5",
+    "vue-tsc": "^2.2.0"
+  }
+}
