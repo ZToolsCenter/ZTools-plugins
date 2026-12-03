@@ -4,7 +4,6 @@ import {
   visibleCategories,
   CATEGORY_PREF_KEY,
   QUERY_PREF_KEY,
-  SELECTION_PREF_KEY,
   SORT_KEY_PREF_KEY,
   SORT_DIR_PREF_KEY,
   fmtCpu,
@@ -107,7 +106,6 @@ describe("界面状态恢复", () => {
   });
 
   test("无选中项默认进入首行；同 id 快照轮转时粘留选中", () => {
-    expect(SELECTION_PREF_KEY).toBe("pk_selected_process");
     const rows = [row({ id: "first" }), row({ id: "second" })];
     expect(reconcileSelectionKey(null, rows)).toBe(processSelectionKey(rows[0]));
     const selected = processSelectionKey(row({ id: "chrome", snapshotToken: "pid:10:start:old" }));

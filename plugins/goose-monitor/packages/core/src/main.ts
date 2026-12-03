@@ -14,7 +14,6 @@ import {
   visibleCategories,
   CATEGORY_PREF_KEY,
   QUERY_PREF_KEY,
-  SELECTION_PREF_KEY,
   SORT_KEY_PREF_KEY,
   SORT_DIR_PREF_KEY,
   NET_SORT_KEY_PREF_KEY,
@@ -465,7 +464,6 @@ class ProcKillApp {
 
   private setSelectedKey(key: string | null): void {
     this.s.selectedKey = key;
-    this.bridge.setPref(SELECTION_PREF_KEY, key ?? "");
   }
 
   private rememberSelectionIndex(): void {

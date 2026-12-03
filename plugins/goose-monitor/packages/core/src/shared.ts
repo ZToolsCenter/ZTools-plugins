@@ -4,7 +4,6 @@ import type { Category, AppRow, GuiSnapshot } from "./types";
 
 export const QUERY_PREF_KEY = "pk_query";
 export const CATEGORY_PREF_KEY = "pk_category";
-export const SELECTION_PREF_KEY = "pk_selected_process";
 export const SORT_KEY_PREF_KEY = "pk_sort_key";
 export const SORT_DIR_PREF_KEY = "pk_sort_dir";
 /** 网络分类单独记，避免与通用排序互相覆盖。 */
