@@ -1,6 +1,6 @@
 {
   "name": "ztools-s3-downloader",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "private": true,
   "description": "ZTools plugin: download objects from S3-compatible storage with OpenDAL",
   "type": "commonjs",

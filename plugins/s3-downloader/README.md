@@ -25,9 +25,12 @@
 
 ## 支持平台
 
-当前版本支持 **macOS Apple Silicon（arm64）和 Intel（x64）**。
+- macOS Apple Silicon（arm64）
+- macOS Intel（x64）
+- Windows x64
+- Linux x64
 
-插件使用独立的 S3-only Node 原生包，安装包约 4.4 MB。Windows 版本可以复用同一个多平台包，后续会单独发布。
+插件使用独立的 S3-only Node 多平台原生包，安装包约 9.5 MB，包含上述四个平台二进制。
 
 ## 凭证安全
 
