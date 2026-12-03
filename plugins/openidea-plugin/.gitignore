@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+*.log
+.codebuddy/
+
+# 仅用于本地开发，不进入插件发布包
+AGENTS.md
+package-lock.json
