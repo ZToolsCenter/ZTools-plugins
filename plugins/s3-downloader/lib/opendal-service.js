@@ -11,10 +11,10 @@ let opendalVersion = null
 let loadError = null
 
 try {
-  const opendal = require('opendal')
+  const opendal = require('@fagao-ai/opendal-s3')
   Operator = opendal.Operator
   try {
-    opendalVersion = require('opendal/package.json').version
+    opendalVersion = require('@fagao-ai/opendal-s3/package.json').version
   } catch {
     opendalVersion = null
   }

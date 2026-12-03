@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.2 - 2026-12-03
+
+- 改用独立发布的 S3-only Node 原生包
+- 同时支持 macOS Apple Silicon/Intel、Windows x64、Linux x64
+- 安装包约 9.5 MB，包含四个平台原生二进制
+
 ## 0.1.1 - 2026-12-02
 
 - 首次上架插件市场
