@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.2 - 2026-12-03
+
+### 修复
+
+- 修复升级到 ZTools 3.3.0 后插件页报 `TypeError: Cannot read properties of undefined (reading 'notice')`：新版宿主把 Electron 固定到 35.0.0-alpha.2，该版本没有内置 `node:sqlite`，preload 顶层 `require('node:sqlite')` 抛 `No such built-in module` 后 `window.services` 从未赋值。通知库改由新增的纯 JS 只读读取器 `preload/sqlite-lite.js` 解析（支持 WAL 快照、溢出页、64 位整型）
+- 兼容未升级的旧版 ZTools：宿主带 `node:sqlite`（Electron 36.7.3+，如 3.2.x 的 Electron 41）时仍优先走原生实现，缺失或打开失败才启用纯 JS 兜底，且只降级一次不会每轮抛错；三种引擎（原生 / 兜底 / 原生失败降级）对同一份真实通知库的解析结果已逐条比对一致
+- 本地存储由 SQLite 改为 JSON / JSONL：`history.jsonl` 追加写、`config.json` / `state.json` 分文件避免采集写入覆盖用户设置、`apps.json` 按 mtime 缓存；旧 `history.db` 自动并入新存储（只补缺失项，不覆盖），迁移不再依赖宿主是否有 sqlite
+- 采集、旧库迁移、横幅接管恢复等启动副作用移入 `init()`，排在 `window.services` 赋值之后并逐段 try/catch：任一步失败只降级对应功能，不再让整个插件页拿到 undefined
+- `getStatus()` 增加 `dbEngine` 字段（`native` / `lite`），排障时可直接看出当前用的是哪个读取引擎
+
 ## 1.0.1 - 2026-11-12
 
 ### 修复

@@ -8,6 +8,12 @@
 
 ## 更新日志
 
+### v1.0.2 - 2026-12-03
+- 修复 ZTools 3.3.0 下打不开、控制台报 `Cannot read properties of undefined (reading 'notice')`：新版宿主把 Electron 固定到 35，`node:sqlite` 已不是内置模块，preload 顶层 `require` 失败导致 `window.services` 从未赋值。现在通知库改由内置的纯 JS 只读 SQLite 读取器解析（支持 WAL 快照与溢出页）
+- 两版宿主都兼容：ZTools 3.2.x / 更早（Electron 41，自带 `node:sqlite`）仍走原生实现，3.3.0（Electron 35，无该模块）或原生打开失败时自动改用纯 JS 兜底，降级只发生一次；三种走法对同一份通知库的解析结果已逐条比对一致（`getStatus().dbEngine` 可看出当前引擎）
+- 本地存储由 SQLite 改为 JSON / JSONL（`history.jsonl` 只追加），旧 `history.db` 自动并入新存储，只补缺失项、不覆盖新数据；迁移不依赖宿主是否有 sqlite
+- 采集、迁移等启动副作用挪到 `window.services` 赋值之后并逐段兜底：任一步失败只降级对应功能，不再让整个插件页拿到 undefined
+
 ### v1.0.1 - 2026-11-12
 - 修复卡片通知的透明区域挡住鼠标点击的问题：卡片窗默认整窗穿透，只有卡片区域接收点击，卡片间隙、内边距与无卡片时的空窗都不再挡下方操作
 
@@ -52,14 +58,15 @@ npm run build    # 产物输出到 src-ztools/dist（含浮层 overlay.html）
 
 ## 数据存储
 
-- 历史与配置存于本地 SQLite：`<ZTools userData>/cafe-notice/history.db`（notice / app_config / config 三张表）
+- 数据存于 `<ZTools userData>/cafe-notice/`：`history.jsonl`（通知历史，只追加写）、`config.json`（用户配置）、`state.json`（采集游标/统计/选主锁）、`apps.json`（按应用设置）
+- 旧版 SQLite 库 `history.db` 原样保留，首次启动新版本时无论宿主有没有 `node:sqlite` 都会自动并入新存储（只补缺失项、不覆盖）
 - 默认留存 30 天、上限 5000 条，可在配置页调整或一键清空
 - 导出文件落在系统下载目录
 - 除读取本机通知库与注册表外不联网
 
 ## 技术栈
 
-Vue 3 + Vite + TypeScript、Element Plus（按需引入）、node:sqlite、Electron 浮层窗口（createBrowserWindow）
+Vue 3 + Vite + TypeScript、Element Plus（按需引入）、纯 JS 只读 SQLite 读取器（`preload/sqlite-lite.js`，支持 WAL 快照与溢出页）、Electron 浮层窗口（createBrowserWindow）
 
 ## 许可证
 
