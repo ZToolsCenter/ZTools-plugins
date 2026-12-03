@@ -25,9 +25,9 @@
 
 ## 支持平台
 
-当前版本仅支持 **macOS Apple Silicon（arm64）**。
+当前版本支持 **macOS Apple Silicon（arm64）和 Intel（x64）**。
 
-Intel Mac 和 Windows 版本需要分别构建对应的原生下载组件，后续会单独发布。
+插件使用独立的 S3-only Node 原生包，安装包约 4.4 MB。Windows 版本可以复用同一个多平台包，后续会单独发布。
 
 ## 凭证安全
 
@@ -36,3 +36,5 @@ Intel Mac 和 Windows 版本需要分别构建对应的原生下载组件，后�
 ## 源码
 
 https://github.com/fagao-ai/ztools-s3-downloader
+
+原生下载包：https://github.com/fagao-ai/opendal-s3

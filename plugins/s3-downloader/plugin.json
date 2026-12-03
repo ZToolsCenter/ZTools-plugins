@@ -1,8 +1,9 @@
 {
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
   "name": "s3-downloader",
   "title": "S3 下载",
-  "description": "管理 S3 凭证与桶，输入 object key 即可下载到本地（macOS Apple Silicon）",
-  "version": "0.1.1",
+  "description": "管理 S3 凭证与桶，输入 object key 即可下载到本地（macOS Intel / Apple Silicon）",
+  "version": "0.1.3",
   "author": "fagao-ai",
   "homepage": "https://github.com/fagao-ai/ztools-s3-downloader",
   "platform": ["darwin"],
