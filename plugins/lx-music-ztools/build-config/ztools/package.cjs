@@ -3,7 +3,8 @@ const path = require('node:path')
 const assert = require('node:assert/strict')
 const { createHash } = require('node:crypto')
 const allowed = ['plugin.json', 'logo.png', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt', 'native-jobs.html', 'dist', 'preload']
-const required = ['plugin.json', 'logo.png', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt', 'native-jobs.html', 'dist/lx.html', 'dist/lyric.html', 'dist/lx-assets.json', 'dist/source-worker.js', 'dist/pitch_shifter.audioWorklet.js', 'preload/services.js', 'preload/lyric.cjs', 'preload/native-jobs.cjs', 'preload/runtime/index.cjs', 'preload/package-lock.json']
+const sqliteBinding = 'preload/node_modules/@libsql/win32-x64-msvc/index.node'
+const required = ['plugin.json', 'logo.png', 'LICENSE', 'NOTICE', 'THIRD-PARTY-NOTICES.txt', 'native-jobs.html', 'dist/lx.html', 'dist/lyric.html', 'dist/lx-assets.json', 'dist/source-worker.js', 'dist/pitch_shifter.audioWorklet.js', 'preload/services.js', 'preload/lyric.cjs', 'preload/native-jobs.cjs', 'preload/runtime/index.cjs', 'preload/package-lock.json', sqliteBinding]
 function hash(file) { return createHash('sha256').update(fs.readFileSync(file)).digest('hex') }
 function walk(root, prefix = '') {
   return fs.readdirSync(path.join(root, prefix), { withFileTypes: true }).flatMap(entry => {
@@ -23,7 +24,7 @@ function verifyPackage(root, { receipt = true } = {}) {
   const assets = JSON.parse(fs.readFileSync(path.join(root, 'dist/lx-assets.json'), 'utf8'))
   for (const file of assets) assert.ok(fs.existsSync(path.join(root, 'dist', file)), '缺少前端资源：' + file)
   const files = walk(root)
-  assert.ok(!files.some(file => /\.(?:node|sqlite(?:-wal|-shm)?|part)$/i.test(file)), '安装包含原生二进制或用户数据')
+  assert.ok(!files.some(file => file !== sqliteBinding && /\.(?:node|sqlite(?:-wal|-shm)?|part)$/i.test(file)), '安装包含未声明的原生二进制或用户数据')
   const runtime = path.join(root, 'preload')
   const findDependency = (from, name) => {
     let directory = from
@@ -59,7 +60,7 @@ function assemble({ source, destination }) {
   for (const file of allowed) copy(path.join(source, file), path.join(destination, file))
   const files = verifyPackage(destination, { receipt: false }).sort()
   const manifest = JSON.parse(fs.readFileSync(path.join(destination, 'plugin.json'), 'utf8'))
-  fs.writeFileSync(path.join(destination, 'build-info.json'), JSON.stringify({ plugin: { name: manifest.name, version: manifest.version }, upstream: { version: '2.12.6', baseline: '323e4bac' }, runtime: { sqlite: 'node:sqlite', standalone: true }, files: Object.fromEntries(files.map(file => [file, hash(path.join(destination, file))])) }, null, 2))
+  fs.writeFileSync(path.join(destination, 'build-info.json'), JSON.stringify({ plugin: { name: manifest.name, version: manifest.version }, upstream: { version: '2.12.6', baseline: '323e4bac' }, runtime: { sqlite: 'node:sqlite', sqliteFallback: 'libsql (Windows x64)', standalone: true }, files: Object.fromEntries(files.map(file => [file, hash(path.join(destination, file))])) }, null, 2))
   verifyPackage(destination)
   return { root: destination, files: files.length, manifest }
 }

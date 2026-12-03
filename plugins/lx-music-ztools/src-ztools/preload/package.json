@@ -5,6 +5,7 @@
     "iconv-lite": "^0.7.3",
     "image-size": "1.1.0",
     "jschardet": "^3.1.4",
+    "libsql": "0.5.29",
     "message2call": "0.1.3",
     "music-metadata": "^11.15.0",
     "needle": "^3.3.1",

@@ -5,6 +5,7 @@ import { resolve, dirname, join, basename } from 'node:path'
 // source-worker tools. Runtime modules also retain their own original licenses.
 const packages = new Map()
 const missingLicenseFiles = { '@vue/devtools-api@6.6.4': 'build-config/ztools/licenses/vue-devtools-api-6.6.4.txt' }
+const sqliteBinding = '@libsql/win32-x64-msvc'
 function locate(from, name) {
   let current = from
   while (true) {
@@ -23,6 +24,7 @@ function collect(file) {
     if (Object.hasOwn(info.optionalDependencies || {}, name)) continue
     collect(locate(dirname(file), name))
   }
+  if (info.name === 'libsql') collect(locate(dirname(file), sqliteBinding))
 }
 for (const root of ['package.json', 'src-ztools/preload/package.json']) {
   const file = resolve(root), info = JSON.parse(readFileSync(file, 'utf8'))
@@ -40,6 +42,7 @@ for (const [file, info] of packages) {
     const content = readme && readFileSync(join(dirname(file), readme.name), 'utf8')
     const license = content && /^#{1,6}\s+Licen[cs]e\s*$/im.exec(content)
     if (missingLicenseFiles[id]) texts.push(readFileSync(missingLicenseFiles[id], 'utf8').trim())
+    else if (info.name === sqliteBinding) texts.push(readFileSync(join(dirname(locate(dirname(file), 'libsql')), 'LICENSE'), 'utf8').trim())
     else if (license) texts.push(`--- ${readme.name} (License section) ---\n${content.slice(license.index).trim()}`)
     else throw new Error('Missing dependency license text: ' + id + ' (' + basename(dirname(file)) + ')')
   }

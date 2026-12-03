@@ -2,7 +2,7 @@ const { randomUUID } = require('node:crypto')
 const { pathToFileURL } = require('node:url')
 const path = require('node:path')
 const { startWorkerServer } = require('./worker-server.cjs')
-const { DatabaseSync } = require('node:sqlite')
+const { openDatabase } = require('./runtime/database.cjs')
 const fs = require('node:fs')
 
 /** Characterize actual host storage results rather than assuming PouchDB semantics. */
@@ -22,14 +22,13 @@ function probeCapabilities(ztools) {
     if (doc) db.remove(doc)
   }
   const dbPath = path.join(ztools.getPath('pluginData'), `probe-${randomUUID()}.sqlite`)
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true })
-  let sqlite = new DatabaseSync(dbPath)
+  let sqlite = openDatabase(dbPath)
   sqlite.exec('CREATE TABLE test (id INTEGER PRIMARY KEY, value TEXT); INSERT INTO test VALUES (1,\'old\')')
   try { sqlite.exec("BEGIN; UPDATE test SET value='new'; INSERT INTO test VALUES (1,'duplicate'); COMMIT") }
   catch { sqlite.exec('ROLLBACK') }
   const rollback = sqlite.prepare('SELECT value FROM test WHERE id=1').get().value === 'old'
   sqlite.close()
-  sqlite = new DatabaseSync(dbPath)
+  sqlite = openDatabase(dbPath)
   const reopen = sqlite.prepare('SELECT value FROM test WHERE id=1').get().value === 'old'
   sqlite.close(); fs.unlinkSync(dbPath)
   return {
