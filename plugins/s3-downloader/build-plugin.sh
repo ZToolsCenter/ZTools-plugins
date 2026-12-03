@@ -4,11 +4,24 @@ set -euo pipefail
 npm ci --omit=dev --no-audit --no-fund
 
 node - <<'NODE'
-if (process.platform !== 'darwin' || process.arch !== 'arm64') {
-  throw new Error(`This release targets macOS Apple Silicon, got ${process.platform}/${process.arch}`)
+const fs = require('node:fs')
+const path = require('node:path')
+
+const packageDir = path.dirname(require.resolve('@fagao-ai/opendal-s3/package.json'))
+const requiredBinaries = [
+  'opendal_s3.darwin-arm64.node',
+  'opendal_s3.darwin-x64.node',
+  'opendal_s3.win32-x64-msvc.node',
+  'opendal_s3.linux-x64-gnu.node'
+]
+
+for (const file of requiredBinaries) {
+  if (!fs.existsSync(path.join(packageDir, file))) {
+    throw new Error(`Missing native binding: ${file}`)
+  }
 }
 
-const { Operator } = require('opendal')
+const { Operator } = require('@fagao-ai/opendal-s3')
 if (typeof Operator !== 'function') {
   throw new Error('Native download binding is unavailable')
 }
