@@ -1,6 +1,6 @@
 # LX Music for ZTools
 
-LX Music 2.12.6 的第三方 ZTools 原生移植，目标版本 **0.1.2**。保留原 LX 界面、播放器、音源管理、搜索、列表、下载与同步流程，业务服务运行在插件中，无需另装或启动 LX 桌面应用。此项目不是 LX 官方发行版，不附带第三方音源。
+LX Music 2.12.6 的第三方 ZTools 原生移植，目标版本 **0.1.3**。保留原 LX 界面、播放器、音源管理、搜索、列表、下载与同步流程，业务服务运行在插件中，无需另装或启动 LX 桌面应用。此项目不是 LX 官方发行版，不附带第三方音源。
 
 Windows x64 为首验平台。当前已验证原播放器、本地 MP3/FLAC/WAV 与 DSP、受控搜索/榜单/歌单、下载与标签、备份、原桌面歌词、开放 API，以及与官方 LX 2.12.6 的双向同步。真实用户音源样本中已完成一次真实播放和下载；这些结果有明确范围，不能推导所有源或平台均可用。**核心播放/下载检查点已通过30分钟后台与50次进出测试；最终ZIP回归另记。0.1.2通过源码仓库及ZTools插件中心更新流程提交，市场版本以审核合并结果为准。** 完整矩阵见 [功能与验证状态](docs/ztools/compatibility.md)。
 
@@ -12,7 +12,7 @@ npm run build:ztools
 npm run pack:ztools
 ```
 
-目标 ZIP 为 `dist-ztools/lx-music-ztools-0.1.2.zip`，校验值保存到同名 `.zip.sha256`。版本以包内 `plugin.json` 为准，构建回执为 `build-info.json`。相同构建输入按固定顺序和时间戳打包，可比较 ZIP SHA256；不承诺不同机器或依赖版本产生相同字节。
+目标 ZIP 为 `dist-ztools/lx-music-ztools-0.1.3.zip`，校验值保存到同名 `.zip.sha256`。版本以包内 `plugin.json` 为准，构建回执为 `build-info.json`。相同构建输入按固定顺序和时间戳打包，可比较 ZIP SHA256；不承诺不同机器或依赖版本产生相同字节。
 
 在 ZTools「设置 → 插件应用 → 导入本地插件」选择 ZIP，确认安装并启用，输入「洛雪音乐」「LX Music」或 `lxmusic` 打开。也可把 `src-ztools/plugin.json` 注册为开发项目后安装。隔离测试实例中的安装记录不会自动出现在日常实例。播放器入口是 `dist/lx.html`，运行包包含独立依赖，不需要开发服务器或源码目录的 `node_modules`。
 

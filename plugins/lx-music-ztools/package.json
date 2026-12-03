@@ -1,6 +1,6 @@
 {
   "name": "lx-music-ztools",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "LX Music native ZTools port with isolated custom sources, downloads and LX sync",
   "type": "module",
   "scripts": {
