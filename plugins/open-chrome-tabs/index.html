@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'">
+  <title>Chrome 标签页搜索</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="search.js"></script>
+  <script defer src="view.js"></script>
+</head>
+<body>
+  <div id="status" class="status" role="status">正在连接 Chrome…</div>
+  <section id="pairing" class="notice" hidden>
+    <h1>连接 Chrome</h1>
+    <p>首次使用时，复制配对码并粘贴到 Chrome 的「ZTools Chrome 标签页连接器」扩展中。已配对时，请确认 Chrome 和该扩展已启用。</p>
+    <button id="copy" type="button">复制配对码</button>
+    <button id="download" type="button">下载 Chrome 扩展</button>
+  </section>
+  <div id="results" role="listbox" tabindex="0" aria-label="匹配的标签页"></div>
+  <footer id="help" hidden><span>↑ ↓ 选择</span><span>Enter 切换</span></footer>
+</body>
+</html>

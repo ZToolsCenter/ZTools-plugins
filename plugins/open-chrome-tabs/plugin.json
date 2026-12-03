@@ -1,0 +1,18 @@
+{
+  "name": "open-chrome-tabs",
+  "title": "Chrome 标签页搜索",
+  "description": "按标题或网址搜索并切回已打开的 Chrome 标签页。首次使用需配对 Chrome 扩展。",
+  "version": "1.0.4",
+  "author": "BeautyChaser",
+  "platform": ["win32"],
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "search-chrome-tabs",
+      "explain": "搜索并切换到已打开的 Chrome 标签页",
+      "cmds": ["Chrome 标签页", "搜标签页", "chrome tabs", "ctab"]
+    }
+  ]
+}
