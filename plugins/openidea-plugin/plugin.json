@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "openidea-plugin",
+  "title": "OpenIDEA 最近项目",
+  "description": "打开 OpenIDEA 最近项目，支持模糊搜索与一键启动",
+  "author": "zl",
+  "version": "1.0.0",
+  "platform": ["darwin", "win32"],
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "all",
+      "explain": "快速打开 OpenIDEA 最近项目",
+      "cmds": ["OpenIDEA", "OI", "OID", "oo"]
+    }
+  ]
+}
