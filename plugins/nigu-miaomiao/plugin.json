@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "nigu-miaomiao",
+  "title": "拟股喵喵",
+  "description": "A股 / 港股 / 美股实时行情：自选股、指数、分时图与涨跌一眼看清。",
+  "author": "Light_PolarisCN",
+  "version": "1.0.0",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "platform": ["win32", "darwin", "linux"],
+  "pluginSetting": {
+    "single": true,
+    "height": 640
+  },
+  "features": [
+    {
+      "code": "stock",
+      "explain": "打开拟股喵喵行情面板",
+      "icon": "logo.png",
+      "cmds": [
+        "股票",
+        "股价",
+        "行情",
+        "股票行情",
+        "自选股",
+        "看股票",
+        "stock",
+        "拟股喵喵",
+        "喵喵股票"
+      ]
+    },
+    {
+      "code": "stock-query",
+      "explain": "查询选中的股票代码（6 位 A 股 / 5 位港股 / 美股代码）",
+      "icon": "logo.png",
+      "cmds": [
+        {
+          "type": "over",
+          "label": "查询股票"
+        }
+      ]
+    }
+  ]
+}
