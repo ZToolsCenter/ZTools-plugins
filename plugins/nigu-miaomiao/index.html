@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>拟股喵喵</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-color="cn">
+    <div class="app">
+      <header class="topbar">
+        <div class="brand">
+          <img class="logo" src="logo.png" alt="" />
+          <div class="brand-text">
+            <h1>拟股喵喵</h1>
+            <p>A股 · 港股 · 美股，一眼看清</p>
+          </div>
+        </div>
+
+        <div class="search" id="search-wrap">
+          <input
+            id="search"
+            type="text"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="代码 / 名称 / 拼音，回车添加"
+            aria-label="搜索股票"
+          />
+          <button id="search-clear" class="search-clear hidden" type="button" title="清空">✕</button>
+          <div id="suggest" class="suggest hidden" role="listbox"></div>
+        </div>
+
+        <div class="tools">
+          <button id="refresh" class="icon-btn" type="button" title="立即刷新">⟳</button>
+        </div>
+      </header>
+
+      <div id="error" class="error hidden" role="alert"></div>
+
+      <section class="indices" id="indices" aria-label="大盘指数"></section>
+
+      <main class="layout">
+        <section class="panel watch">
+          <div class="panel-head">
+            <h2>自选</h2>
+            <span id="watch-count"></span>
+          </div>
+          <div id="watchlist" class="watchlist" role="list"></div>
+          <div id="empty" class="empty hidden">
+            <p class="empty-cat">(=^･ω･^=)</p>
+            <p>还没有自选股，喵~</p>
+            <p class="empty-tip">在上方输入代码或名称添加</p>
+          </div>
+        </section>
+
+        <section class="panel detail" id="detail">
+          <div class="detail-empty">选择左侧股票查看详情</div>
+        </section>
+      </main>
+
+      <footer class="statusbar">
+        <span id="status">准备中…</span>
+        <span class="spacer"></span>
+        <label class="control">
+          刷新
+          <select id="refresh-rate" aria-label="自动刷新间隔">
+            <option value="3">3 秒</option>
+            <option value="5">5 秒</option>
+            <option value="10">10 秒</option>
+            <option value="30">30 秒</option>
+            <option value="60">60 秒</option>
+            <option value="0">关闭</option>
+          </select>
+        </label>
+        <button id="color-mode" class="ghost-btn" type="button" title="切换涨跌颜色">红涨绿跌</button>
+      </footer>
+    </div>
+
+    <div id="toast" class="toast" role="status"></div>
+
+    <script src="app.js"></script>
+  </body>
+</html>
