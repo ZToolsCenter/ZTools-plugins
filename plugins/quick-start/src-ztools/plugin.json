@@ -1,0 +1,144 @@
+{
+  "description": "永久免费-快速对软件分类, 快速 打开/批量打开 文件夹/应用/ZTools 插件/网址 支持插件别名 支持对应用集中管理(文件/文件夹/ZTools 插件/网址) 闪电启动,音速启动,通过分类",
+  "author": "xiaou",
+  "version": "1.7.0",
+  "logo": "logo.png",
+  "preload": "preload/main.cjs",
+  "main": "dist/index.html",
+  "features": [
+    {
+      "code": "setting",
+      "explain": "闪电启动设置",
+      "cmds": [
+        "ssetting",
+        "rsetting"
+      ]
+    },
+    {
+      "code": "init",
+      "explain": "闪电初始化, 多设备使用, 出现应用无法启动使用",
+      "cmds": [
+        "sinit",
+        "init"
+      ]
+    },
+    {
+      "code": "magnet",
+      "explain": "闪电盒子",
+      "cmds": [
+        "magnet",
+        "闪电盒子",
+        "sBoxView"
+      ]
+    },
+    {
+      "code": "tabView",
+      "explain": "闪电Tab",
+      "cmds": [
+        "sTabView",
+        "闪电Tab"
+      ]
+    },
+    {
+      "code": "ListView",
+      "explain": "闪电列表-显示所有的分类",
+      "cmds": [
+        "sListView",
+        "闪电列表"
+      ]
+    },
+    {
+      "code": "ListAllApp",
+      "explain": "闪电目录和应用应用列表",
+      "cmds": [
+        "sListAllAppView",
+        "闪电目录和应用应用列表"
+      ]
+    },
+    {
+      "code": "ListDirectoryApp",
+      "explain": "闪电目录列表",
+      "cmds": [
+        "sListDirectoryApp",
+        "闪电目录列表"
+      ]
+    },
+    {
+      "code": "ListApp",
+      "explain": "闪电应用列表",
+      "cmds": [
+        "sListApp",
+        "闪电应用列表"
+      ]
+    },
+    {
+      "code": "ListPlugApp",
+      "explain": "ZTools 已安装插件列表",
+      "cmds": [
+        "sListPlug",
+        "闪电插件列表"
+      ]
+    },
+    {
+      "code": "historyList",
+      "explain": "闪电启动历史",
+      "cmds": [
+        "闪电启动历史",
+        "sListHistory"
+      ]
+    },
+    {
+      "code": "addApp",
+      "explain": "闪电启动-增加",
+      "cmds": [
+        {
+          "type": "files",
+          "label": "增加应用-闪电启动",
+          "minLength": 1
+        },
+        {
+          "type": "regex",
+          "label": "增加书签-闪电启动",
+          "match": "/^https?:\\/\\/(?:localhost|(?:(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)(?:\\.(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]\\d|\\d)){3})|(?:(?:[a-z\\u00a1-\\uffff0-9]-*)*[a-z\\u00a1-\\uffff0-9]+)(?:\\.(?:[a-z\\u00a1-\\uffff0-9]-*)*[a-z\\u00a1-\\uffff0-9]+)*(?:\\.(?:[a-z\\u00a1-\\uffff]{2,}))\\.?)(?::\\d{2,5})?(?:[/?#][^\\s\"]*)?$/",
+          "minLength": 8
+        },
+        {
+          "type": "window",
+          "label": "增加书签-闪电启动",
+          "match": {
+            "app": [
+              "chrome.exe",
+              "360chrome.exe",
+              "firefox.exe",
+              "MicrosoftEdge.exe",
+              "360se.exe",
+              "iexplore.exe",
+              "msedge.exe",
+              "Google Chrome.app",
+              "Safari.app",
+              "Microsoft Edge.app",
+              "chrome",
+              "firefox",
+              "SogouExplorer.exe"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "code": "commandList",
+      "explain": "闪电启动命令列表-包含闪电启动全部的命令",
+      "cmds": [
+        "sListCommand"
+      ]
+    }
+  ],
+  "platform": [
+    "darwin",
+    "win32",
+    "linux"
+  ],
+  "name": "quick-start",
+  "homepage": "https://www.github.com/xiaou66",
+  "title": "闪电启动"
+}

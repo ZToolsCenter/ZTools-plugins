@@ -1,0 +1,15 @@
+@import 'element-plus-theme-arco';
+@import 'element-plus-theme-arco/dark';
+@import 'element-plus-theme-arco/glass';
+
+html.glass {
+  color-scheme: light;
+  color: var(--foreground);
+  --accent: var(--plugin-primary-color, var(--el-color-primary));
+  --foreground: var(--el-text-color-primary);
+  --active-row: var(--glass-selected);
+  --line: var(--glass-divider);
+}
+
+html.glass.dark { color-scheme: dark; }
+html, body, #app { background: transparent; }
