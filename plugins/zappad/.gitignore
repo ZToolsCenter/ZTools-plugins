@@ -1,0 +1,36 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# 本地便携运行时与打包产物
+node-portable/
+*.zip
+
+# 本地工作产物（截图、预览包可能含个人环境信息）
+.screenshots/
+.trae-html-share-packages/
+
+# 本地调试脚本：仅保留构建必需的 prepare-plugin.cjs
+scripts/*
+!scripts/prepare-plugin.cjs
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
