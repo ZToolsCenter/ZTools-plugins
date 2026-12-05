@@ -1,0 +1,18 @@
+{
+  "name": "zappad",
+  "title": "ZapPad 快捷启动台",
+  "author": "ZapPad",
+  "description": "集应用管理、分类、搜索、启动、收藏于一体的 Windows 快捷启动工具",
+  "version": "1.11.1",
+  "platform": ["win32"],
+  "main": "index.html",
+  "logo": "logo-v2.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "ZapPad",
+      "explain": "ZapPad - 快捷启动台，管理并快速启动您常用的应用、文件和网站",
+      "cmds": ["ZapPad", "zappad", "启动台", "快捷启动"]
+    }
+  ]
+}
