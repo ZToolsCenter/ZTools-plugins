@@ -6,12 +6,19 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const http = require('node:http');
+const https = require('node:https');
 const { spawn } = require('node:child_process');
 const shared = require('../dagu-transfer-shared.cjs');
 
 const SCP_TIMEOUT_MS = 120 * 1000;
 // 粘贴进来的图片只接受这些格式，扩展名据此决定。
 const DATA_URL = /^data:image\/(png|jpe?g|webp|gif|bmp);base64,([A-Za-z0-9+/=\s]+)$/;
+// 图床上传的超时与响应体上限（与 scp 同一个量级；正常响应远小于上限）。
+const UPLOAD_TIMEOUT_MS = 120 * 1000;
+const MAX_RESPONSE_BODY_BYTES = 2 * 1024 * 1024;
+// 重定向跟随上限（图床迁移如 sm.ms → s.ee 用 308，跳一两跳到新家）。
+const MAX_REDIRECTS = 3;
 
 function isFile(fsImpl, filePath) {
   if (typeof filePath !== 'string' || !filePath) return false;
@@ -262,6 +269,137 @@ function discardShareSource({ path: filePath }, { fsImpl = fs, tmpdir = os.tmpdi
   }
 }
 
+// 一次 multipart POST 的结果收尾。重定向（301/302/303/307/308）返回 null 由外层继续跟随。
+function postMultipartOnce(target, { headers, body, timeoutMs }) {
+  return new Promise((resolve) => {
+    const transport = target.protocol === 'https:' ? https : http;
+    let request;
+    try {
+      request = transport.request(target, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': `multipart/form-data; boundary=${extractBoundary(headers['Content-Type'])}`,
+          'Content-Length': body.length
+        }
+      }, (response) => {
+        const status = response.statusCode ?? null;
+        const location = response.headers.location;
+        if (status != null && status >= 300 && status < 400 && location) {
+          // 重定向：吃掉这个响应体，让外层按 Location 重发（保留方法与体，图床迁移常用 308）。
+          response.resume();
+          try {
+            resolve({ redirect: new URL(location, target) });
+          } catch {
+            resolve({ status, body: '', badRedirect: true });
+          }
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        response.on('data', (chunk) => {
+          size += chunk.length;
+          // 只保留上限内的正文：图床的正常响应远小于上限，超限截断即可，不做断点续传。
+          if (size <= MAX_RESPONSE_BODY_BYTES) chunks.push(chunk);
+        });
+        response.on('end', () => {
+          resolve({ status, body: Buffer.concat(chunks).toString('utf8') });
+        });
+        response.on('error', () => {
+          // 响应阶段的读取错误按已有状态收尾；end 不来则由超时兜底。
+        });
+      });
+    } catch (error) {
+      resolve({ networkError: String(error?.code || error?.message || error) });
+      return;
+    }
+    request.setTimeout(timeoutMs, () => {
+      request.destroy(new Error('timeout'));
+    });
+    request.on('error', (error) => {
+      const timedOut = error?.message === 'timeout';
+      resolve({ networkError: timedOut ? 'timeout' : String(error?.code || error?.message || error) });
+    });
+    request.end(body);
+  });
+}
+
+function extractBoundary(contentType) {
+  return /boundary=([^;]+)/.exec(String(contentType || ''))?.[1] || '';
+}
+
+// 把文件以 multipart/form-data POST 到图床。地址、头（含 Token）、文件参数名都由页面侧的
+// 纯函数决定，这里只负责执行：读文件、拼 multipart、发请求、收响应。
+// 重定向（图床迁移常用 308，如 sm.ms → s.ee）跟随并保留方法与请求体，上限 3 跳。
+// 失败时如实返回状态码或网络错误码，不回显请求头——Token 不能出现在任何给人看的地方。
+function uploadImage({ url, headers = {}, fileField, filePath, fileName, timeoutMs = UPLOAD_TIMEOUT_MS }) {
+  return new Promise((resolve) => {
+    let target;
+    try {
+      target = new URL(url);
+    } catch {
+      resolve({ ok: false, reason: 'bad-url', status: null, body: '' });
+      return;
+    }
+    if (target.protocol !== 'http:' && target.protocol !== 'https:') {
+      resolve({ ok: false, reason: 'bad-url', status: null, body: '' });
+      return;
+    }
+    let fileBuffer;
+    try {
+      if (!isFile(fs, filePath)) {
+        resolve({ ok: false, reason: 'read-file', status: null, body: '' });
+        return;
+      }
+      fileBuffer = fs.readFileSync(filePath);
+    } catch {
+      resolve({ ok: false, reason: 'read-file', status: null, body: '' });
+      return;
+    }
+
+    const boundary = `dagu-transfer-${Date.now()}-${Math.floor(Math.random() * 36 ** 8).toString(36)}`;
+    const safeField = String(fileField || 'file').trim() || 'file';
+    const safeName = path.basename(String(fileName || 'file'));
+    const parts = [];
+    parts.push(Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${safeField}"; filename="${safeName}"\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      'utf8'
+    ));
+    parts.push(fileBuffer, Buffer.from(`\r\n--${boundary}--\r\n`, 'utf8'));
+    const body = Buffer.concat(parts);
+
+    const postHeaders = {
+      ...headers,
+      'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      'Content-Length': body.length
+    };
+
+    // 跟随重定向（上限 3 跳）：每跳都带着同一个 multipart 体与方法重发。
+    const attempt = async (current, jumps) => {
+      if (jumps > MAX_REDIRECTS) {
+        return { status: 310, body: '' }; // 重定向次数超限：按 3xx 失败收尾
+      }
+      const outcome = await postMultipartOnce(current, { headers: postHeaders, body, timeoutMs });
+      if (outcome.redirect) return attempt(outcome.redirect, jumps + 1);
+      return outcome;
+    };
+    attempt(target, 0).then((outcome) => {
+      if (outcome.networkError === 'timeout') {
+        resolve({ ok: false, reason: 'timeout', status: null, body: '', message: '' });
+      } else if (outcome.networkError != null) {
+        resolve({ ok: false, reason: 'network', status: null, body: '', message: outcome.networkError });
+      } else {
+        resolve({
+          ok: outcome.status >= 200 && outcome.status < 300,
+          reason: '',
+          status: outcome.status,
+          body: outcome.body
+        });
+      }
+    });
+  });
+}
+
 function createTransferServices(options = {}) {
   const platform = options.platform ?? process.platform;
   const env = options.env ?? process.env;
@@ -280,6 +418,8 @@ function createTransferServices(options = {}) {
     copyFile: (request) => copyFile(request, scope),
     prepareShareSource: (action) => prepareShareSource(action, scope),
     discardShareSource: (request) => discardShareSource(request, scope),
+    // 图床上传：把文件 POST 到用户配置的 API 地址；超时由页面侧按请求传入（测试可调小）。
+    uploadImage: (request) => uploadImage(request),
     runScp: (request) => runScp(request, {
       binary: binary(),
       platform,
@@ -301,5 +441,6 @@ module.exports = {
   prepareShareSource,
   resolveScpBinary,
   runScp,
-  scpCandidates
+  scpCandidates,
+  uploadImage
 };

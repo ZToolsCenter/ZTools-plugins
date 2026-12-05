@@ -13,6 +13,7 @@ const ICONS = {
   edit: 'pencil',
   folder: 'folder',
   server: 'server',
+  image: 'image',
   up: 'chevron-up',
   down: 'chevron-down',
   trash: 'trash-2',

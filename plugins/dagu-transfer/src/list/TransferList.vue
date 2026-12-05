@@ -43,7 +43,9 @@ onBeforeUnmount(() => {
         :data-kind="row.kind"
         @click="flow.select(index)"
       >
-        <div class="transfer-row-title">{{ row.title }}</div>
+        <div class="transfer-row-title">
+          {{ row.title }}<span v-if="row.badge" class="row-badge">{{ row.badge }}</span>
+        </div>
         <div v-if="row.subtitle" class="transfer-row-subtitle">{{ row.subtitle }}</div>
       </div>
     </div>

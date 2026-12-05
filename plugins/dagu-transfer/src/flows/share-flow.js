@@ -2,6 +2,7 @@
 // 只依赖注入的 services（Node 侧能力）、host（ZTools 接口）与 configStore，不涉及界面。
 
 import { authMode, buildUploadArgs, describeScpFailure, joinRemotePath, scpRequest } from '../core/scp-args.js';
+import { buildImageHostRequest, describeImageHostFailure, extractImageUrl, UPLOAD_TIMEOUT_MS } from '../core/imagehost.js';
 import { splitLocalPath } from '../core/paths.js';
 import { filterTargets, moveHighlight, orderTargets } from '../core/list-model.js';
 import { createStore } from '../core/store.js';
@@ -115,6 +116,21 @@ export function createShareFlow({ services, host, configStore, openSetup = () =>
     };
   }
 
+  async function uploadImageHost(target) {
+    const remoteName = services.uniqueName(source.name);
+    const request = buildImageHostRequest({ target, source: { ...source, name: remoteName }, timeoutMs: UPLOAD_TIMEOUT_MS });
+    const result = await services.uploadImage(request);
+    if (!result.ok) {
+      return { ok: false, path: '', message: describeImageHostFailure(result) };
+    }
+    // 状态码对了还不够：要从返回里认出图片地址才算成功。
+    const { url } = extractImageUrl(result.body, { responsePath: target.responsePath, urlPrefix: target.urlPrefix, api: target.api });
+    if (!url) {
+      return { ok: false, path: '', message: '图床返回里没有识别到图片地址，可在高级里指定地址路径' };
+    }
+    return { ok: true, path: url, message: '' };
+  }
+
   async function upload(target) {
     if (busy) return;
     busy = true;
@@ -126,7 +142,7 @@ export function createShareFlow({ services, host, configStore, openSetup = () =>
     });
     let result;
     try {
-      result = target.type === 'local' ? uploadLocal(target) : await uploadSsh(target);
+      result = target.type === 'local' ? uploadLocal(target) : target.type === 'imagehost' ? await uploadImageHost(target) : await uploadSsh(target);
     } catch (error) {
       result = { ok: false, message: errorText(error) };
     }
@@ -154,7 +170,9 @@ export function createShareFlow({ services, host, configStore, openSetup = () =>
       // 记不住「上次使用」不影响本次上传结果。
     }
     host?.copyText?.(path);
-    await host?.showNotification?.(`已上传到「${target.name}」，路径已复制`);
+    // 图床拿到的是图片地址，其余目标拿到的是存放路径。
+    const copiedLabel = target.type === 'imagehost' ? '地址已复制' : '路径已复制';
+    await host?.showNotification?.(`已上传到「${target.name}」，${copiedLabel}`);
     store.set({ placeholder: '' });
     await collapse(host);
   }
