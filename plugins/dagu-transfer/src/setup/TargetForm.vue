@@ -4,7 +4,7 @@
 import { ref } from 'vue';
 import { iconMarkup } from '../ui/icons.js';
 
-defineProps({
+const props = defineProps({
   form: { type: Object, required: true },
   errors: { type: Object, required: true },
   editing: { type: Boolean, default: false },
@@ -15,11 +15,16 @@ defineProps({
 const emit = defineEmits(['submit', 'cancel', 'pick-directory']);
 
 const showPassword = ref(false);
+const showToken = ref(false);
+// 编辑时已经填了高级选项就展开，让用户看得到它们还在；全新表单默认收起。
+const advancedOpen = ref(
+  Boolean(props.form.fileNameField || props.form.customHeaders || props.form.responsePath || props.form.urlPrefix)
+);
 </script>
 
 <template>
   <form class="form-grid target-form" :class="{ 'target-form-inline': inline }" novalidate @submit.prevent="emit('submit')">
-    <label class="field" :class="{ 'full-field': form.type === 'ssh' }">
+    <label class="field" :class="{ 'full-field': form.type !== 'local' }">
       <span>名称</span>
       <input v-model="form.name" data-field="name" />
       <small v-if="errors.name" class="field-error">{{ errors.name }}</small>
@@ -34,6 +39,58 @@ const showPassword = ref(false);
         </span>
         <small v-if="errors.dir" class="field-error">{{ errors.dir }}</small>
       </label>
+    </template>
+
+    <template v-else-if="form.type === 'imagehost'">
+      <label class="field full-field">
+        <span>API 地址</span>
+        <input v-model="form.api" data-field="api" placeholder="https://你的图床地址/api/upload" />
+        <small v-if="errors.api" class="field-error">{{ errors.api }}</small>
+      </label>
+      <label class="field full-field">
+        <span>Token（可选）</span>
+        <span class="field-control">
+          <input
+            v-model="form.token"
+            data-field="token"
+            :type="showToken ? 'text' : 'password'"
+            autocomplete="new-password"
+            placeholder="在图床的设置页里生成，留空则匿名上传"
+          />
+          <button type="button" class="text-button" :aria-pressed="showToken" @click="showToken = !showToken">
+            {{ showToken ? '隐藏' : '显示' }}
+          </button>
+        </span>
+        <small v-if="form.needsTokenHint && !form.token" class="field-hint" data-field="token-hint">
+          该图床需要 Token 才能上传，未填写大概率失败；也可以先留空保存，之后再来补。
+        </small>
+        <small v-if="errors.token" class="field-error">{{ errors.token }}</small>
+      </label>
+
+      <!-- 高级选项默认收起：常规情况只填名称、API 地址（和 Token）三样就能用。 -->
+      <details class="advanced-fields" data-field="advanced" :open="advancedOpen">
+        <summary>高级选项</summary>
+        <label class="field">
+          <span>文件参数名</span>
+          <input v-model="form.fileNameField" data-field="file-name-field" placeholder="默认 file" />
+          <small v-if="errors.fileNameField" class="field-error">{{ errors.fileNameField }}</small>
+        </label>
+        <label class="field">
+          <span>自定义请求头（JSON）</span>
+          <input v-model="form.customHeaders" data-field="custom-headers" placeholder='例如 {"X-API-Key": "xxx"}' />
+          <small v-if="errors.customHeaders" class="field-error">{{ errors.customHeaders }}</small>
+        </label>
+        <label class="field">
+          <span>地址路径</span>
+          <input v-model="form.responsePath" data-field="response-path" placeholder="默认自动识别，例如 data.links.url" />
+          <small v-if="errors.responsePath" class="field-error">{{ errors.responsePath }}</small>
+        </label>
+        <label class="field">
+          <span>地址前缀</span>
+          <input v-model="form.urlPrefix" data-field="url-prefix" placeholder="返回相对地址时拼接，默认拼 API 域名" />
+          <small v-if="errors.urlPrefix" class="field-error">{{ errors.urlPrefix }}</small>
+        </label>
+      </details>
     </template>
 
     <template v-else>

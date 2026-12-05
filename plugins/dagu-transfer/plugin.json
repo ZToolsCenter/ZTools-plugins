@@ -1,7 +1,7 @@
 {
   "name": "dagu-transfer",
   "title": "大古快传",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "把图片或文件快速上传到本地目录、SSH 服务器，或从 SSH 服务器下载文件",
   "author": "beierweiwei",
   "logo": "icon.png",

@@ -11,9 +11,10 @@ export function createDraft(config) {
   };
 }
 
-// 新建目标的表单初值。username 是表单专用的输入位：存储里只存拼好的 user@host，见 composeTargetInput。
+// 新建目标的表单初值。username 与 token 是表单专用的输入位：存储里只存拼好的 user@host 与
+// 归一化后的图床字段（Token 单独存放，见 targets.js 的 pickPasswords）。
 export function newTargetForm(type) {
-  return { ...normalizeTarget({ type }), username: '', password: '' };
+  return { ...normalizeTarget({ type }), username: '', password: '', token: '' };
 }
 
 // 把存储里的 user@host 拆成表单用的「用户名 + 主机」；没有账号前缀时用户名为空。
@@ -44,9 +45,10 @@ export function isDirty(draft, saved) {
 
 // 把表单里的目标加进草稿（已有同一个 id 时原地替换）。返回 { draft, errors }，errors 为空对象表示成功。
 export function upsertTarget(draft, form) {
-  // 用户名可选，填了才校验：拼成 user@host 后要能通过目标校验，所以不能有空白、@、冒号或控制字符。
-  const username = String(form.username ?? '').trim();
   const errors = {};
+  // 用户名是 SSH 表单专用的输入位，可选，填了才校验：拼成 user@host 后要能通过目标校验，
+  // 所以不能有空白、@、冒号或控制字符。
+  const username = String(form.username ?? '').trim();
   if (username && /[\s@:]/.test(username)) errors.username = '用户名不能包含空格、@ 或冒号';
   else if (username && CONTROL_CHARS.test(username)) errors.username = '用户名不能包含换行或控制字符';
   if (errors.username) return { draft, errors };
@@ -54,12 +56,13 @@ export function upsertTarget(draft, form) {
   // 存储里只存拼好的 user@host：用户名框填了就以它为准，主机框里已带的账号前缀被替换。
   const composed = composeTargetInput(username, form.target);
   Object.assign(errors, validateTarget({ ...form, target: composed }, draft.targets.filter((item) => item.id !== form.id)));
-  const password = form.type === 'ssh' ? String(form.password ?? '') : '';
-  // askpass 辅助脚本按行输出密码，所以密码里不能有换行或其它控制字符。
-  if (!errors.password && CONTROL_CHARS.test(password)) errors.password = '密码不能包含换行或控制字符';
+  // SSH 的密码与图床的 Token 都单独存放；askpass 按行输出密码，所以密码里不能有换行或控制字符。
+  const secretField = form.type === 'ssh' ? 'password' : 'token';
+  const secret = form.type === 'ssh' || form.type === 'imagehost' ? String(form[secretField] ?? '') : '';
+  if (!errors[secretField] && CONTROL_CHARS.test(secret)) errors[secretField] = form.type === 'ssh' ? '密码不能包含换行或控制字符' : 'Token 不能包含换行或控制字符';
   if (Object.keys(errors).length) return { draft, errors };
 
-  const target = { ...normalizeTarget({ ...form, target: composed }), ...(password ? { password } : {}) };
+  const target = { ...normalizeTarget({ ...form, target: composed }), ...(secret ? { [secretField]: secret } : {}) };
   const index = draft.targets.findIndex((item) => item.id === target.id);
   const targets = index < 0 ? [...draft.targets, target] : draft.targets.map((item) => (item.id === target.id ? target : item));
   return { draft: { ...draft, targets }, errors: {} };
