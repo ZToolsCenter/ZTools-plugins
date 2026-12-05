@@ -387,7 +387,7 @@ function handleBackdropClick(e: MouseEvent) {
         <section class="settings-section">
           <h4>关于</h4>
           <div class="about-info">
-            <p><strong>ZapPad</strong> v1.11.0</p>
+            <p><strong>ZapPad</strong> v1.11.2</p>
             <p class="text-muted">Windows 快捷启动台 ZTools 插件</p>
             <p class="text-muted" style="margin-top: 8px;">共 {{ state.items.length }} 个应用 · {{ state.categories.filter(c => !['all','favorites','recent'].includes(c.id)).length }} 个分类 · {{ state.history.length }} 条历史</p>
           </div>
