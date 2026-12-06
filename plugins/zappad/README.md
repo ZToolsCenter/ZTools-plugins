@@ -1,5 +1,44 @@
-# Vue 3 + TypeScript + Vite
+# ZapPad 快捷启动台
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+一个简洁高效的 Windows 快捷启动台，集中管理你的应用、文件、文件夹和网址，一键直达。
 
-Learn more about the recommended Project Setup and IDE Support in the [Vue Docs TypeScript Guide](https://vuejs.org/guide/typescript/overview.html#project-setup).
+## 功能特性
+
+- **多类型添加**：支持 .exe / .lnk 快捷方式、文件、文件夹、网址（URL）以及 Windows 商店应用（UWP）
+- **扫描本机应用**：一键扫描开始菜单与桌面快捷方式，批量导入；支持拼音首字母搜索（如输入 `wx` 匹配微信）
+- **自动分类与一键整理**：按应用名称和类型自动归类（AI / 开发 / 设计 / 办公 / 娱乐 / 系统 / 其他），一键整理归位
+- **自定义分类**：可创建、重命名、删除分类；分类支持拖动排序，「全部 / 收藏 / 最近使用」始终置顶
+- **图标统一**：所有图标自动规范化为统一尺寸与视觉比例，自动处理浅色图标底衬，显示一致不模糊
+- **快速搜索**：名称、路径、拼音首字母、全拼、描述多维模糊搜索，匹配度智能排序
+- **收藏与最近使用**：常用应用一键收藏置顶；自动记录启动历史，最近使用一目了然
+- **拖拽排序**：图标支持自由拖动排列
+- **批量操作**：批量选择后批量删除、批量移动分类
+- **失效检测**：一键找出路径已不存在的应用并清理
+- **管理员启动**：右键以管理员身份运行
+- **数据安全**：数据同时写入插件存储和 `%APPDATA%\WinLaunch\data.json` 外部备份，覆盖安装不丢失
+- **导入导出**：支持 JSON 格式导出与恢复
+- **深浅色主题**：跟随系统自动切换
+
+## 使用方法
+
+1. 点击右上角「+ 添加应用」或「扫描已安装应用」
+2. 选择要添加的应用 / 文件 / 文件夹 / 网址
+3. 在弹出的编辑窗口中确认名称、图标与分类后保存
+4. 点击图标即可启动；右键可打开更多操作（编辑、收藏、管理员启动、删除）
+
+**键盘快捷键**：搜索框内输入关键词快速定位，回车启动第一个匹配项。
+
+## 系统要求
+
+- Windows 10 / 11
+- ZTools 客户端
+
+## 数据与隐私
+
+- 所有应用数据仅保存在本机，不上传任何服务器
+- 图标提取在本地完成
+- 网址图标通过公开 favicon 服务获取，仅用于显示
+
+## 开源协议
+
+MIT
