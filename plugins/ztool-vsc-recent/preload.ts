@@ -1,9 +1,5 @@
 import { loadRecent, loadRecentDetailed } from './src/loader/vscode-stable';
-import {
-  configureWindowsCodeExecutable,
-  openInVSCode,
-  type WindowsCodeConfigurationResult,
-} from './src/launcher/vscode-stable';
+import { openInVSCode, configureWindowsCodeExecutable } from './src/launcher/vscode-stable';
 import type { RecentItem, OpenResult } from './src/types';
 import type { LoadDiagnostic } from './src/loader/vscode-stable';
 
@@ -15,7 +11,7 @@ declare global {
       list(): Promise<RecentItem[]>;
       open(item: RecentItem): Promise<OpenResult>;
       diagnose(): Promise<{ items: RecentItem[]; diag: LoadDiagnostic }>;
-      configureWindowsExecutable(): Promise<WindowsCodeConfigurationResult>;
+      configureWindowsExecutable(): Promise<{ ok: boolean; canceled?: boolean; path?: string; reason?: string }>;
     };
     Fuse: any;
   }
@@ -26,6 +22,7 @@ declare global {
   list: () => loadRecent(),
   open: (item: RecentItem) => openInVSCode(item),
   diagnose: () => loadRecentDetailed(),
+  // 同步返回：唯一一次弹窗由用户点按钮触发
   configureWindowsExecutable: async () => configureWindowsCodeExecutable(),
 };
 

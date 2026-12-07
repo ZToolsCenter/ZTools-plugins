@@ -33,236 +33,164 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.configureWindowsCodeExecutable = configureWindowsCodeExecutable;
+exports.resolveWindowsCodeExecutable = resolveWindowsCodeExecutable;
 exports.createLaunchPlan = createLaunchPlan;
 exports.openInVSCode = openInVSCode;
-const fs_1 = require("fs");
-const os_1 = require("os");
+exports.configureWindowsCodeExecutable = configureWindowsCodeExecutable;
+const fs = __importStar(require("fs"));
 const path = __importStar(require("path"));
 const child_process_1 = require("child_process");
-const VSCODE_BUNDLE_ID = 'com.microsoft.VSCode';
-const MAC_OPEN_COMMAND = '/usr/bin/open';
-const MAC_CODE_RELATIVE_PATH = path.join('Contents', 'Resources', 'app', 'bin', 'code');
-const WINDOWS_CODE_STORAGE_KEY = 'vscode-code-executable-path';
+const WINDOWS_KEY = 'vscode-code-executable-path';
+const MAC_BUNDLE_ID = 'com.microsoft.VSCode';
+const MAC_CODE_RELATIVE = path.join('Contents', 'Resources', 'app', 'bin', 'code');
+function hostZtools() {
+    return globalThis.ztools;
+}
+/** 插件运行在 Electron 渲染进程里，ztools.isWindows() 比 process.platform 更准。 */
 function detectPlatform() {
-    if (typeof ztools !== 'undefined') {
-        if (typeof ztools.isWindows === 'function' && ztools.isWindows())
+    const z = hostZtools();
+    if (z) {
+        if (z.isWindows?.())
             return 'win32';
-        if (typeof ztools.isMacOs === 'function' && ztools.isMacOs())
+        if (z.isMacOs?.() || z.isMacOS?.())
             return 'darwin';
-        if (typeof ztools.isMacOS === 'function' && ztools.isMacOS())
-            return 'darwin';
-        if (typeof ztools.isLinux === 'function' && ztools.isLinux())
+        if (z.isLinux?.())
             return 'linux';
     }
     return process.platform;
 }
-function firstExistingPath(candidates) {
-    for (const candidate of candidates) {
-        if (candidate && (0, fs_1.existsSync)(candidate))
-            return candidate;
+function firstExisting(candidates, exists) {
+    for (const c of candidates) {
+        if (c && exists(c))
+            return c;
     }
     return null;
 }
-function resolveMacCodeCli(env) {
-    const home = env.HOME || (0, os_1.homedir)();
-    const commonCli = firstExistingPath([
-        path.join('/Applications', 'Visual Studio Code.app', MAC_CODE_RELATIVE_PATH),
-        path.join(home, 'Applications', 'Visual Studio Code.app', MAC_CODE_RELATIVE_PATH),
-    ]);
-    if (commonCli)
-        return commonCli;
-    try {
-        const result = (0, child_process_1.spawnSync)('/usr/bin/mdfind', [`kMDItemCFBundleIdentifier == "${VSCODE_BUNDLE_ID}"`], { encoding: 'utf8' });
-        if (result.status !== 0 || typeof result.stdout !== 'string')
-            return null;
-        const indexedCandidates = result.stdout
-            .split(/\r?\n/)
-            .filter(Boolean)
-            .map(appPath => path.join(appPath, MAC_CODE_RELATIVE_PATH));
-        return firstExistingPath(indexedCandidates);
-    }
-    catch {
-        return null;
-    }
-}
-function resolveWindowsCodeExecutable(env) {
-    const candidates = [
-        env.ZTOOLS_VSCODE_EXECUTABLE || '',
-        env.VSCODE_EXECUTABLE || '',
-    ];
-    try {
-        const result = (0, child_process_1.spawnSync)('where.exe', ['code'], { encoding: 'utf8', windowsHide: true });
-        if (result.status === 0 && typeof result.stdout === 'string') {
-            for (const commandPath of result.stdout.split(/\r?\n/).filter(Boolean)) {
-                if (path.extname(commandPath).toLowerCase() === '.exe') {
-                    candidates.push(commandPath);
-                }
-                candidates.push(path.resolve(path.dirname(commandPath), '..', 'Code.exe'));
-            }
-        }
-    }
-    catch {
-        // Fall back to the standard installation directories below.
-    }
-    if (env.LOCALAPPDATA) {
-        candidates.push(path.join(env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe'));
-    }
-    if (env.ProgramFiles) {
-        candidates.push(path.join(env.ProgramFiles, 'Microsoft VS Code', 'Code.exe'));
-    }
-    if (env['ProgramFiles(x86)']) {
-        candidates.push(path.join(env['ProgramFiles(x86)'], 'Microsoft VS Code', 'Code.exe'));
-    }
-    return firstExistingPath(candidates);
-}
-function readConfiguredWindowsCodeExecutable() {
-    if (typeof ztools === 'undefined' || !ztools.dbStorage)
-        return null;
-    try {
-        const configured = ztools.dbStorage.getItem(WINDOWS_CODE_STORAGE_KEY);
-        if (typeof configured !== 'string' || !configured)
-            return null;
-        if ((0, fs_1.existsSync)(configured))
-            return configured;
-        ztools.dbStorage.removeItem(WINDOWS_CODE_STORAGE_KEY);
-    }
-    catch {
-        // Ignore invalid or unavailable plugin storage.
-    }
-    return null;
-}
-function selectWindowsCodeExecutable() {
-    if (typeof ztools === 'undefined' || typeof ztools.showOpenDialog !== 'function')
-        return null;
-    const selected = ztools.showOpenDialog({
-        title: '选择 Visual Studio Code 的 Code.exe',
-        buttonLabel: '选择 Code.exe',
-        filters: [{ name: 'Visual Studio Code', extensions: ['exe'] }],
-        properties: ['openFile'],
+function runCapture(command, args) {
+    return new Promise(resolve => {
+        (0, child_process_1.execFile)(command, args, { windowsHide: true, encoding: 'utf8' }, (err, stdout) => {
+            resolve(err ? '' : String(stdout));
+        });
     });
-    const executable = Array.isArray(selected) ? selected[0] : null;
-    if (!executable)
+}
+function storedWindowsExecutable(exists) {
+    const store = hostZtools()?.dbStorage;
+    if (!store?.getItem)
         return null;
-    if (path.win32.basename(executable).toLowerCase() !== 'code.exe' || !(0, fs_1.existsSync)(executable)) {
-        throw new Error('请选择 VSCode 安装目录中的 Code.exe 文件');
-    }
     try {
-        ztools.dbStorage?.setItem(WINDOWS_CODE_STORAGE_KEY, executable);
+        const saved = store.getItem(WINDOWS_KEY);
+        if (typeof saved !== 'string' || !saved)
+            return null;
+        if (exists(saved))
+            return saved;
+        store.removeItem?.(WINDOWS_KEY);
     }
     catch {
-        // The selected executable remains usable for the current launch.
+        // 存储不可用就当没配置
     }
-    return executable;
+    return null;
 }
 /**
- * 主动重新选择并保存 Windows VSCode 可执行文件。
- * 仅在用户明确点击设置入口时调用，不影响自动发现和启动流程。
+ * 找出 Code.exe。VSCode 可以装在任意盘符（如 D:\Program Files\Microsoft VS Code），
+ * 所以 PATH 上的 code.cmd 才是可靠线索，标准安装目录只是兜底。
  */
-function configureWindowsCodeExecutable() {
-    try {
-        const executable = selectWindowsCodeExecutable();
-        return executable
-            ? { ok: true, path: executable }
-            : { ok: false, canceled: true };
-    }
-    catch (error) {
-        return {
-            ok: false,
-            canceled: false,
-            reason: error instanceof Error ? error.message : String(error),
-        };
-    }
+async function resolveWindowsCodeExecutable(opts = {}) {
+    const env = (opts.env ?? process.env);
+    const exists = opts.exists ?? fs.existsSync;
+    const configured = storedWindowsExecutable(exists);
+    if (configured)
+        return configured;
+    const fromEnv = firstExisting([env.ZTOOLS_VSCODE_EXECUTABLE ?? '', env.VSCODE_EXECUTABLE ?? ''], exists);
+    if (fromEnv)
+        return fromEnv;
+    const lines = (opts.whereOutput !== undefined ? opts.whereOutput : await runCapture('where.exe', ['code']))
+        .split(/\r?\n/)
+        .filter(Boolean);
+    const fromPath = [
+        ...lines.filter(p => p.toLowerCase().endsWith('.exe')),
+        // bin/code.cmd -> <install dir>/Code.exe
+        ...lines.map(p => path.resolve(path.dirname(p), '..', 'Code.exe')),
+    ];
+    const foundOnPath = firstExisting(fromPath, exists);
+    if (foundOnPath)
+        return foundOnPath;
+    return firstExisting([
+        env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Programs', 'Microsoft VS Code', 'Code.exe') : '',
+        env.ProgramFiles ? path.join(env.ProgramFiles, 'Microsoft VS Code', 'Code.exe') : '',
+        env['ProgramFiles(x86)'] ? path.join(env['ProgramFiles(x86)'], 'Microsoft VS Code', 'Code.exe') : '',
+    ], exists);
 }
-function resolveWindowsCodeExecutableWithFallback(env) {
-    return (readConfiguredWindowsCodeExecutable() ||
-        resolveWindowsCodeExecutable(env) ||
-        selectWindowsCodeExecutable());
+async function resolveMacCodeCli(opts = {}) {
+    const env = (opts.env ?? process.env);
+    const exists = opts.exists ?? fs.existsSync;
+    const home = env.HOME ?? '';
+    const common = firstExisting([
+        path.join('/Applications', 'Visual Studio Code.app', MAC_CODE_RELATIVE),
+        home ? path.join(home, 'Applications', 'Visual Studio Code.app', MAC_CODE_RELATIVE) : '',
+    ], exists);
+    if (common)
+        return common;
+    const indexed = (opts.mdfindOutput ?? (await runCapture('/usr/bin/mdfind', [`kMDItemCFBundleIdentifier == "${MAC_BUNDLE_ID}"`])))
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .map(appPath => path.join(appPath, MAC_CODE_RELATIVE));
+    return firstExisting(indexed, exists);
 }
-function hasOption(options, key) {
-    return Object.prototype.hasOwnProperty.call(options, key);
-}
-function createLaunchPlan(item, options = {}) {
-    const platform = options.platform ?? detectPlatform();
-    const env = options.env ?? process.env;
+/** 纯函数（除注入的 IO）——参数都来自 argv，不经过 shell 解析。 */
+async function createLaunchPlan(item, opts = {}) {
+    const platform = opts.platform ?? detectPlatform();
+    const env = (opts.env ?? process.env);
     if (platform === 'darwin') {
         if (item.kind === 'remote') {
-            const macCodeCli = hasOption(options, 'macCodeCli')
-                ? options.macCodeCli ?? null
-                : resolveMacCodeCli(env);
-            if (!macCodeCli) {
-                throw new Error('未找到 VSCode 应用包内的 code CLI，无法可靠打开远程项目');
-            }
-            return {
-                command: macCodeCli,
-                args: ['--folder-uri', item.rawPath],
-                waitForExit: true,
-                detached: false,
-            };
+            const cli = opts.macCodeCli !== undefined ? opts.macCodeCli : await resolveMacCodeCli(opts);
+            if (!cli)
+                throw new Error('未找到 VSCode 内的 code 命令行，无法打开远程项目');
+            return { command: cli, args: ['--folder-uri', item.rawPath], detached: false, waitForExit: true };
         }
-        return {
-            command: MAC_OPEN_COMMAND,
-            args: ['-b', VSCODE_BUNDLE_ID, item.rawPath],
-            waitForExit: true,
-            detached: false,
-        };
+        return { command: '/usr/bin/open', args: ['-b', MAC_BUNDLE_ID, item.rawPath], detached: false, waitForExit: true };
     }
     if (platform === 'win32') {
-        const executable = hasOption(options, 'windowsCodeExecutable')
-            ? options.windowsCodeExecutable ?? null
-            : resolveWindowsCodeExecutable(env);
-        if (!executable) {
-            throw new Error('未找到 VSCode 的 Code.exe，请确认已安装稳定版 Visual Studio Code');
-        }
+        const exe = opts.windowsCodeExecutable !== undefined
+            ? opts.windowsCodeExecutable
+            : await resolveWindowsCodeExecutable(opts);
+        if (!exe)
+            throw new Error('未找到 Code.exe，请安装稳定版 Visual Studio Code');
         return {
-            command: executable,
+            command: exe,
             args: item.kind === 'remote' ? ['--folder-uri', item.rawPath] : [item.rawPath],
-            waitForExit: false,
             detached: true,
+            waitForExit: false,
         };
     }
-    const extraPaths = ['/usr/local/bin', '/usr/bin', '/bin'];
-    const currentPath = env.PATH || '';
-    const pathParts = currentPath.split(path.delimiter).filter(Boolean);
-    const missingPaths = extraPaths.filter(extraPath => !pathParts.includes(extraPath));
-    env.PATH = [...pathParts, ...missingPaths].join(path.delimiter);
     return {
         command: 'code',
         args: item.kind === 'remote' ? ['--folder-uri', item.rawPath] : [item.rawPath],
-        waitForExit: true,
         detached: false,
+        waitForExit: true,
     };
 }
-function executeLaunchPlan(plan, env, spawnProcess) {
+function execute(plan, env, spawnProcess) {
     return new Promise(resolve => {
         let settled = false;
-        const settle = (result) => {
-            if (settled)
-                return;
+        const settle = (r) => { if (!settled) {
             settled = true;
-            resolve(result);
-        };
+            resolve(r);
+        } };
         try {
             const child = spawnProcess(plan.command, plan.args, {
                 env,
                 detached: plan.detached,
                 stdio: 'ignore',
                 shell: false,
-                windowsHide: true,
+                // 故意不传 windowsHide：Code.exe 是 GUI 程序，SW_HIDE 会让冷启动出来的
+                // VSCode 窗口一直隐藏（进程在，窗口不显示）。已经有实例在跑时只是转发，
+                // 所以这个坑只在冷启动时暴露。
             });
-            child.once('error', error => settle({ ok: false, reason: error.message }));
+            child.once('error', e => settle({ ok: false, reason: e.message }));
             if (plan.waitForExit) {
-                child.once('exit', (code, signal) => {
-                    if (code === 0) {
-                        settle({ ok: true });
-                        return;
-                    }
-                    const detail = code === null ? `signal:${signal ?? 'unknown'}` : `code:${code}`;
-                    settle({
-                        ok: false,
-                        reason: `VSCode 启动命令异常退出(${detail})，请确认应用已安装且命令可用`,
-                    });
-                });
+                child.once('exit', (code, signal) => settle(code === 0
+                    ? { ok: true }
+                    : { ok: false, reason: `启动命令异常退出(${code === null ? `signal:${signal}` : `code:${code}`})` }));
             }
             else {
                 child.once('spawn', () => settle({ ok: true }));
@@ -270,29 +198,46 @@ function executeLaunchPlan(plan, env, spawnProcess) {
             if (plan.detached)
                 child.unref();
         }
-        catch (error) {
-            settle({ ok: false, reason: error instanceof Error ? error.message : String(error) });
+        catch (e) {
+            settle({ ok: false, reason: e instanceof Error ? e.message : String(e) });
         }
     });
 }
-/**
- * 打开 VSCode 最近项目。所有用户路径都通过 argv 传递，不经过 shell 解析。
- */
-async function openInVSCode(item, options = {}) {
+async function openInVSCode(item, opts = {}) {
     try {
-        const env = { ...(options.env ?? process.env) };
-        const platform = options.platform ?? detectPlatform();
-        const effectiveOptions = { ...options, platform, env };
-        if (platform === 'win32' && !hasOption(options, 'windowsCodeExecutable')) {
-            effectiveOptions.windowsCodeExecutable = resolveWindowsCodeExecutableWithFallback(env);
-        }
-        const plan = createLaunchPlan(item, effectiveOptions);
-        return await executeLaunchPlan(plan, env, options.spawnProcess ?? child_process_1.spawn);
+        const env = (opts.env ?? process.env);
+        const plan = await createLaunchPlan(item, { ...opts, env });
+        return await execute(plan, env, opts.spawnProcess ?? child_process_1.spawn);
     }
-    catch (error) {
-        return {
-            ok: false,
-            reason: error instanceof Error ? error.message : String(error),
-        };
+    catch (e) {
+        return { ok: false, reason: e instanceof Error ? e.message : String(e) };
+    }
+}
+/**
+ * 用户手动指定 Code.exe。只在点击页面上的按钮时调用——启动流程绝不能弹模态框，
+ * 否则渲染进程被同步对话框卡住，整个插件窗口失去响应。
+ */
+function configureWindowsCodeExecutable() {
+    const z = hostZtools();
+    if (typeof z?.showOpenDialog !== 'function') {
+        return { ok: false, reason: '当前 ZTools 版本不支持选择文件' };
+    }
+    try {
+        const picked = z.showOpenDialog({
+            title: '选择 Visual Studio Code 的 Code.exe',
+            buttonLabel: '选择 Code.exe',
+            properties: ['openFile'],
+        });
+        const exe = Array.isArray(picked) ? String(picked[0] ?? '') : '';
+        if (!exe)
+            return { ok: false, canceled: true };
+        if (path.win32.basename(exe).toLowerCase() !== 'code.exe' || !fs.existsSync(exe)) {
+            return { ok: false, reason: '请选择 VSCode 安装目录中的 Code.exe' };
+        }
+        z.dbStorage?.setItem?.(WINDOWS_KEY, exe);
+        return { ok: true, path: exe };
+    }
+    catch (e) {
+        return { ok: false, reason: e instanceof Error ? e.message : String(e) };
     }
 }

@@ -8,3 +8,7 @@ coverage/
 *.js.map
 *.d.ts
 !src/**/*.d.ts
+
+# 本地 agent 状态
+.pi/
+dist/
