@@ -502,6 +502,9 @@ var require_preloadHelpers = __commonJS({
       "getHostUser",
       // uTools 一键登录（只暴露这一个能力，不暴露宿主对象本身）
       "fetchUserServerTemporaryToken",
+      // 宿主内置 AI（uTools utools.ai / ZTools ztools.ai，免用户配置 Key）
+      "hostAiChat",
+      "hostAiModels",
       // 插件载荷
       "getImageSourceFromPluginPayload"
     ];
@@ -522,6 +525,10 @@ var require_preloadHelpers = __commonJS({
       setupFontTools(platform);
       setupUserAPI(platform);
       setupMiscAPIs(platform);
+      setupHostAiApi(platform, {
+        getAiApi: typeof platform.getAiApi === "function" ? platform.getAiApi : () => null,
+        extraOption: typeof platform.getAiExtraOption === "function" ? platform.getAiExtraOption() : {}
+      });
       _exposeApisToPage(PAGE_API_NAMES, platform.getName());
     };
     var setupImageDialog = (platform) => {
@@ -911,6 +918,45 @@ var require_preloadHelpers = __commonJS({
         }
       };
     };
+    var setupHostAiApi = (platform, opts) => {
+      if (typeof window === "undefined") return;
+      const getAiApi = typeof opts?.getAiApi === "function" ? opts.getAiApi : () => null;
+      const allowedKeys = Array.isArray(opts?.allowedOptionKeys) ? opts.allowedOptionKeys : ["model", "reasoning_effort", "reasoningEffort", "messages"];
+      const extraOption = opts?.extraOption && typeof opts.extraOption === "object" ? opts.extraOption : {};
+      const sanitizeOption = (option) => {
+        const safe = { ...extraOption };
+        if (!option || typeof option !== "object" || Array.isArray(option)) return safe;
+        for (const key of allowedKeys) {
+          if (Object.prototype.hasOwnProperty.call(option, key)) {
+            safe[key] = option[key];
+          }
+        }
+        return safe;
+      };
+      window.hostAiChat = (option) => {
+        const api = getAiApi();
+        if (!api || typeof api.ai !== "function") {
+          return Promise.reject(new Error("当前宿主不支持 AI 能力"));
+        }
+        try {
+          return Promise.resolve(api.ai(sanitizeOption(option)));
+        } catch (e) {
+          return Promise.reject(e);
+        }
+      };
+      window.hostAiModels = () => {
+        const api = getAiApi();
+        if (!api || typeof api.allAiModels !== "function") {
+          return Promise.resolve([]);
+        }
+        try {
+          return Promise.resolve(api.allAiModels()).then((models) => Array.isArray(models) ? models : []);
+        } catch (e) {
+          console.warn(`[${platform.getName()} preload] 获取 AI 模型列表失败:`, e);
+          return Promise.resolve([]);
+        }
+      };
+    };
     var setupMiscAPIs = (platform) => {
       if (typeof window === "undefined") return;
       const _sanitizeOpenDialogOptions = (options) => {
@@ -1157,7 +1203,24 @@ var require_preloadHelpers = __commonJS({
             return true;
           }
           return false;
-        }
+        },
+        // 宿主内置 AI 对象查找：aiApiKeys 由各端传入（uTools: ['utools']，
+        // ZTools: ['ztools']），不在此处跨端兜底，避免把 ZTools 误当 uTools。
+        getAiApi: () => {
+          const keys = Array.isArray(opts.aiApiKeys) ? opts.aiApiKeys : [];
+          if (typeof window !== "undefined") {
+            for (const key of keys) {
+              if (window[key]) return window[key];
+            }
+          }
+          if (typeof globalThis !== "undefined") {
+            for (const key of keys) {
+              if (globalThis[key]) return globalThis[key];
+            }
+          }
+          return null;
+        },
+        getAiExtraOption: () => opts.aiExtraOption && typeof opts.aiExtraOption === "object" ? opts.aiExtraOption : {}
       };
       return { platform, getHostTools: getHostTools2, getHostAppVersion: getHostAppVersion2, getHostAppInfo };
     };
@@ -1226,6 +1289,7 @@ var require_preloadHelpers = __commonJS({
       setupWindowControl,
       setupFontTools,
       setupUserAPI,
+      setupHostAiApi,
       setupMiscAPIs,
       getHostTools,
       getHostPath,
@@ -1245,6 +1309,9 @@ if (typeof window !== "undefined") {
     // 否则会把 ZTools API 别名成 window.utools，导致页面侧平台判定错配。
     apiKeys: ["hostTools", "ztools"],
     userFnName: "getZtoolsUser",
-    contactUrl: "https://qm.qq.com/q/xdx9hstuGA"
+    contactUrl: "https://qm.qq.com/q/xdx9hstuGA",
+    // 宿主内置 AI：ztools.ai() / ztools.allAiModels()。ztools.ai 的 option
+    // 只认 model/messages/tools，不附加 reasoning 类字段（那是 aiChat 的）。
+    aiApiKeys: ["ztools"]
   });
 }
