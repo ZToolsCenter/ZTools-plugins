@@ -2,8 +2,9 @@
   "name": "ztool-vsc-recent",
   "title": "VSCode 最近项目",
   "description": "快速打开最近的 VSCode 项目、工作区与远程会话",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "author": "derekxia1988",
+  "platform": ["win32", "darwin", "linux"],
   "main": "index.html",
   "logo": "logo.png",
   "preload": "preload.js",
@@ -11,19 +12,7 @@
     {
       "code": "vsc-recent",
       "explain": "最近打开的 VSCode 项目",
-      "platform": [
-        "win32",
-        "darwin",
-        "linux"
-      ],
-      "cmds": [
-        "vsc"
-      ]
+      "cmds": ["vsc"]
     }
-  ],
-  "platform": [
-    "linux",
-    "win32",
-    "darwin"
   ]
 }

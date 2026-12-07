@@ -21,12 +21,6 @@ const runtimePackageFiles = {
     'LICENSE',
     'dist/fuse.cjs',
   ],
-  'sql.js': [
-    'package.json',
-    'LICENSE',
-    'dist/sql-wasm.js',
-    'dist/sql-wasm.wasm',
-  ],
 };
 
 function copyFile(relativePath) {
