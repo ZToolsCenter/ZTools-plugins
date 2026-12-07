@@ -8,9 +8,6 @@ importers:
 
   .:
     dependencies:
-      '@esbuild/win32-x64':
-        specifier: 0.28.2
-        version: 0.28.2
       '@moruteaven/identity-sdk':
         specifier: file:./vendor/identity-sdk
         version: file:vendor/identity-sdk
@@ -666,7 +663,8 @@ snapshots:
   '@esbuild/win32-ia32@0.28.2':
     optional: true
 
-  '@esbuild/win32-x64@0.28.2': {}
+  '@esbuild/win32-x64@0.28.2':
+    optional: true
 
   '@eslint-community/eslint-utils@4.10.1(eslint@10.12.0)':
     dependencies:
