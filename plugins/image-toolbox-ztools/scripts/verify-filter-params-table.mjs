@@ -249,7 +249,6 @@ globalThis.fabric = {
 
 // ── 载入被测模块 ──
 
-fs.writeFileSync('C:/Users/c/AppData/Local/Temp/mtruth.txt', import.meta.url + '\n');
 const filters = await import('../core/src/utils/filters.js');
 const { FILTER_PARAMS, FILTER_PRESETS } = filters;
 
