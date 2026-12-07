@@ -23,16 +23,6 @@ import {sendNotification} from "@/utils/notificationChan";
 
 const sslMonitorPrefix = 'sslmonitor';
 
-const url = preload.url;
-const https = preload.https;
-
-const dns = preload.dns
-
-const {promisify} = preload.util
-
-const resolveA = promisify(dns.resolve4);
-const resolveAAAA = promisify(dns.resolve6);
-const resolveCNAME = promisify(dns.resolveCname);
 
 // 定义常量配置
 const EXPIRY_THRESHOLDS = {
@@ -53,7 +43,7 @@ async function getDnsRecord(hostname) {
 
     try {
         // 尝试获取 A 记录
-        const aRecords = await resolveA(hostnameWithoutPort);
+        const aRecords = await preload.resolveDns(hostnameWithoutPort, 'A');
         if (aRecords && aRecords.length > 0) {
             return {type: 'A', address: aRecords[0]};
         }
@@ -63,7 +53,7 @@ async function getDnsRecord(hostname) {
 
     try {
         // 尝试获取 CNAME 记录
-        const cnameRecords = await resolveCNAME(hostnameWithoutPort);
+        const cnameRecords = await preload.resolveDns(hostnameWithoutPort, 'CNAME');
         if (cnameRecords && cnameRecords.length > 0) {
             return {type: 'CNAME', address: cnameRecords[0]};
         }
@@ -73,7 +63,7 @@ async function getDnsRecord(hostname) {
 
     try {
         // 尝试获取 AAAA 记录
-        const aaaaRecords = await resolveAAAA(hostnameWithoutPort);
+        const aaaaRecords = await preload.resolveDns(hostnameWithoutPort, 'AAAA');
         if (aaaaRecords && aaaaRecords.length > 0) {
             return {type: 'AAAA', address: aaaaRecords[0]};
         }
@@ -95,29 +85,14 @@ export async function checkSSLCertificateExpiry(inputUrl) {
     // 解析URL
     let parsedUrl;
     try {
-        parsedUrl = new url.URL(inputUrl);
+        parsedUrl = new URL(inputUrl);
     } catch (error) {
         throw new Error('URL解析失败: ' + error.message);
     }
 
-    // 配置请求参数
     const hostname = parsedUrl.hostname;
-    const port = parsedUrl.port || 443;
-    const requestOptions = {
-        hostname: normalizeHostname(hostname),
-        port,
-        method: 'HEAD',
-        agent: false,
-        rejectUnauthorized: false,
-        timeout: 2000,
-    };
-
-    try {
-        const certificate = await getCertificate(requestOptions);
-        return await analyzeCertificate(certificate, hostname);
-    } catch (error) {
-        throw error;
-    }
+    const certificate = await preload.readCertificate(normalizeHostname(hostname), parsedUrl.port || 443);
+    return analyzeCertificate(certificate, hostname);
 }
 
 /**
@@ -129,35 +104,6 @@ function normalizeHostname(hostname) {
     return hostname.includes('*')
         ? hostname.replace('*.', 'domainhelper.')
         : hostname;
-}
-
-/**
- * 获取SSL证书
- * @param {object} options
- * @returns {Promise<object>}
- */
-function getCertificate(options) {
-    return new Promise((resolve, reject) => {
-        const req = https.request(options, (res) => {
-            const cert = res.socket.getPeerCertificate(true);
-            if (!cert) {
-                reject(new Error('无法获取证书信息'));
-                return;
-            }
-            resolve(cert);
-        });
-
-        req.setTimeout(4000, () => {
-            req.destroy();
-            reject(new Error('请求超时，请检查网络连接'));
-        });
-
-        req.on('error', (error) => {
-            reject(new Error(`请求失败: ${error.message}`));
-        });
-
-        req.end();
-    });
 }
 
 /**
@@ -211,7 +157,7 @@ export async function addSslMonitor(obj, isEdit = false) {
     let {uri, type, address, domain, remark, cloud, account_key} = obj
     const url = uri.includes('://') ? uri : `https://${uri}`;
     // 解析url
-    const parsedUrl = new preload.url.URL(url);
+    const parsedUrl = new window.URL(url);
     const port = parsedUrl.port || 443;
     uri = port === 443 ? parsedUrl.hostname : `${parsedUrl.hostname}:${port}`;
 
@@ -250,10 +196,10 @@ export async function addSslMonitor(obj, isEdit = false) {
         data.is_wildcard = isWildcard;
         data.expire_time = timestamp;
         // 存入utools
-        utools.dbStorage.setItem(key, data)
+        ztools.dbStorage.setItem(key, data)
     } catch (error) {
         // 失败后 删除监控的域名
-        utools.dbStorage.removeItem(key);
+        ztools.dbStorage.removeItem(key);
         throw error;
     }
     if (isEdit) {
@@ -314,7 +260,7 @@ export function getAllSslMonitor(domian = "") {
     if (domian) {
         keyPrefix = `${sslMonitorPrefix}/${domian}`
     }
-    const keys = utools.db.allDocs(keyPrefix);
+    const keys = ztools.db.allDocs(keyPrefix);
     return keys.map(item => {
         return {
             _id: item._id,
@@ -421,7 +367,7 @@ export async function updateOneDomainMonitor(domain) {
     // 获取根域名
     const rootDomain = psl.get(domainWithoutPort);
     const key = `${sslMonitorPrefix}/${rootDomain}/${domain}`;
-    const data = utools.dbStorage.getItem(key);
+    const data = ztools.dbStorage.getItem(key);
     if (data) {
         await addSslMonitor(data)
     }
@@ -465,7 +411,7 @@ export async function monitorSSL(onNotifcation, onError, key = null) {
                 });
                 // 更新静默时间
                 record.silence_time = now + SILENCE_PERIODS.NOTICE;
-                utools.dbStorage.setItem(record._id, record);
+                ztools.dbStorage.setItem(record._id, record);
             } else if (remainingDays > EXPIRY_THRESHOLDS.CRITICAL && remainingDays <= EXPIRY_THRESHOLDS.WARNING) {
                 notifyRecords.push({
                     title: record.uri,
@@ -474,7 +420,7 @@ export async function monitorSSL(onNotifcation, onError, key = null) {
                 });
                 // 更新静默时间
                 record.silence_time = now + SILENCE_PERIODS.WARNING;
-                utools.dbStorage.setItem(record._id, record);
+                ztools.dbStorage.setItem(record._id, record);
             } else if (remainingDays <= EXPIRY_THRESHOLDS.CRITICAL) {
                 notifyRecords.push({
                     title: record.uri,
@@ -512,7 +458,7 @@ export async function monitorSSL(onNotifcation, onError, key = null) {
             `${record.title}: ${record.content}`
         ).join('\n');
 
-        utools.showNotification(title, '域名助手');
+        ztools.showNotification(title, '域名助手');
         onNotifcation();
 
         // 如果配置了通知渠道，则发送通知

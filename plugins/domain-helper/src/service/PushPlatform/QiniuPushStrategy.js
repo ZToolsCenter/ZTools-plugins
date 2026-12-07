@@ -2,8 +2,6 @@ import {IPushStrategy} from './IPushStrategy.js';
 import {httpGet, httpMethod, httpPost} from "@/utils/http";
 import * as x509 from '@peculiar/x509'
 
-const crypto = preload.crypto
-const url = preload.url
 
 // 七牛云 API 基础配置
 const QINIU_CONFIG = {
@@ -25,14 +23,12 @@ export class QiniuPushStrategy extends IPushStrategy {
     }
 
     hmacSha1(encodedFlags, secretKey) {
-        const hmac = crypto.createHmac('sha1', secretKey);
-        hmac.update(encodedFlags);
-        return hmac.digest('base64');
+        return preload.hmac('sha1', secretKey, encodedFlags, 'base64');
     }
 
     // 认证相关方法
     generateAccessToken(mac, requestURI, reqBody = null) {
-        const u = new url.URL(requestURI);
+        const u = new URL(requestURI);
         const path = u.pathname + u.search;
         let access = path + '\n';
         if (reqBody) {

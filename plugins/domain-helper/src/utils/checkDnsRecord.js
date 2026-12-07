@@ -1,8 +1,6 @@
 import {httpGet} from "@/utils/http";
 import {TcpmkDnsTool} from "@/utils/TcpmkDnsTool";
 
-const dns = preload.dns.promises
-
 const WAY_MAP = {
     google: "https://dns.google/resolve", // 需代理
     cloudflare: "https://cloudflare-dns.com/dns-query", // 需代理
@@ -57,7 +55,7 @@ export async function checkDnsRecord(domain, expectedValue, timeout = 60, interv
 
 export async function checkDnsRecordByLocal(domain, expectedValue) {
     try {
-        const records = await dns.resolveTxt(domain);
+        const records = await preload.resolveDns(domain, 'TXT');
         const flatRecords = records.flat();
         return !!flatRecords.includes(expectedValue);
     } catch (err) {

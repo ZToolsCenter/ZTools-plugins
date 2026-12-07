@@ -141,7 +141,7 @@ const verifyDns = async ({sslId, isOld = false, callback = null}) => {
     open.value = true;
     isDoing.value = true;
     // 此方法支持继续验证
-    const sslRecord = utools.dbStorage.getItem(sslId);
+    const sslRecord = ztools.dbStorage.getItem(sslId);
     if (!sslRecord) {
         message.error('未找到对应的证书记录');
         open.value = false;
@@ -217,7 +217,7 @@ const verifyDns = async ({sslId, isOld = false, callback = null}) => {
 const acmeDo = async ({sslId, isOld = false, callback = null}) => {
 
     // 此方法支持继续验证
-    const sslRecord = utools.dbStorage.getItem(sslId);
+    const sslRecord = ztools.dbStorage.getItem(sslId);
     if (!sslRecord) {
         message.error('未找到对应的申请记录');
         open.value = false;
@@ -339,7 +339,7 @@ const acmeDo = async ({sslId, isOld = false, callback = null}) => {
             // 如果申请成功了， 申请中的证书记录改为已签发
             // sslRecord.status = SSL_STATUS.COMPLETED;
             // updateSslRecord(sslId, sslRecord);
-            utools.dbStorage.removeItem(sslId)
+            ztools.dbStorage.removeItem(sslId)
 
             // 存储签发证书
             cert.validTo = cert.validTo.getTime();
@@ -480,7 +480,7 @@ const handleOk = async () => {
         }
     }
 
-    utools.dbStorage.setItem("user_email", form.email)
+    ztools.dbStorage.setItem("user_email", form.email)
     confirmLoading.value = true;
 
     // 构建域名列表
@@ -614,7 +614,7 @@ const openModal = (domainInfo) => {
     successModal.value = false;
     confirmLoading.value = false;
     isDoing.value = false;
-    form.email = utools.dbStorage.getItem("user_email") || ""
+    form.email = ztools.dbStorage.getItem("user_email") || ""
     steps.value = []
     okText.value = "开始申请"
     open.value = true;
@@ -631,7 +631,7 @@ const renewSsl = async (obj) => {
         confirmLoading.value = false;
         isDoing.value = false;
         formDomains.value = obj.targetDomains
-        form.email = utools.dbStorage.getItem("user_email") || ""
+        form.email = ztools.dbStorage.getItem("user_email") || ""
         steps.value = []
         open.value = true;
         initAllDomains()
@@ -643,7 +643,7 @@ const renewSsl = async (obj) => {
         confirmLoading.value = false;
         isDoing.value = false;
         formDomains.value = obj.targetDomains
-        form.email = utools.dbStorage.getItem("user_email") || ""
+        form.email = ztools.dbStorage.getItem("user_email") || ""
         steps.value = []
         open.value = true;
         initAllDomains()
@@ -654,14 +654,14 @@ const renewSsl = async (obj) => {
 
 const copySslInfo = (type = "key") => {
     const text = sslInfo.value[type]
-    utools.copyText(text)
+    ztools.copyText(text)
     message.success(`${type} 已复制到剪贴板`)
 }
 
 const pushSSL = () => {
     successModal.value = false;
     proxy.$eventBus.emit("open-ssl-push", {
-        ...utools.dbStorage.getItem(sslKey.value),
+        ...ztools.dbStorage.getItem(sslKey.value),
         _id: sslKey.value
     });
 }

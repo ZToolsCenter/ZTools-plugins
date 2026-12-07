@@ -654,7 +654,7 @@ const batchMonitor = () => {
 // 修改返回
 const handleBack = () => {
     // 模拟点击 esc
-    utools.simulateKeyboardTap("esc");
+    ztools.simulateKeyboardTap("esc");
 };
 
 // 添加导出记录函数
@@ -727,7 +727,7 @@ const exportRecords = async (format = "json") => {
             okText: "打开",
             cancelText: "取消",
             onOk: () => {
-                utools.shellShowItemInFolder(res);
+                ztools.shellShowItemInFolder(res);
             },
         });
     } catch (error) {
@@ -745,21 +745,14 @@ const exportRecords = async (format = "json") => {
 // 添加导入记录函数
 const importRecords = async () => {
     try {
-        // 打开文件选择对话框
-        const filePath = utools.showOpenDialog({
-            title: "选择记录文件",
-            filters: [{name: "JSON 或者 CSV", extensions: ["json", "csv"]}],
-            properties: ["openFile"],
-        });
+        const file = await preload.openRecordsFile();
+        if (!file) return;
 
-        if (!filePath || !filePath[0]) return;
-        // 读取文件内容
-        const content = (await preload.readLocalFile(filePath[0])).toString();
+        const {content, extension} = file;
         let records;
-        const fileExt = filePath[0].toLowerCase().split(".").pop();
-        if (fileExt === "json") {
+        if (extension === ".json") {
             records = JSON.parse(content);
-        } else if (fileExt === "csv") {
+        } else if (extension === ".csv") {
             // 移除 BOM
             const csvContent = content.replace(/^\uFEFF/, "");
             const lines = csvContent.split("\n");

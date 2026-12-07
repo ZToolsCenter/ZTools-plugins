@@ -1,4 +1,3 @@
-const crypto = preload.crypto;
 import {httpsRequest} from '@/utils/http';
 
 
@@ -212,15 +211,15 @@ class TencentDnsService {
         const canonicalQuery = '';
         const canonicalHeaders = `content-type:application/json\nhost:${service}.tencentcloudapi.com\nx-tc-action:${action.toLowerCase()}\n`;
         const signedHeaders = 'content-type;host;x-tc-action';
-        const hashedPayload = crypto.createHash('sha256').update(payload).digest('hex');
+        const hashedPayload = preload.hash('sha256', payload, 'hex');
         const canonicalRequest = `POST\n${canonicalUri}\n${canonicalQuery}\n${canonicalHeaders}\n${signedHeaders}\n${hashedPayload}`;
         const credentialScope = `${date}/${service}/tc3_request`;
-        const stringToSign = `${algorithm}\n${timestamp}\n${credentialScope}\n${crypto.createHash('sha256').update(canonicalRequest).digest('hex')}`;
+        const stringToSign = `${algorithm}\n${timestamp}\n${credentialScope}\n${preload.hash('sha256', canonicalRequest, 'hex')}`;
 
-        const secretDate = crypto.createHmac('sha256', `TC3${this.secretKey}`).update(date).digest();
-        const secretService = crypto.createHmac('sha256', secretDate).update(service).digest();
-        const secretSigning = crypto.createHmac('sha256', secretService).update('tc3_request').digest();
-        const signature = crypto.createHmac('sha256', secretSigning).update(stringToSign).digest('hex');
+        const secretDate = preload.hmac('sha256', `TC3${this.secretKey}`, date);
+        const secretService = preload.hmac('sha256', secretDate, service);
+        const secretSigning = preload.hmac('sha256', secretService, 'tc3_request');
+        const signature = preload.hmac('sha256', secretSigning, stringToSign, 'hex');
 
         return `${algorithm} Credential=${this.secretId}/${credentialScope}, SignedHeaders=${signedHeaders}, Signature=${signature}`;
     }

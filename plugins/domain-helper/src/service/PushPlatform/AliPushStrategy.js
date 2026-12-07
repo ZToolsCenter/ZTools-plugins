@@ -2,8 +2,6 @@ import {IPushStrategy} from './IPushStrategy.js';
 import {httpGet, httpMethod, httpPost, httpsRequest} from "@/utils/http";
 import * as x509 from '@peculiar/x509'
 
-const crypto = preload.crypto
-const url = preload.url
 // Request 类定义
 
 import dayjs from "dayjs";
@@ -168,7 +166,7 @@ export class AliPushStrategy extends IPushStrategy {
         return {
             msg: `证书ID : <span style="color: #FF6A00">${res.CertId}</span> 
 <br> 
-证书地址 : <a onclick="utools.shellOpenExternal('https://yundun.console.aliyun.com/?p=cas#/certExtend/upload?currentPage=1&pageSize=10&keyword=&statusCode=')">查看证书</a>`
+证书地址 : <a onclick="ztools.shellOpenExternal('https://yundun.console.aliyun.com/?p=cas#/certExtend/upload?currentPage=1&pageSize=10&keyword=&statusCode=')">查看证书</a>`
         };
     }
 
@@ -392,14 +390,7 @@ export class AliPushStrategy extends IPushStrategy {
     }
 
     _getContentMd5(data) {
-        // 创建一个MD5哈希对象
-        const hash = crypto.createHash('md5');
-        // 更新哈希对象的内容
-        hash.update(data, 'utf8');
-        // 获取哈希的二进制数据
-        const digest = hash.digest();
-        // 使用 Buffer 的内置方法将二进制数据转换为 Base64 编码
-        return digest.toString('base64').replace("==", '');
+        return preload.hash('md5', data, 'base64').replace("==", '');
     }
 
     _calculateOssSignature(dateStamp, stringToSign) {
@@ -421,9 +412,7 @@ export class AliPushStrategy extends IPushStrategy {
     }
 
     _hmac256(key, data) {
-        const hmac = preload.crypto.createHmac('sha256', key);
-        hmac.update(data);
-        return hmac.digest('hex').toLowerCase();
+        return preload.hmac('sha256', key, data, 'hex').toLowerCase();
     }
 
     _hmacSha256(key, data) {
@@ -432,17 +421,7 @@ export class AliPushStrategy extends IPushStrategy {
             data = '';
         }
 
-        // 如果key是字符串，转换为Buffer
-        if (typeof key === 'string') {
-            const hmac = preload.crypto.createHmac('sha256', key);
-            hmac.update(data);
-            return hmac.digest();
-        } else {
-            // 如果key已经是Buffer或类似Buffer的对象
-            const hmac = preload.crypto.createHmac('sha256', key);
-            hmac.update(data);
-            return hmac.digest();
-        }
+        return preload.hmac('sha256', key, data);
     }
 
     _hmacSha256Hex(key, data) {
@@ -451,9 +430,7 @@ export class AliPushStrategy extends IPushStrategy {
             data = '';
         }
 
-        const hmac = preload.crypto.createHmac('sha256', key);
-        hmac.update(data);
-        return hmac.digest('hex').toLowerCase();
+        return preload.hmac('sha256', key, data, 'hex').toLowerCase();
     }
 
     _sha256Hex(data) {
@@ -462,9 +439,7 @@ export class AliPushStrategy extends IPushStrategy {
             data = '';
         }
 
-        const hash = preload.crypto.createHash('sha256');
-        hash.update(data);
-        return hash.digest('hex').toLowerCase();
+        return preload.hash('sha256', data, 'hex').toLowerCase();
     }
 
     _processObject(map, key, value) {

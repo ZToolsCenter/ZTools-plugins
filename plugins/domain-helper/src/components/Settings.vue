@@ -51,14 +51,14 @@ const menuExpand = computed(() => store.config.menuExpand);
 
 const userEmail = ref('');
 
-userEmail.value = utools.dbStorage.getItem("user_email")
+userEmail.value = ztools.dbStorage.getItem("user_email")
 
 const saveUserEmail = () => {
     if (!userEmail.value || userEmail.value.trim() === '') {
         message.error('邮箱不能为空');
         return;
     }
-    utools.dbStorage.setItem("user_email", userEmail.value);
+    ztools.dbStorage.setItem("user_email", userEmail.value);
     message.success('邮箱保存成功');
 };
 

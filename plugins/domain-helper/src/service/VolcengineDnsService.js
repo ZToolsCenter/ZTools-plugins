@@ -1,7 +1,6 @@
 import {httpsRequest} from '@/utils/http';
 import {containsAnySubstring, getDnsServer, getDomain} from "@/utils/tool";
 
-const crypto = preload.crypto;
 
 
 // 火山引擎 https://www.volcengine.com/docs/6758/155086
@@ -126,11 +125,11 @@ class VolcengineDnsService {
     }
 
     hmacSha256(key, content) {
-        return crypto.createHmac('sha256', key).update(content).digest();
+        return preload.hmac('sha256', key, content);
     }
 
     hashSha256(content) {
-        return crypto.createHash('sha256').update(content).digest('hex');
+        return preload.hash('sha256', content, 'hex');
     }
 
     async _request(method, query, header, ak, sk, action, body) {

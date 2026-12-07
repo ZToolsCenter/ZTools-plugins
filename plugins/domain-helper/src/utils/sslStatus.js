@@ -43,20 +43,20 @@ const sslApplyPrefix = 'ssl_apply'
 export const saveSslRecord = (record) => {
     const randStr = randomString(6);
     const id = `${sslApplyPrefix}/${Date.now()}_${randStr}`
-    utools.dbStorage.setItem(id, record)
+    ztools.dbStorage.setItem(id, record)
     return id
 }
 
 export const updateSslRecord = (id, record) => {
-    utools.dbStorage.setItem(id, record)
+    ztools.dbStorage.setItem(id, record)
 }
 
 export const getSslRecord = (id) => {
-    return utools.dbStorage.getItem(id)
+    return ztools.dbStorage.getItem(id)
 }
 
 export const getAllDoingSslRecord = () => {
-    const keys = utools.db.allDocs(sslApplyPrefix)
+    const keys = ztools.db.allDocs(sslApplyPrefix)
     return keys.map(item => {
         return {
             _id: item._id,

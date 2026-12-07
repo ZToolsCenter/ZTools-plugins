@@ -28,26 +28,26 @@ const defaultConfig = {
     }
 };
 
-// 从 utools.db 获取配置
+// 从 ztools.db 获取配置
 const getConfig = () => {
-    let config = utools.dbStorage.getItem('dh_config');
+    let config = ztools.dbStorage.getItem('dh_config');
     if (!config) {
         // 如果没有配置，使用默认配置并保存
-        utools.dbStorage.setItem('dh_config', defaultConfig);
+        ztools.dbStorage.setItem('dh_config', defaultConfig);
         return defaultConfig;
     }
 
     // 合并默认配置和已保存的配置，确保所有字段都存在
     const mergedConfig = {...defaultConfig, ...config};
     // 重新保存合并后的配置
-    utools.dbStorage.setItem('dh_config', mergedConfig);
+    ztools.dbStorage.setItem('dh_config', mergedConfig);
     return mergedConfig;
 };
 
 export const useThemeStore = defineStore('theme', () => {
     // 主题相关 - 使用独立的 key 存储
-    const themeColor = ref(utools.dbStorage.getItem("custome_theme") || '#1677ff');
-    const showMode = ref(utools.dbStorage.getItem("theme") || 'auto');
+    const themeColor = ref(ztools.dbStorage.getItem("custome_theme") || '#1677ff');
+    const showMode = ref(ztools.dbStorage.getItem("theme") || 'auto');
 
     // 其他配置 - 统一使用 dh_config 存储
     const config = ref(getConfig());
@@ -55,12 +55,12 @@ export const useThemeStore = defineStore('theme', () => {
     // 主题相关的 actions
     function setThemeColor(color) {
         themeColor.value = color;
-        utools.dbStorage.setItem('custome_theme', color);
+        ztools.dbStorage.setItem('custome_theme', color);
     }
 
     function setShowMode(mode) {
         showMode.value = mode;
-        utools.dbStorage.setItem('theme', mode);
+        ztools.dbStorage.setItem('theme', mode);
     }
 
     // 配置相关的 actions
@@ -82,7 +82,7 @@ export const useThemeStore = defineStore('theme', () => {
         config.value = mergeDeep({...config.value}, newConfig);
         // 在存储前将 Proxy 对象转换为普通对象
         const plainConfig = JSON.parse(JSON.stringify(config.value));
-        utools.dbStorage.setItem('dh_config', plainConfig);
+        ztools.dbStorage.setItem('dh_config', plainConfig);
     }
 
     return {

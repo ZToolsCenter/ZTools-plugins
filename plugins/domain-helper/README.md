@@ -1,4 +1,4 @@
-## 域名助手 - uTools插件
+## 域名助手 - ZTools 插件
 
 <div align="center">
     <img src="logo.png" alt="Domain Helper Logo" width="200"/>
@@ -6,24 +6,24 @@
 
 ### 简介 📝
 
-域名助手 是一款功能强大的域名、SSL证书管理工具，集成在uTools平台中。它能帮助开发者和域名管理员更高效地管理他们的域名资产。
-![1.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/1.png)
+域名助手 是一款功能强大的域名、SSL证书管理工具，集成在 ZTools 中。它能帮助开发者和域名管理员更高效地管理他们的域名资产。
+![1.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/1.png)
 
-![2.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/2.png)
+![2.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/2.png)
 
-![3.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/3.png)
+![3.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/3.png)
 
-![4.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/4.png)
+![4.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/4.png)
 
-![5.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/5.png)
+![5.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/5.png)
 
-![6.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/6.png)
+![6.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/6.png)
 
-![7.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/7.png)
+![7.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/7.png)
 
-![8.png](http://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/8.png)
+![8.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/8.png)
 
-#### 插件地址
+#### 原版插件地址
 
 [域名助手 - uTools插件](https://www.u-tools.cn/plugins/detail/%E5%9F%9F%E5%90%8D%E5%8A%A9%E6%89%8B/)
 
@@ -74,80 +74,34 @@
 
 👥 欢迎一起共建，提升产品功能！
 
-### 安装方法 🚀
+### 安装和使用
 
-1. 安装 [uTools](https://u.tools/)
-2. 打开 uTools 插件市场
-3. 搜索 "域名助手"
-4. 点击安装即可使用
+在 ZTools 插件市场搜索「域名助手」，或使用设置中的插件开发工具导入构建后的 `src-ztools/plugin.json`。搜索「域名助手」「域名管理」或「域名英雄」打开插件。
 
-### 使用说明 📖
+### 开发
 
-1. 在uTools中呼出输入框
-2. 输入关键词 "域名助手"
-3. 选择相应功能进行操作
-
-### 开发相关 🛠️
-
-本项目使用以下技术栈：
-
-- Vue 3
-- Vite
-- Ant Design Vue
-- Node.js
-
-#### 本地开发
-
-为了保护敏感信息，项目中没有包含salt.js文件，需要自行新建
-
-```js
-// 新建salt.js文件
-// 在路径 /src/utils/ 下新建 salt.js 文件，内容如下：
-export function a() {
-    return preload.generateKeyFromPassword("密码", "盐");
-}
-```
+页面使用 Vue 3、Ant Design Vue 和 Vite。页面源码位于 `src/`，插件清单、图标和 CommonJS preload 位于 `src-ztools/`。
 
 ```bash
-# 克隆项目
-git clone https://github.com/imxiny/domain-helper.git
-
-# 安装依赖
-npm install
-
-# 启动开发服务器
-npm run dev
-```
-
-然后
-utools下载安装 [utools开发者工具](https://u.tools/plugins/detail/uTools+%E5%BC%80%E5%8F%91%E8%80%85%E5%B7%A5%E5%85%B7/?c=6o7nuxaqme)
-
-创建一个项目
-![微信截图_20250210143720.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/%E5%BE%AE%E4%BF%A1%E6%88%AA%E5%9B%BE_20250210143720.png)
-
-选择 `plugin.json`
-![1739169472445.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/1739169472445.png)
-
-接入开发，然后打开，即可在utools中查看效果
-![1739170571210.png](https://xinu-note-images.oss-cn-beijing.aliyuncs.com/bagua/2025-02/1739170571210.png)
-
-#### 打包
-
-```bash
-# 构建生产版本
-
-# 先进入 src/release_npm ，安装打包需要的依赖
-# 什么样的包需要安装到  src/release_npm 下 ？
-# 很简单，web环境下不支持的，需要依赖node环境的包 都需要安装到 src/release_npm 下
-npm install
-
-# 然后回到根目录，执行打包命令
-
+npm ci
 npm run build
 ```
 
-然后进入 utools开发者工具，更换`plugin.json` 为 `dist`下的`plugin.json`
-在utools开发者工具中打包即可
+`npm run build` 会安装 preload 运行依赖，并将页面构建到 `src-ztools/dist/`。安装、测试和发布时使用整个 `src-ztools/` 目录。
+
+开发时运行 `npm run dev`，再在 ZTools 插件开发工具中打开开发入口。开发地址为 `http://127.0.0.1:5173/`。
+
+### 验证
+
+```bash
+npm test
+python3 ../vibe-coding/src-ztools/skills/develop-ztools-plugin/scripts/validate_plugin.py src-ztools
+npm run test:e2e
+```
+
+在 Vibe Coding 中运行 Electron 测试会继承当前 ZTools 的可执行路径。其他终端可通过 `ZTOOLS_E2E_EXECUTABLE_PATH` 显式指定当前 ZTools 可执行文件。设置 `DOMAIN_HELPER_ORIGINAL_ROOT` 为解压后的 3.3.12 插件目录时，测试也会截取原版相同页面供对照。
+
+迁移保留了原有的插件名称和 ZTools 存储键。云账号、证书和通知配置仍保存在当前 ZTools 的插件数据中。
 
 ### 贡献指南 🤝
 

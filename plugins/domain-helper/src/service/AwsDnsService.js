@@ -1,7 +1,6 @@
 import {httpsRequestWithResponseHeader} from '@/utils/http';
 import {containsAnySubstring, getDnsServer, getDomain} from "@/utils/tool";
 
-const crypto = preload.crypto
 
 // 文档地址 https://docs.aws.amazon.com/Route53/latest/APIReference/API_ListHostedZones.html
 
@@ -146,11 +145,11 @@ class AwsDnsService {
 
 
     _hash(data) {
-        return crypto.createHash('sha256').update(data).digest('hex');
+        return preload.hash('sha256', data, 'hex');
     }
 
     _hmac(key, data, encoding) {
-        return crypto.createHmac('sha256', key).update(data).digest(encoding);
+        return preload.hmac('sha256', key, data, encoding);
     }
 
     _getSignatureKey(key, date, region, service) {

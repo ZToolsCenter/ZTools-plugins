@@ -2,15 +2,9 @@ import {cloudsData} from "./data.js";
 import {message, notification} from "ant-design-vue";
 import JSZip from "jszip";
 import psl from 'psl';
-import {a} from "./salt.js";
 import * as x509 from '@peculiar/x509'
 import confetti from 'canvas-confetti';
 import {TcpmkDnsTool} from "@/utils/TcpmkDnsTool";
-
-const dns = preload.dns
-
-const crypto = preload.crypto
-const Buffer = preload.buffer
 
 // 格式化utc时间为本地时间
 export function formatDateLocal(date) {
@@ -25,19 +19,15 @@ export function formatDateLocal(date) {
 
 export function parseCertificate(certString) {
     const cert = new x509.X509Certificate(certString);
-    const derBuffer = Buffer.from(cert.rawData);
+    const derBuffer = new Uint8Array(cert.rawData);
     // 计算SHA1指纹
-    const sha1 = crypto.createHash('sha1')
-        .update(derBuffer)
-        .digest('hex')
+    const sha1 = preload.hash('sha1', derBuffer, 'hex')
         .toUpperCase()
         .match(/.{2}/g)
         .join(':');
 
 // 计算SHA256指纹
-    const sha256 = crypto.createHash('sha256')
-        .update(derBuffer)
-        .digest('hex')
+    const sha256 = preload.hash('sha256', derBuffer, 'hex')
         .toUpperCase()
         .match(/.{2}/g)
         .join(':');
@@ -68,7 +58,7 @@ export function parseCertificate(certString) {
             public_key: certJson.publicKey.algorithm.name, // 密钥类型
             public_key_size: certJson.publicKey.algorithm.namedCurve, // 密钥强度
             signatureAlgorithm: certJson.signatureAlgorithm.hash.name, // 签名算法
-            cer_signture: Buffer.from(cert.signature).toString('hex'), // 证书签名
+            cer_signture: Array.from(new Uint8Array(cert.signature), byte => byte.toString(16).padStart(2, '0')).join(''), // 证书签名
             notBefore: formatDateLocal(cert.notBefore),
             notAfter: formatDateLocal(cert.notAfter),
             // 有效期
@@ -128,15 +118,15 @@ export function congratulations() {
 
 
 export function getItem(key, initValue = null) {
-    let value = utools.dbStorage.getItem(key);
+    let value = ztools.dbStorage.getItem(key);
     if (value) {
-        return JSON.parse(preload.decrypt(value, a()));
+        return JSON.parse(preload.decrypt(value));
     }
     return initValue;
 }
 
 export function setItem(key, value) {
-    utools.dbStorage.setItem(key, preload.encrypt(JSON.stringify(value), a()));
+    ztools.dbStorage.setItem(key, preload.encrypt(JSON.stringify(value)));
 }
 
 const prefix = "cloud"
@@ -177,11 +167,11 @@ export function savePushPlatform(value, key = null) {
 
 
 export function getAllPushplatform() {
-    const keys = utools.db.allDocs(pushPlatformPrefix)
+    const keys = ztools.db.allDocs(pushPlatformPrefix)
     return keys.map(item => {
         return {
             _id: item._id,
-            ...JSON.parse(preload.decrypt(item.value, a()))
+            ...JSON.parse(preload.decrypt(item.value))
         };
     }).reverse()
 }
@@ -198,19 +188,19 @@ export function getValidCloudData() {
 
 export function clearCloudDb(key) {
     const dataKey = `${prefix}/${key}`;
-    utools.dbStorage.removeItem(dataKey);
+    ztools.dbStorage.removeItem(dataKey);
 }
 
 export function saveDomain(domain, cloud, extra = {}) {
     const dataKey = `${domainPrefix}/${cloud}/${domain}`;
-    utools.dbStorage.setItem(dataKey, {
+    ztools.dbStorage.setItem(dataKey, {
         domain, cloud, ...extra
     });
 }
 
 export function deleteDomainDb(cloud, domain) {
     const dataKey = `${domainPrefix}/${cloud}/${domain}`;
-    utools.dbStorage.removeItem(dataKey);
+    ztools.dbStorage.removeItem(dataKey);
 }
 
 // 获取全部域名
@@ -222,7 +212,7 @@ export function getAllDomains() {
         acc[item._id] = item;
         return acc;
     }, {})
-    const keys = utools.db.allDocs(domainPrefix)
+    const keys = ztools.db.allDocs(domainPrefix)
     let res = keys.map(item => {
         return {
             _id: item._id,
@@ -250,13 +240,13 @@ export function getDomainBaseCloud(key) {
 
 export function getDomain(key) {
     const dataKey = `${domainPrefix}/${key}`;
-    return utools.dbStorage.getItem(dataKey);
+    return ztools.dbStorage.getItem(dataKey);
 }
 
 
 export function setDomainExpireTime(key, expireTime, renewLink) {
     const dataKey = `${domainPrefix}/${key}`;
-    utools.dbStorage.setItem(dataKey, {
+    ztools.dbStorage.setItem(dataKey, {
         ...getDomain(key),
         expire_time: expireTime,
         renew_link: renewLink
@@ -264,7 +254,7 @@ export function setDomainExpireTime(key, expireTime, renewLink) {
 }
 
 export function xcopyText(value, msg = "复制成功") {
-    utools.copyText(value);
+    ztools.copyText(value);
     message.success(msg);
 }
 
@@ -279,11 +269,11 @@ export function randomString(len = 16) {
 }
 
 export function getAllAccount() {
-    const keys = utools.db.allDocs(accountPrefix)
+    const keys = ztools.db.allDocs(accountPrefix)
     return keys.map(item => {
         return {
             _id: item._id,
-            ...JSON.parse(preload.decrypt(item.value, a()))
+            ...JSON.parse(preload.decrypt(item.value))
         };
     }).map(item => {
         return {
@@ -294,24 +284,24 @@ export function getAllAccount() {
 }
 
 export function openDoc(url) {
-    utools.ubrowser.goto(url).run({width: 1200, height: 800});
+    ztools.zbrowser.goto(url).run({width: 1200, height: 800});
 }
 
 export function goScore(pluginName = "域名助手") {
-    //utools.redirect(['管理中心', '插件应用市场内搜索'], pluginName)
-    utools.shellOpenExternal("utools://域名助手")
+    //ztools.redirect(['管理中心', '插件应用市场内搜索'], pluginName)
+    ztools.shellOpenExternal("utools://域名助手")
 }
 
 export function saveSslInfo(domain, subdomain, sslinfo) {
     let key = `${sslPrefix}/${subdomain}`;
-    utools.dbStorage.setItem(key, {
+    ztools.dbStorage.setItem(key, {
         domain, subdomain, ...sslinfo
     });
     return key;
 }
 
 export function getAllSslInfo() {
-    const keys = utools.db.allDocs(`${sslPrefix}/`)
+    const keys = ztools.db.allDocs(`${sslPrefix}/`)
     return keys.map(item => {
         return {
             _id: item._id,
@@ -328,26 +318,12 @@ export function getAvailableSSL() {
     return all.filter(item => item.validTo > new Date().getTime());
 }
 
-export function getDnsServer(domain) {
-    // 获取DNS服务器 优先使用 tcp.mk服务
-    return new Promise(async (resolve, reject) => {
-        const nsname = await TcpmkDnsTool.getFirstNsServer(domain);
-        if (nsname) {
-            resolve({
-                nsname: nsname
-            });
-            return;
-        }
-        dns.resolveNs(domain, (err, address) => {
-            if (err) {
-                reject(err);
-            } else {
-                resolve({
-                    nsname: address?.[0] || ""
-                });
-            }
-        });
-    });
+export async function getDnsServer(domain) {
+    const nsname = await TcpmkDnsTool.getFirstNsServer(domain).catch(() => null);
+    if (nsname) return {nsname};
+
+    const records = await preload.resolveDns(domain, 'NS');
+    return {nsname: records[0] || ''};
 }
 
 
@@ -383,11 +359,11 @@ export function exportSSL(item) {
         preload.saveFile({
             title: '导出ssl证书',
             buttonLabel: '导出',
-            defaultPath: utools.getPath('downloads') + `/${prefix}_ssl证书.zip`,
+            defaultPath: ztools.getPath('downloads') + `/${prefix}_ssl证书.zip`,
             filters: [{name: 'Zip File', extensions: ['zip']}]
         }, file).then((path) => {
             message.success("证书导出成功")
-            utools.shellShowItemInFolder(path)
+            ztools.shellShowItemInFolder(path)
         }).catch(err => {
             if (err.toString() === "用户取消下载") {
                 message.info("用户取消下载")
@@ -409,7 +385,7 @@ export function getRootDomain(domain) {
 }
 
 export function goUrl(url) {
-    utools.shellOpenExternal(url);
+    ztools.shellOpenExternal(url);
 }
 
 const EV_OIDS = new Set([

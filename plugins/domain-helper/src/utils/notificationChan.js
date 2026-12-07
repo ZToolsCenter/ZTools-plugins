@@ -1,32 +1,20 @@
-import {httpsRequest} from './http';
 import dayjs from 'dayjs';
 
-const URL = preload.url.URL;
 /**
  * 发送企业微信机器人消息
  * @param {string} url Webhook URL
  * @param {object} data 消息内容 { title: string, content: string }
  */
 export const sendWecomMessage = async (url, data) => {
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify({
+    const postData = {
         msgtype: 'text',
         text: {
             content: `${data.title}\n${data.content}`
         }
-    });
+    };
 
     try {
-        const response = await httpsRequest(options, postData, true);
+        const response = await preload.postNotification(url, postData);
         if (response.errcode !== 0) {
             console.log(response)
             throw new Error(response.errmsg || '发送失败');
@@ -45,25 +33,15 @@ export const sendWecomMessage = async (url, data) => {
  * @returns {Promise<unknown>}
  */
 export const sendFeishuMessage = async (url, data) => {
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify({
+    const postData = {
         msg_type: 'text',
         content: {
             text: `${data.title}\n${data.content}`
         }
-    });
+    };
 
     try {
-        const response = await httpsRequest(options, postData, true);
+        const response = await preload.postNotification(url, postData);
         if (response.StatusCode !== 0) {
             throw new Error(response.errmsg || '发送失败');
         }
@@ -81,25 +59,15 @@ export const sendFeishuMessage = async (url, data) => {
  * @param {object} data 消息内容 { title: string, content: string }
  */
 export const sendDingTalkMessage = async (url, data) => {
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify({
+    const postData = {
         msgtype: 'text',
         text: {
             content: `${data.title}\n${data.content}`
         }
-    });
+    };
 
     try {
-        const response = await httpsRequest(options, postData, true);
+        const response = await preload.postNotification(url, postData);
         if (response.errcode !== 0) {
             throw new Error(response.errmsg || '发送失败');
         }
@@ -120,23 +88,13 @@ export const sendServerChanMessage = async (url, data) => {
 
     url = `https://sctapi.ftqq.com/${url}.send`
 
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify({
+    const postData = {
         title: data.title,
         desp: data.content
-    });
+    };
 
     try {
-        const response = await httpsRequest(options, postData, true);
+        const response = await preload.postNotification(url, postData);
         if (response.code !== 0) {
             throw new Error(response.message || '发送失败');
         }
@@ -153,23 +111,13 @@ export const sendServerChanMessage = async (url, data) => {
  * @param {object} data 消息内容 { title: string, content: string }
  */
 export const sendAnPushMessage = async (url, data) => {
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify({
+    const postData = {
         title: data.title,
         content: data.content
-    });
+    };
 
     try {
-        const response = await httpsRequest(options, postData, true);
+        const response = await preload.postNotification(url, postData);
         if (response.code !== 200) {
             throw new Error(response.message || '发送失败');
         }
@@ -186,25 +134,8 @@ export const sendAnPushMessage = async (url, data) => {
  * @param {object} data 消息内容 { title: string, content: string }
  */
 export const sendCustomMessage = async (url, data) => {
-    const urlObj = new URL(url);
-    const options = {
-        hostname: urlObj.hostname,
-        path: urlObj.pathname + urlObj.search,
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        }
-    };
-
-    const postData = JSON.stringify(data);
-
     try {
-        let ext = {is_https: false}
-        // 判断是否使用https
-        if (url.startsWith('https')) {
-            ext.is_https = true
-        }
-        return await httpsRequest(options, postData, true, ext);
+        return await preload.postNotification(url, data);
     } catch (error) {
         console.error('自定义消息发送失败:', error);
         throw error;
