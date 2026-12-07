@@ -2,7 +2,10 @@ node_modules/
 .DS_Store
 *.log
 .codebuddy/
+.workbuddy/
 
-# 仅用于本地开发，不进入插件发布包
+# 本地开发辅助文件，不提交。
+# 注意：ztools publish 按磁盘内容复制，只有 CLI 内置的忽略列表生效，
+# 所以这些文件除了不提交，也不能留在仓库目录里。
 AGENTS.md
 package-lock.json
