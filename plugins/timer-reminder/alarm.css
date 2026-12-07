@@ -31,6 +31,29 @@ body {
     'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
   overflow: hidden;
   user-select: none;
+  position: relative;
+}
+
+/* 无边框窗口（frame:false）没有系统关闭按钮，右上角自绘一个 */
+.alarm-close-x {
+  position: absolute;
+  top: 8px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--card-border);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 17px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.alarm-close-x:hover {
+  filter: brightness(1.12);
 }
 
 .alarm {

@@ -4,7 +4,10 @@
  * 因此直接通过 window.ztools.db 读写提醒文档（与 lib/store.js 同一前缀约定）。
  *
  * 防重复触发：弹窗打开时先把 nextRunAt 推后一个“稍后”周期，
- * 避免调度器在弹窗未处理期间每秒重复触发；按钮再写入最终状态。
+ * 避免调度器在弹窗未处理期间每秒重复触发。
+ *
+ * 弹窗不提供「完成」：只能「关闭弹窗」/「稍后」，关闭不写库（条目保持已过期未处理），
+ * 要把提醒真正关闭必须打开主面板点「完成」，之后本窗口由轮询自行关闭。
  */
 (function () {
   'use strict';
@@ -12,7 +15,6 @@
   var ITEM_PREFIX = 'reminder_item_';
   var SETTINGS_ID = 'reminder_settings';
   var Fmt = window.ZRTimeFormat;
-  var Sched = window.ZRSchedule;
 
   var id = null;
   var doc = null;
@@ -58,17 +60,11 @@
     window.close();
   }
 
-  function complete() {
-    var now = Date.now();
-    if (doc.mode === 'repeat') {
-      var next = Sched.computeNextRun(
-        { mode: 'repeat', repeat: doc.repeat, anchorAt: doc.anchorAt },
-        now
-      );
-      writeDoc({ nextRunAt: next, enabled: next != null });
-    } else {
-      writeDoc({ nextRunAt: null, enabled: false, expiredAt: null });
-    }
+  /**
+   * 仅收起弹窗，不写库：条目保持「已过期未处理」留在待提醒。
+   * 要结束必须回主面板点「完成」；主面板处理后本窗口会由轮询自行关闭。
+   */
+  function dismiss() {
     window.close();
   }
 
@@ -114,7 +110,11 @@
       noteEl.textContent = doc.note;
     }
 
-    document.getElementById('btnDone').addEventListener('click', complete);
+    document.getElementById('btnClose').addEventListener('click', dismiss);
+    document.getElementById('btnCloseX').addEventListener('click', dismiss);
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') dismiss();
+    });
     // 「稍后」时长跟随设置中的 snoozeMinutes，按钮文案同步更新
     var snoozeMins = Math.max(1, (settings.snoozeMinutes | 0) || 10);
     var snoozeBtn = document.getElementById('btnSnooze10');

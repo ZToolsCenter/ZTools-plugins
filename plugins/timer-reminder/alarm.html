@@ -8,19 +8,18 @@
   </head>
   <body>
     <div class="alarm">
+      <button id="btnCloseX" class="alarm-close-x" title="关闭弹窗（提醒仍保留）" aria-label="关闭弹窗">×</button>
       <div class="alarm-icon">⏰</div>
       <h1 id="alarmTitle">提醒</h1>
       <p id="alarmTime" class="alarm-time"></p>
       <p id="alarmNote" class="alarm-note" hidden></p>
       <div class="alarm-actions">
-        <button id="btnDone" class="primary">完成</button>
+        <button id="btnClose" class="primary">关闭弹窗</button>
         <button id="btnSnooze10" class="ghost">稍后 10 分钟</button>
         <button id="btnSnooze60" class="ghost">稍后 1 小时</button>
       </div>
-      <p class="alarm-tip">关闭本窗口等同于「稍后」，到点会再次提醒。</p>
+      <p class="alarm-tip">关闭只收起本窗口：提醒仍留在「待提醒」并标「已过期未处理」，要结束请打开插件主面板点「完成」。未处理会按「稍后」周期再次弹窗。</p>
     </div>
-    <script src="lib/holidays.js"></script>
-    <script src="lib/schedule.js"></script>
     <script src="lib/time-format.js"></script>
     <script src="alarm.js"></script>
   </body>
