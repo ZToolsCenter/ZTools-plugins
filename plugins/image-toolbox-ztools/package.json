@@ -18,7 +18,7 @@
   },
   "dependencies": {
     "@esbuild/win32-x64": "0.28.2",
-    "@moruteaven/identity-sdk": "0.7.0-dev.0",
+    "@moruteaven/identity-sdk": "file:./vendor/identity-sdk",
     "@tanstack/query-core": "^5.108.4",
     "ag-psd": "^31.0.3",
     "fast-xml-parser": "^5.11.2",
