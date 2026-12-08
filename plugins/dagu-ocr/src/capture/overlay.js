@@ -5,7 +5,7 @@ import '../theme.css';
 import { captureDisplay, hostApi, withTimeout } from './desktop-capture.js';
 import { copyImageDataUrl, dataUrlToBlob } from '../clipboard-image.js';
 import { readEditorImage } from '../editor-image-handoff.js';
-import { readPrimedFrame } from './prime-frame.js';
+import { readPrimedFrame, readPrimedFrameViaFetch } from './prime-frame.js';
 import { createZtoolsThemeSync } from '../theme.js';
 import { createStage } from './stage.js';
 import { createSelection } from './selection.js';
@@ -25,6 +25,9 @@ const inlineImage = params.get('image') || '';
 const waitForImage = params.get('waitForImage') === '1';
 const returnToInput = params.get('returnInput') === '1';
 const primeKey = params.get('primeKey') || '';
+// 开发模式下预抓帧走 vite 内存通道(见 vite.config.js 的 primeFrameChannel):
+// file:// 覆盖层与 http:// 主页面 localStorage 不共享,只能经这个 base 轮询取帧。
+const frameChannel = params.get('frameChannel') || '';
 
 const display = {
   id: Number(params.get('displayId')) || 0,
@@ -473,7 +476,9 @@ async function resolveStageImage() {
   if (mode !== 'image') {
     // 主窗口触发时已并行抓帧，优先取用，省掉覆盖层加载完再采集的等待。
     if (primeKey) {
-      const primed = await readPrimedFrame({ win, key: primeKey });
+      const primed = frameChannel
+        ? await readPrimedFrameViaFetch({ key: primeKey, base: frameChannel })
+        : await readPrimedFrame({ win, key: primeKey });
       if (primed?.dataUrl) {
         return {
           dataUrl: primed.dataUrl,
