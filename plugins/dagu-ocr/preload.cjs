@@ -1,6 +1,16 @@
 // ZTools 主窗口 preload：接收独立编辑窗口通过 sendToParent 回传的消息。
 const EDITOR_CHANNEL = 'dagu-ocr-editor';
 
+// 插件安装目录(dist)的 file:// 目录地址。开发模式下主页面由 vite(http://127.0.0.1:5173)
+// 服务,而宿主 createBrowserWindow 只接受 file:// 地址——子窗口(截图覆盖层/编辑器/贴图)
+// 需要用这里的基址拼出 dist 里同名页面的地址,否则窗口创建失败、页面退化进主窗口。
+try {
+  const { pathToFileURL } = require('url');
+  window.__daguOcrPluginDirUrl = pathToFileURL(__dirname).href + '/';
+} catch {
+  // 没有 Node 能力的环境用不到子窗口。
+}
+
 try {
   const fs = require('fs');
   const path = require('path');

@@ -28,7 +28,8 @@ export class OCRApp {
     providerService,
     onChange,
     onScreenshotRequest,
-    onEditRequest
+    onEditRequest,
+    recorder
   } = {}) {
     this.win = win || getWindow();
     this.store = store || new SettingsStore({ win: this.win });
@@ -40,6 +41,7 @@ export class OCRApp {
     this.onChange = onChange;
     this.onScreenshotRequest = onScreenshotRequest;
     this.onEditRequest = onEditRequest;
+    this.recorder = recorder || null;
     this.ready = false;
     this.pendingPluginEnter = null;
     this.autoTranslate = false;
@@ -104,7 +106,7 @@ export class OCRApp {
     this.state.providerOptions = await this.providerService.refresh();
     this.ready = true;
     this.emit();
-    if (this.isFirstUse()) this.showConfigPanel();
+    if (this.isFirstUse()) this.showConfigPanel('firstUse');
     this.processPendingPluginEnter();
     return this.state;
   }
@@ -171,6 +173,7 @@ export class OCRApp {
   }
 
   setInputMode(mode) {
+    this.recorder?.record('mode', { mode });
     this.state.imageUrl = '';
     this.state.resultText = '';
     this.state.translateResult = '';
@@ -180,6 +183,9 @@ export class OCRApp {
     this.state.mode = mode;
     this.state.showTranslationInput = mode === 'translate';
     this.state.showUpload = mode !== 'translate';
+    // 指令进入即离开配置态:截图/OCR 等流程结束后宿主恢复插件视图时,
+    // 不能把上一次残留的配置面板亮给用户(走查曾见「Alt+空格 唤出的是配置界面」)。
+    this.hideConfigPanel('setInputMode');
     this.emit();
   }
 
@@ -198,19 +204,22 @@ export class OCRApp {
     this.emit();
   }
 
-  showConfigPanel() {
+  showConfigPanel(source = 'showConfigPanel') {
     this.state.showConfig = true;
     if (this.configPanel?.style) this.configPanel.style.display = 'block';
+    this.recorder?.setPanel(true, source);
     this.emit();
   }
 
-  hideConfigPanel() {
+  hideConfigPanel(source = 'hideConfigPanel') {
     this.state.showConfig = false;
     if (this.configPanel?.style) this.configPanel.style.display = 'none';
+    this.recorder?.setPanel(false, source);
     this.emit();
   }
 
   async handlePluginEnter(param = {}) {
+    this.recorder?.record('enter', { code: param.code || '', type: param.type || '' });
     const code = param.code || '';
     const type = param.type || '';
     const payload = typeof param.payload === 'string'
@@ -240,7 +249,7 @@ export class OCRApp {
     if (code === 'setup' || code === 'settings') {
       this.setInputMode('ocr');
       this.showDropArea();
-      this.showConfigPanel();
+      this.showConfigPanel('setup');
       return;
     }
 
@@ -401,7 +410,7 @@ export class OCRApp {
     } catch (error) {
       this.setStatus(`识别失败: ${errorMessage(error)}`);
       if (errorMessage(error).includes('Provider') || errorMessage(error).includes('密钥')) {
-        this.showConfigPanel();
+        this.showConfigPanel('ocrFailed');
       }
       return '';
     } finally {
@@ -562,7 +571,7 @@ export class OCRApp {
     } catch (error) {
       this.setStatus(`翻译失败: ${errorMessage(error)}`);
       if (errorMessage(error).includes('Provider') || errorMessage(error).includes('密钥')) {
-        this.showConfigPanel();
+        this.showConfigPanel('translateFailed');
       }
       return '';
     } finally {

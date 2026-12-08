@@ -22,7 +22,9 @@ function localStorageOf(win) {
 }
 
 // 返回抓到的帧；失败时写入标记，让覆盖层立刻自己采集而不是干等。
-export async function primeCaptureFrame({ win, display, key, delayMs = PRIME_DELAY_MS }) {
+// publish:开发模式下额外把结果发到 vite 内存通道(localStorage 按 origin 隔离,
+// http 主页面写下的帧 file:// 覆盖层读不到);正式版不传,行为与原来一致。
+export async function primeCaptureFrame({ win, display, key, delayMs = PRIME_DELAY_MS, publish = null }) {
   const store = localStorageOf(win);
   if (!store || !key) return null;
   const cleanUp = () => {
@@ -48,15 +50,55 @@ export async function primeCaptureFrame({ win, display, key, delayMs = PRIME_DEL
     const capture = await captureDisplay(win, display);
     const dataUrl = String(capture?.dataUrl || '');
     if (!dataUrl) throw new Error('未获取到屏幕画面');
-    if (!write({ dataUrl, pixelSize: capture.pixelSize, captureMs: Date.now() - startedAt })) {
+    const payload = { dataUrl, pixelSize: capture.pixelSize, captureMs: Date.now() - startedAt };
+    if (!write(payload)) {
       cleanUp();
       write({ failed: true });
+    }
+    if (publish && !(await publishPrimedFrame({ key, payload, ...publish }))) {
+      console.warn('[capture] 预抓帧发布到开发通道失败,覆盖层将自行采集');
     }
     return capture;
   } catch (error) {
     console.warn('[capture] 预抓帧失败，覆盖层将自行采集:', error);
     write({ failed: true });
+    if (publish) await publishPrimedFrame({ key, payload: { failed: true }, ...publish });
     return null;
+  }
+}
+
+// 把预抓帧发布到开发通道(vite 内存)。endpoint 是主页面 origin(http://127.0.0.1:5173)。
+export async function publishPrimedFrame({ key, payload, endpoint = '', fetch: doFetch = fetch }) {
+  if (!key || !endpoint) return false;
+  try {
+    const response = await doFetch(`${endpoint.replace(/\/$/, '')}/@dagu-prime/${encodeURIComponent(key)}`, {
+      method: 'POST',
+      // 不带自定义头,保持简单请求,避免跨端预检。
+      body: JSON.stringify(payload)
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+// 覆盖层侧经开发通道读预抓帧:拿到即删;主窗口标记失败时立即返回,不消耗超时。
+export async function readPrimedFrameViaFetch({ key, base, timeoutMs = 3000, intervalMs = 20, fetch: doFetch = fetch }) {
+  if (!key || !base) return null;
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const response = await doFetch(`${base.replace(/\/$/, '')}/@dagu-prime/${encodeURIComponent(key)}`);
+      if (response.ok) {
+        const parsed = await response.json();
+        if (parsed?.failed) return null;
+        if (parsed?.dataUrl) return parsed;
+      }
+    } catch {
+      // 通道暂不可达时继续轮询,直到超时。
+    }
+    if (Date.now() >= deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
   }
 }
 
