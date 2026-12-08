@@ -176,7 +176,7 @@ const columns = [
     }
 ];
 const openLink = (link) => {
-    utools.shellOpenExternal(link);
+    ztools.shellOpenExternal(link);
 }
 
 // 添加表格容器引用

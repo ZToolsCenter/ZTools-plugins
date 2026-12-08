@@ -38,16 +38,17 @@ exports.loadRecentDetailed = loadRecentDetailed;
 exports.loadRecent = loadRecent;
 const fs = __importStar(require("fs"));
 const uri_mapper_1 = require("../uri-mapper");
-const state_vscdb_probe_1 = require("./state-vscdb-probe");
 const storage_json_probe_1 = require("./storage-json-probe");
 const workspace_storage_probe_1 = require("./workspace-storage-probe");
 /**
- * 默认 probe 顺序：workspaceStorage 主, state.vscdb 次, storage.json 兜底。
+ * 默认 probe 顺序：workspaceStorage 主, storage.json 兜底。
+ *
+ * VSCode 1.9x 起 globalStorage/state.vscdb 不再写 history.recentlyOpenedPathsList
+ * （实测 1.149 里该 key 已消失），旧 probe 恒返回空，连同 sql.js 依赖一起移除。
  */
 function defaultProbes() {
     return [
         (0, workspace_storage_probe_1.createWorkspaceStorageProbe)(),
-        (0, state_vscdb_probe_1.createStateVscdbProbe)(),
         (0, storage_json_probe_1.createStorageJsonProbe)(),
     ];
 }

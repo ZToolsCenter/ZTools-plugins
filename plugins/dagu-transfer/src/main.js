@@ -19,8 +19,12 @@ const view = reactive({ route: '' });
 const configStore = createConfigStore({ kv: createKvStore({ win }) });
 const show = (route) => {
   view.route = route;
-  // 配置页没有可筛选的列表，不能留着上一步的搜索框。
-  if (!LIST_CODES.has(route)) host?.removeSubInput?.();
+  if (!LIST_CODES.has(route)) {
+    // 配置页没有可筛选的列表，不能留着上一步的搜索框；窗口高度也要从列表的动态高度
+    // 恢复到配置页需要的固定高度——无论从主指令还是列表里的「打开配置」进来都是这一条路。
+    host?.removeSubInput?.();
+    host?.setExpendHeight?.(SETUP_HEIGHT);
+  }
 };
 const flows = {
   share: createShareFlow({ services, host, configStore, openSetup: () => show('setup') }),
@@ -36,7 +40,6 @@ async function enter(param = {}) {
     return;
   }
   show('setup');
-  host?.setExpendHeight?.(SETUP_HEIGHT);
 }
 
 function leave() {

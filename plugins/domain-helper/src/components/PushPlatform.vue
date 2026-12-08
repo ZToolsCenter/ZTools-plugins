@@ -239,7 +239,7 @@ const hideKey = (str) => {
 
 const copyText = (text, msg) => {
     if (text) {
-        utools.copyText(text);
+        ztools.copyText(text);
         message.success(msg || "复制成功");
     }
 };
@@ -361,7 +361,7 @@ const deletePushPlatformDo = (item) => {
     }
 
     try {
-        utools.dbStorage.removeItem(item._id);
+        ztools.dbStorage.removeItem(item._id);
         message.success(`${getPushplatformInfo(item.platform_type, "name")}-${item.tag} 删除成功`);
         refreshPushplatform();
     } catch (error) {

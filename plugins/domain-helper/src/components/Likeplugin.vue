@@ -59,7 +59,7 @@ defineExpose({
 })
 
 const goUrl = (url) => {
-    utools.shellOpenExternal(url)
+    ztools.shellOpenExternal(url)
 }
 </script>
 

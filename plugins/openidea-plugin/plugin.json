@@ -4,7 +4,7 @@
   "title": "OpenIDEA 最近项目",
   "description": "打开 OpenIDEA 最近项目，支持模糊搜索与一键启动",
   "author": "zl",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "platform": ["darwin", "win32"],
   "preload": "preload.js",
   "logo": "logo.png",

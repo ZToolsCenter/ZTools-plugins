@@ -69,7 +69,7 @@ const clearExpired = () => {
         cancelText: '取消',
         onOk: () => {
             list.forEach(item => {
-                utools.dbStorage.removeItem(item._id)
+                ztools.dbStorage.removeItem(item._id)
             })
             refreshRecords()
             message.success("清理成功")
@@ -86,7 +86,7 @@ const deleteNowRecord = reactive({
 })
 
 const deleteRecordDo = () => {
-    utools.dbStorage.removeItem(deleteNowRecord._id)
+    ztools.dbStorage.removeItem(deleteNowRecord._id)
     refreshRecords()
     message.success("删除成功")
 }
@@ -342,7 +342,7 @@ const verifyChallenge = async (record) => {
 
 const reApply = async (record) => {
     // 删除旧的申请记录
-    utools.dbStorage.removeItem(record._id);
+    ztools.dbStorage.removeItem(record._id);
 
     // 重新打开申请窗口，使用原记录的信息
     proxy.$eventBus.emit("open-ssl-apply", {
@@ -412,7 +412,7 @@ const deleteApplyRecord = async (record) => {
                     }
                 }
                 // 删除申请记录
-                utools.dbStorage.removeItem(record._id);
+                ztools.dbStorage.removeItem(record._id);
                 refreshRecords();
                 message.success("删除成功");
             } catch (error) {

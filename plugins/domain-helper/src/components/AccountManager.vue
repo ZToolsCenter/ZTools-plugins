@@ -91,7 +91,7 @@ const hideKey = (str) => {
 
 const copyText = (text, msg) => {
     if (text) {
-        utools.copyText(text);
+        ztools.copyText(text);
         message.success(msg || "复制成功");
     }
 };
@@ -177,7 +177,7 @@ const deleteAccountDo = (item) => {
         });
         return false;
     }
-    utools.dbStorage.removeItem(item._id);
+    ztools.dbStorage.removeItem(item._id);
     message.success(`${item.cloud_info.title}-${item.tag} 删除成功`);
     refreshAccount();
 };

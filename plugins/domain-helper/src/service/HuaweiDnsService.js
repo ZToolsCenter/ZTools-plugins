@@ -20,7 +20,7 @@ class HuaweiDnsService {
 
     xDestroy() {
         // 资源回收方法
-        utools.dbStorage.removeItem(this.cacheKey)
+        ztools.dbStorage.removeItem(this.cacheKey)
     }
 
     async getToken() {

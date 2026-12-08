@@ -1,6 +1,5 @@
 import {httpsRequest} from '@/utils/http';
 
-const crypto = preload.crypto
 const renewLink = "https://www.west.cn/manager/domain/";
 
 
@@ -15,7 +14,7 @@ class WestDnsService {
         return {
             username: this.username,
             time: now,
-            token: crypto.createHash('md5').update(this.username + this.api_password + now).digest('hex')
+            token: preload.hash('md5', this.username + this.api_password + now, 'hex')
         }
     }
 

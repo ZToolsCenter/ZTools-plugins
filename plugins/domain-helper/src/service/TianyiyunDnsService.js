@@ -1,6 +1,5 @@
 import {containsAnySubstring, getDnsServer} from "@/utils/tool";
 
-const crypto = preload.crypto;
 import {httpsRequest} from '@/utils/http';
 
 

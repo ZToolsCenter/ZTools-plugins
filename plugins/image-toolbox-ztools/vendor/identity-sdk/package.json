@@ -1,0 +1,14 @@
+{
+    "version":  "0.7.0-dev.0",
+    "name":  "@moruteaven/identity-sdk",
+    "types":  "lib/index.d.ts",
+    "license":  "MIT",
+    "exports":  {
+                    ".":  {
+                              "types":  "./lib/index.d.ts",
+                              "import":  "./lib/index.js"
+                          }
+                },
+    "type":  "module",
+    "main":  "lib/index.js"
+}

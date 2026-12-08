@@ -1,6 +1,5 @@
 import {httpsRequest} from '@/utils/http';
 
-const crypto = preload.crypto
 const renewLink = "https://console.ucloud.cn/udnr/manage";
 
 const REGIN = "cn-bj2";
@@ -28,7 +27,7 @@ class UcloudDnsService {
         const stringToSign = paramString + this.privateKey;
 
         // 4. 对整个字符串进行SHA1哈希
-        return crypto.createHash('sha1').update(stringToSign).digest('hex');
+        return preload.hash('sha1', stringToSign, 'hex');
     }
 
     async _ucloudRest(method, action, payload) {

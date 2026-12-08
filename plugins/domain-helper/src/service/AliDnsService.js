@@ -295,15 +295,11 @@ class AliDnsService {
     }
 
     _hmac256(key, data) {
-        const hmac = preload.crypto.createHmac('sha256', key);
-        hmac.update(data);
-        return hmac.digest('hex').toLowerCase();
+        return preload.hmac('sha256', key, data, 'hex').toLowerCase();
     }
 
     _sha256Hex(data) {
-        const hash = preload.crypto.createHash('sha256');
-        hash.update(data);
-        return hash.digest('hex').toLowerCase();
+        return preload.hash('sha256', data, 'hex').toLowerCase();
     }
 
     _processObject(map, key, value) {

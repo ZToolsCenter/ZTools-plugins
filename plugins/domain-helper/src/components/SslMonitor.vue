@@ -135,7 +135,7 @@ const batchDelete = async () => {
 
         for (const id of selectedRowKeys.value) {
             try {
-                utools.dbStorage.removeItem(id);
+                ztools.dbStorage.removeItem(id);
                 successCount++;
             } catch (error) {
                 errorCount++;
@@ -224,7 +224,7 @@ const deleteSslRecord = (record) => {
         cancelText: '取消',
         async onOk() {
             try {
-                utools.dbStorage.removeItem(record._id || record.id);
+                ztools.dbStorage.removeItem(record._id || record.id);
                 message.success('删除成功');
                 getRecords();
             } catch (error) {

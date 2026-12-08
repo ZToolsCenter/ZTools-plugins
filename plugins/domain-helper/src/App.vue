@@ -7,7 +7,7 @@ import {useThemeStore} from '@/stroes/themeStore.js';
 import {getUnreadCount} from "@/utils/notification";
 import {monitorSSL} from "@/utils/sslMonitor";
 import {getSomeSsl} from "@/utils/tool";
-import {CommentOutlined, GiftOutlined, MenuFoldOutlined, MenuUnfoldOutlined} from '@ant-design/icons-vue';
+import {MenuFoldOutlined, MenuUnfoldOutlined} from '@ant-design/icons-vue';
 import {theme} from 'ant-design-vue';
 import zhCN from 'ant-design-vue/es/locale/zh_CN';
 import {computed, getCurrentInstance, onMounted, onUnmounted, reactive, ref, watch} from "vue";
@@ -43,7 +43,7 @@ const expiredWarn = () => {
     if (sslList.length > 0) {
         const sslNames = sslList.map(item => item.subdomain).join("、");
         const msg = `您的以下证书有效期已不足${days}天，敬请关注: ${sslNames}`;
-        utools.showNotification(msg, "域名助手")
+        ztools.showNotification(msg, "域名助手")
     }
 }
 
@@ -54,37 +54,37 @@ const updateUnreadCount = () => {
 };
 
 let timer = null;
+let initialCheck = null;
 
-utools.onPluginEnter(({type, payload}) => {
-    renderThemeMode()
-    expiredWarn()
-    updateUnreadCount()
-    // 需要将monitorssl 每隔一天 调用一次
-    setTimeout(() => {
-        monitorSSL(() => {
-            updateUnreadCount()
-        }, () => {
-            updateUnreadCount()
-        })
-    }, 1000);
-    if (timer) {
-        clearInterval(timer);
-        timer = null;
-    }
-    timer = setInterval(() => {
-        monitorSSL(() => {
-            updateUnreadCount()
-        }, () => {
-            updateUnreadCount()
-        })
-    }, 1000 * 60 * 60 * 24);
+function stopMonitoring() {
+    clearTimeout(initialCheck);
+    clearInterval(timer);
+    initialCheck = timer = null;
+}
+
+function checkCertificates() {
+    monitorSSL(updateUnreadCount, updateUnreadCount).catch(() => updateUnreadCount());
+}
+
+ztools.onPluginEnter(({code}) => {
+    if (code !== '域名助手') return;
+    renderThemeMode();
+    expiredWarn();
+    updateUnreadCount();
+    stopMonitoring();
+    initialCheck = setTimeout(checkCertificates, 1000);
+    timer = setInterval(checkCertificates, 1000 * 60 * 60 * 24);
+});
+ztools.onPluginOut((processExit) => {
+    // Cached views continue checking expiry while the plugin is still running.
+    if (processExit) stopMonitoring();
 });
 
-window.matchMedia("(prefers-color-scheme:dark)").addEventListener("change", (e) => {
-    if (getThemeMode() === "auto") {
-        renderThemeMode();
-    }
-});
+const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+function onSystemThemeChange() {
+    if (getThemeMode() === 'auto') renderThemeMode();
+}
+systemTheme.addEventListener('change', onSystemThemeChange);
 
 const {useToken} = theme;
 const {token} = useToken();
@@ -120,23 +120,15 @@ const openSSL = () => {
     router.push({name: 'SslRecords'});
 }
 
-const feedback = () => {
-    utools.fetchUserServerTemporaryToken().then((ret) => {
-        utools.shellOpenExternal('https://feedback.esion.xyz/#/auth?type=utools&pluginId=1863098983146651648&accessToken=' + ret.token);
-    }).catch(e => {
-        utools.showNotification('请先登录');
-    });
-}
 const likePlugin = ref(null);
-const doLike = () => {
-    likePlugin.value.openZanshang();
-}
 window.updateUnreadCount = updateUnreadCount;
 onMounted(() => {
     proxy.$eventBus.on('notification-updated', updateUnreadCount);
 });
 
 onUnmounted(() => {
+    stopMonitoring();
+    systemTheme.removeEventListener('change', onSystemThemeChange);
     proxy.$eventBus.off('notification-updated', updateUnreadCount);
 });
 
@@ -164,23 +156,6 @@ onUnmounted(() => {
                         </a-tooltip>
                         <span class="menu-title" :class="{ 'title-expanded': isExpanded }">{{ item.meta.title }}</span>
                     </div>
-                    <!--                    增加其它菜单 触发click事件-->
-                    <!-- <div class="menu-item" @click="feedback">
-                        <a-tooltip title="意见反馈" placement="right">
-                            <div class="icon-wrapper">
-                                <CommentOutlined/>
-                            </div>
-                        </a-tooltip>
-                        <span class="menu-title" :class="{ 'title-expanded': isExpanded }">意见反馈</span>
-                    </div>
-                    <div class="menu-item" @click="doLike()">
-                        <a-tooltip title="开源共建" placement="right">
-                            <div class="icon-wrapper">
-                                <GiftOutlined/>
-                            </div>
-                        </a-tooltip>
-                        <span class="menu-title" :class="{ 'title-expanded': isExpanded }">开源共建</span>
-                    </div> -->
                 </div>
                 <div class="expand-button" @click="toggleExpand">
                     <MenuFoldOutlined v-if="isExpanded"/>

@@ -1,7 +1,9 @@
 "use strict";
+const HINT_NO_ITEMS = '没有找到最近的 VSCode 项目。先在 VSCode 中打开一次项目，再回来试试。';
+const HINT_LOADING = '正在读取 VSCode 最近项目…';
 let state = null;
 document.addEventListener('keydown', (e) => {
-    if (e.target?.closest('button'))
+    if (e.target?.closest?.('button'))
         return;
     if (!state || state.view.length === 0)
         return;
@@ -23,11 +25,12 @@ document.addEventListener('keydown', (e) => {
 function render() {
     if (!state)
         return;
-    const { list, empty, diag, view, highlighted, diagText } = state;
+    const { list, empty, diag, view, highlighted, diagText, loading } = state;
     if (view.length === 0) {
         list.hidden = true;
         empty.hidden = false;
-        if (diagText) {
+        empty.textContent = loading ? HINT_LOADING : HINT_NO_ITEMS;
+        if (diagText && !loading) {
             diag.textContent = diagText;
             diag.hidden = false;
         }
@@ -71,26 +74,7 @@ function applyHeight() {
     const emptyH = empty.hidden ? 0 : empty.offsetHeight;
     const diagH = diag.hidden ? 0 : diag.offsetHeight;
     const padding = 8;
-    const desired = listH + emptyH + diagH + padding;
-    ztools.setExpendHeight(desired);
-}
-async function configureWindowsVSCode(button) {
-    button.disabled = true;
-    try {
-        const result = await window.recentApi.configureWindowsExecutable();
-        if (result.ok) {
-            ztools.showNotification('VSCode 已配置：' + result.path);
-        }
-        else if (!result.canceled) {
-            ztools.showNotification('配置 VSCode 失败：' + result.reason);
-        }
-    }
-    catch (e) {
-        ztools.showNotification('配置 VSCode 失败（IPC 异常）：' + (e instanceof Error ? e.message : String(e)));
-    }
-    finally {
-        button.disabled = false;
-    }
+    ztools.setExpendHeight(listH + emptyH + diagH + padding);
 }
 async function select(item) {
     // KEEP-IN-SYNC with src/select-actions.ts:decideSelectActions — the
@@ -112,7 +96,25 @@ async function select(item) {
     }
     else {
         ztools.showNotification('无法启动 VSCode：' + r.reason +
-            '。请确认已安装稳定版 Visual Studio Code；Windows 用户可通过页面中的“设置 VSCode”手动选择 Code.exe，Linux 用户需确保 code 命令可用。');
+            '。请确认已安装稳定版 Visual Studio Code；Windows 用户可点击页面右上角按钮手动选择 Code.exe，Linux 用户需确保 code 命令可用。');
+    }
+}
+async function configureWindowsVSCode(button) {
+    button.disabled = true;
+    try {
+        const result = await window.recentApi.configureWindowsExecutable();
+        if (result.ok) {
+            ztools.showNotification('已设置 VSCode：' + result.path);
+        }
+        else if (!result.canceled) {
+            ztools.showNotification('设置 VSCode 失败：' + result.reason);
+        }
+    }
+    catch (e) {
+        ztools.showNotification('设置 VSCode 失败（IPC 异常）：' + (e instanceof Error ? e.message : String(e)));
+    }
+    finally {
+        button.disabled = false;
     }
 }
 function formatDiag(d) {
@@ -141,9 +143,15 @@ ztools.onPluginEnter(async () => {
     const diag = document.getElementById('diag');
     const toolbar = document.getElementById('toolbar');
     const configureButton = document.getElementById('configure-vscode');
-    const isWindows = window.recentApi.platform === 'win32';
-    toolbar.hidden = !isWindows;
-    configureButton.onclick = () => configureWindowsVSCode(configureButton);
+    const isWindows = window.recentApi?.platform === 'win32';
+    if (toolbar)
+        toolbar.hidden = !isWindows;
+    if (configureButton)
+        configureButton.onclick = () => configureWindowsVSCode(configureButton);
+    const fuse = new window.Fuse([], { keys: ['title', 'subtitle'], threshold: 0.4, includeScore: true });
+    // 先渲染加载态：即使读取数据卡住，窗口也不会是一片空白（历史上因此表现为“转圈、点不动”）。
+    state = { items: [], view: [], highlighted: 0, loading: true, fuse, list, empty, diag, diagText: '' };
+    render();
     let items = [];
     let diagText = '';
     try {
@@ -151,23 +159,21 @@ ztools.onPluginEnter(async () => {
     }
     catch (e) {
         ztools.showNotification('读取 VSCode 历史失败：' + (e instanceof Error ? e.message : String(e)));
-        items = [];
     }
     if (items.length === 0) {
         try {
-            const detailed = await window.recentApi.diagnose();
-            diagText = formatDiag(detailed);
+            diagText = formatDiag(await window.recentApi.diagnose());
         }
         catch (e) {
             diagText = '诊断失败: ' + (e instanceof Error ? e.message : String(e));
         }
     }
-    const fuse = new window.Fuse(items, {
-        keys: ['title', 'subtitle'],
-        threshold: 0.4,
-        includeScore: true,
-    });
-    state = { items, view: items, highlighted: 0, fuse, list, empty, diag, diagText };
+    state.items = items;
+    state.view = items;
+    state.highlighted = 0;
+    state.loading = false;
+    state.diagText = diagText;
+    state.fuse = new window.Fuse(items, { keys: ['title', 'subtitle'], threshold: 0.4, includeScore: true });
     ztools.setSubInput((arg) => {
         if (!state)
             return;

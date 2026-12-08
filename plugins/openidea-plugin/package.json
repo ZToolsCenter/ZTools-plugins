@@ -1,6 +1,6 @@
 {
   "name": "openidea-plugin",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "打开 OpenIDEA 最近项目，支持模糊搜索与一键启动",
   "author": "zl",
   "license": "MIT",
