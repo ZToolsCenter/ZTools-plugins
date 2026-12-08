@@ -1,0 +1,17 @@
+# 协议原文固定 LF 行尾。
+#
+# 协议确认要向服务端上报「协议原文的 SHA-256」，而同一份 Markdown 在
+# Windows 检出为 CRLF、Linux 检出为 LF —— 两套字节、两个哈希。服务端登记的是
+# LF 口径的哈希，客户端若按 CRLF 口径上报，只会收到 409
+# AGREEMENT_VERSION_MISMATCH，用户会陷在「点了同意还是失败」的循环里。
+# 这里把协议原文锁成 LF，让「仓库里的协议原文」在任何机器上都是同一份字节。
+#
+# 只锁协议相关文件，不动仓库其它文本（历史文件仍是 CRLF，改动面越小越好）。
+USER_AGREEMENT.md text eol=lf
+UNIFIED_ACCOUNT_AGREEMENT.md text eol=lf
+AGREEMENT_TRACKING_PLAN.md text eol=lf
+
+# 内置协议资源由 generate-agreement-asset.mjs 生成，其 --check 门禁对字节逐字节比较，
+# 哈希口径必须与协议原文一致（纯 LF）。若不锁定，Windows 检出成 CRLF 会让门禁误报
+# 「资源与原文不自洽」，且上报哈希漂移。同协议原文一起锁 LF。
+core/src/identity/generated/imageToolboxAgreement.js text eol=lf
