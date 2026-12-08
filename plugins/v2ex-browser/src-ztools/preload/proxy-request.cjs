@@ -2,6 +2,8 @@ const http = require('node:http')
 const https = require('node:https')
 const tls = require('node:tls')
 const { execFileSync } = require('node:child_process')
+const { brotliDecompressSync, unzipSync } = require('node:zlib')
+const { version } = require('../plugin.json')
 
 function readMacHttpsProxy(readProxyConfig = () => execFileSync('scutil', ['--proxy'], { encoding: 'utf8' })) {
   const config = readProxyConfig()
@@ -107,7 +109,7 @@ function requestViaHttpsProxy(url, proxy, headers = {}) {
       hostname: target.hostname,
       port: target.port || 443,
       path: `${target.pathname}${target.search}`,
-      headers,
+      headers: { ...headers, 'User-Agent': `V2EXBrowser/${version} (+ZTools; V2EX reader)` },
       agent,
       timeout: 20_000
     }, (response) => {
@@ -119,7 +121,11 @@ function requestViaHttpsProxy(url, proxy, headers = {}) {
           reject(new Error(`V2EX 服务暂时不可用（HTTP ${response.statusCode}）。`))
           return
         }
-        resolve({ body: Buffer.concat(chunks), contentType: response.headers['content-type'] || '' })
+        resolve({
+          body: Buffer.concat(chunks),
+          contentType: response.headers['content-type'] || '',
+          contentEncoding: response.headers['content-encoding'] || ''
+        })
       })
     })
     request.once('timeout', () => request.destroy(new Error('V2EX 请求超时。')))
@@ -128,9 +134,19 @@ function requestViaHttpsProxy(url, proxy, headers = {}) {
 }
 
 async function requestJsonViaHttpsProxy(url, proxy) {
-  const result = await requestViaHttpsProxy(url, proxy, { Accept: 'application/json' })
+  const result = await requestViaHttpsProxy(url, proxy, {
+    Accept: 'application/json,text/html;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br'
+  })
   try {
-    return JSON.parse(result.body.toString('utf8'))
+    let body = result.body
+    const encoding = result.contentEncoding.trim().toLowerCase()
+    if (encoding === 'gzip' || encoding === 'deflate') {
+      body = unzipSync(body)
+    } else if (encoding === 'br') {
+      body = brotliDecompressSync(body)
+    }
+    return JSON.parse(body.toString('utf8'))
   } catch {
     throw new Error('V2EX 返回了无法识别的数据。')
   }

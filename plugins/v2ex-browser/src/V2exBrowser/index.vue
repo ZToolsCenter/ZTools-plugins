@@ -25,6 +25,8 @@ const detailError = ref('')
 const repliesLoading = ref(false)
 const repliesError = ref('')
 const avatarVersion = ref(0)
+const readTopicStorageKey = 'v2ex-browser.read-topic-ids'
+const readTopicIds = ref(loadReadTopicIds())
 const feedScrollPositions: Record<FeedKind, number> = { hot: 0, latest: 0 }
 let feedRequestVersion = 0
 let detailRequestVersion = 0
@@ -38,6 +40,26 @@ const avatars = createAvatarStore(
   (url) => window.services.getV2exAvatar(normalizeAvatarUrl(url)),
   () => { avatarVersion.value += 1 }
 )
+
+function loadReadTopicIds(): Set<number> {
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(readTopicStorageKey) ?? '[]')
+    if (Array.isArray(stored)) return new Set(stored.filter((id) => Number.isSafeInteger(id) && id > 0))
+  } catch {
+    // 本地存储不可用时，仍保留本次会话的已读状态。
+  }
+  return new Set()
+}
+
+function markTopicRead(topicId: number) {
+  if (readTopicIds.value.has(topicId)) return
+  readTopicIds.value.add(topicId)
+  try {
+    window.localStorage.setItem(readTopicStorageKey, JSON.stringify([...readTopicIds.value]))
+  } catch {
+    // 写入失败不影响当前列表显示。
+  }
+}
 
 async function loadFeed(forceRefresh = false) {
   const requestVersion = ++feedRequestVersion
@@ -69,6 +91,7 @@ async function changeFeed(nextFeed: FeedKind) {
 }
 
 async function openTopic(topicId: number, preserveScroll = false) {
+  if (view.value === 'list') feedScrollPositions[feed.value] = window.scrollY
   const scrollPosition = preserveScroll ? window.scrollY : null
   const requestVersion = ++detailRequestVersion
   view.value = 'detail'
@@ -82,7 +105,9 @@ async function openTopic(topicId: number, preserveScroll = false) {
   }
   const topicRequest = fetchTopic(topicId)
     .then((result) => {
-      if (requestVersion === detailRequestVersion) topic.value = result
+      if (requestVersion !== detailRequestVersion) return
+      topic.value = result
+      markTopicRead(topicId)
     })
     .catch((error) => {
       if (requestVersion === detailRequestVersion) {
@@ -115,9 +140,15 @@ async function openTopic(topicId: number, preserveScroll = false) {
   }
 }
 
-function returnToList() {
-  detailRequestVersion += 1
+async function returnToList() {
+  const requestVersion = ++detailRequestVersion
+  const currentFeed = feed.value
   view.value = 'list'
+  // 列表重新渲染后再恢复位置，避免详情页的高度限制滚动。
+  await nextTick()
+  if (requestVersion === detailRequestVersion && feed.value === currentFeed) {
+    window.scrollTo({ top: feedScrollPositions[currentFeed], behavior: 'auto' })
+  }
 }
 
 function refreshDetail() {
@@ -182,10 +213,11 @@ onMounted(() => {
       <div v-else-if="!visibleTopics.length" class="notice empty">没有匹配的帖子，换个关键词试试。</div>
 
       <div v-else class="topic-list">
-        <button v-for="topic in visibleTopics" :key="topic.id" class="topic-row" @click="openTopic(topic.id)">
+        <button v-for="topic in visibleTopics" :key="topic.id" class="topic-row" :class="{ 'is-read': readTopicIds.has(topic.id) }" @click="openTopic(topic.id)">
           <img class="avatar" :src="avatarUrl(topic.member.avatar_normal)" alt="" />
           <span class="topic-main">
             <span class="topic-title">{{ topic.title }}</span>
+            <span v-if="readTopicIds.has(topic.id)" class="visually-hidden">（已读）</span>
             <span class="topic-meta"><b>{{ topic.node.title }}</b><span>{{ topic.member.username }}</span><span>{{ formatRelativeTime(topic.created) }}</span></span>
           </span>
           <span class="replies" :aria-label="`${topic.replies} 条回复`">{{ topic.replies }}</span>
