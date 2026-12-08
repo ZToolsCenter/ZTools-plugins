@@ -1,0 +1,52 @@
+{
+  "name": "qr-tool",
+  "title": "二维码工具",
+  "description": "二维码生成与识别：输入文本或网址生成二维码图片，选择或拖入图片解析其中的内容",
+  "version": "1.0.0",
+  "author": "iwindy",
+  "platform": ["win32", "darwin", "linux"],
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "development": {
+    "main": "http://127.0.0.1:15241/"
+  },
+  "features": [
+    {
+      "code": "gen",
+      "explain": "输入文本或网址，生成二维码图片",
+      "cmds": [
+        "二维码",
+        "QR Code",
+        "qrcode",
+        "生成二维码",
+        "二维码生成",
+        {
+          "type": "regex",
+          "label": "生成二维码",
+          "match": "/^(https?:\\/\\/|www\\.)\\S+$/i",
+          "minLength": 4
+        }
+      ]
+    },
+    {
+      "code": "decode",
+      "explain": "识别图片中的二维码，提取文本或网址",
+      "cmds": [
+        "识别二维码",
+        "解析二维码",
+        "二维码识别",
+        "扫码",
+        {
+          "type": "img",
+          "label": "识别图片中的二维码"
+        }
+      ]
+    },
+    {
+      "code": "history",
+      "explain": "查看二维码生成与解析记录",
+      "cmds": ["二维码记录", "二维码历史"]
+    }
+  ]
+}
