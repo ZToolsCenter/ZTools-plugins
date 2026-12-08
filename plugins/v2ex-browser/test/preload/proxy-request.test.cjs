@@ -1,6 +1,62 @@
 const assert = require('node:assert/strict')
+const { EventEmitter } = require('node:events')
+const https = require('node:https')
+const { Readable } = require('node:stream')
 const test = require('node:test')
-const { isAllowedAvatarUrl, readMacHttpsProxy, readWindowsHttpsProxy } = require('../../src-ztools/preload/proxy-request.cjs')
+const { brotliCompressSync, deflateSync, gzipSync } = require('node:zlib')
+const { version } = require('../../src-ztools/plugin.json')
+const { isAllowedAvatarUrl, readMacHttpsProxy, readWindowsHttpsProxy, requestAvatarDataUrl, requestJsonViaHttpsProxy } = require('../../src-ztools/preload/proxy-request.cjs')
+
+const hotTopicsUrl = 'https://www.v2ex.com/api/topics/hot.json'
+
+function mockResponse(t, body, headers) {
+  return t.mock.method(https, 'get', (_options, onResponse) => {
+    const response = Readable.from([body])
+    response.statusCode = 200
+    response.headers = headers
+    onResponse(response)
+    return new EventEmitter()
+  })
+}
+
+test('请求 V2EX JSON 时声明插件身份、可接受类型和压缩格式', async (t) => {
+  const get = mockResponse(t, Buffer.from('[]'), { 'content-type': 'application/json' })
+
+  assert.deepEqual(await requestJsonViaHttpsProxy(hotTopicsUrl, null), [])
+  assert.deepEqual(get.mock.calls[0].arguments[0].headers, {
+    Accept: 'application/json,text/html;q=0.9',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'User-Agent': `V2EXBrowser/${version} (+ZTools; V2EX reader)`
+  })
+})
+
+for (const [encoding, compress] of [
+  ['gzip', gzipSync],
+  ['deflate', deflateSync],
+  ['br', brotliCompressSync]
+]) {
+  test(`解析经过 ${encoding} 压缩的 V2EX JSON`, async (t) => {
+    const topics = [{ id: 1, title: '热门帖子' }]
+    mockResponse(t, compress(Buffer.from(JSON.stringify(topics))), {
+      'content-type': 'application/json',
+      'content-encoding': encoding
+    })
+
+    assert.deepEqual(await requestJsonViaHttpsProxy(hotTopicsUrl, null), topics)
+  })
+}
+
+test('请求 V2EX CDN 头像时也发送插件身份并接受图片', async (t) => {
+  const body = Buffer.from('89504e470d0a1a0a', 'hex')
+  const get = mockResponse(t, body, { 'content-type': 'image/png' })
+
+  const dataUrl = await requestAvatarDataUrl('https://cdn.v2ex.com/avatar/example.png', () => 'HTTPSEnable : 0')
+
+  assert.equal(dataUrl, `data:image/png;base64,${body.toString('base64')}`)
+  const { headers } = get.mock.calls[0].arguments[0]
+  assert.equal(headers['User-Agent'], `V2EXBrowser/${version} (+ZTools; V2EX reader)`)
+  assert.match(headers.Accept, /^image\//)
+})
 
 test('从 macOS 系统代理配置读取 HTTPS 代理地址', () => {
   const proxy = readMacHttpsProxy(() => `
