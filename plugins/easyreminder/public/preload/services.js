@@ -18,6 +18,11 @@ const MIN_REARM_DELAY_MS = 1000 // 触发后重排的最小延迟：数据异常
 const TRIGGER_MATCH_WINDOW_MS = 1000 // 触发命中窗口：实际时刻与计划时刻相差在此范围内即视为「到点」
 const ERROR_BACKOFF_MS = 30 * 1000 // 触发处理抛错后的退避间隔
 
+// 屏幕弹窗参数（固定中等尺寸，卡片铺满窗口，内容垂直居中、超长时内部滚动）
+const POPUP_WIDTH = 360
+const POPUP_HEIGHT = 200
+const POPUP_PRESET_COLORS = { info: '#409EFF', warning: '#E6A23C', danger: '#F56C6C', relax: '#67C23A' }
+
 // ==================== 工具函数 ====================
 function pad2(n) {
   return String(n).padStart(2, '0')
@@ -80,13 +85,14 @@ function readReminders() {
     if (!Array.isArray(raw)) return []
     const migrated = normalizeReminders(raw)
     const ordered = normalizeReminderOrders(migrated.list)
-    if (migrated.changed || ordered.changed) {
+    const notified = normalizeReminderNotifies(ordered.list)
+    if (migrated.changed || ordered.changed || notified.changed) {
       // 迁移结果落库，避免每次读取都重算（单个任务读失败不影响整体）
       try {
-        writeReminders(ordered.list)
+        writeReminders(notified.list)
       } catch (e) {}
     }
-    return ordered.list
+    return notified.list
   } catch (e) {
     storageReadFailed = true
     console.error('[easyremind] readReminders error:', e)
@@ -252,6 +258,50 @@ function maxOrderInBucket(list, bucketKey) {
     if (typeof r.order === 'number' && r.order > max) max = r.order
   }
   return max
+}
+
+// ==================== 屏幕弹窗配置 ====================
+// notify 有值即表示「弹窗提醒」，无值表示「系统通知」
+function clampInt(v, min, max, fallback) {
+  const n = Math.round(Number(v))
+  return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+}
+
+// 弹窗配置归一化：非法值就地修复为默认；非对象返回 undefined（按系统通知处理）
+function normalizeNotify(raw) {
+  if (!raw || typeof raw !== 'object') return undefined
+  const preset = POPUP_PRESET_COLORS[raw.preset] ? raw.preset : 'info'
+  const bgColor = typeof raw.bgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.bgColor)
+    ? raw.bgColor
+    : POPUP_PRESET_COLORS[preset]
+  return {
+    preset,
+    bgColor,
+    opacity: clampInt(raw.opacity, 30, 100, 92),
+    closeMode: raw.closeMode === 'manual' ? 'manual' : 'auto',
+    duration: clampInt(raw.duration, 5, 600, 15)
+  }
+}
+
+// 弹窗配置迁移：归一化结果写回存储，避免每次读取都重算
+function normalizeReminderNotifies(list) {
+  let changed = false
+  const out = list.map(r => {
+    if (!r.notify) return r
+    const notify = normalizeNotify(r.notify)
+    if (!notify) {
+      changed = true
+      const next = { ...r }
+      delete next.notify
+      return next
+    }
+    if (stableStringify(notify) !== stableStringify(r.notify)) {
+      changed = true
+      return { ...r, notify }
+    }
+    return r
+  })
+  return { list: out, changed }
 }
 
 // ==================== 分组数据 ====================
@@ -787,6 +837,182 @@ function doTrigger(reminder, scheduled) {
     }
   )
 
+  deliverNotification(target)
+}
+
+// ==================== 弹窗投递 ====================
+// 弹窗页面路径：优先按 preload 自身位置定位（开发时 public/preload → public/popup.html，
+// 发布时 dist/preload → dist/popup.html），绝对路径不依赖宿主对相对路径的解析规则；
+// 定位失败时退化：开发模式走开发服务器，发布形态交宿主按插件根目录解析相对路径
+function popupPageUrl() {
+  try {
+    if (typeof __dirname === 'string' && __dirname) {
+      const popupFile = require('node:path').resolve(__dirname, '..', 'popup.html')
+      if (require('node:fs').existsSync(popupFile)) {
+        return require('node:url').pathToFileURL(popupFile).href
+      }
+    }
+  } catch (e) {}
+  try {
+    if (window.ztools && typeof window.ztools.isDev === 'function' && window.ztools.isDev()) {
+      return 'http://localhost:5173/popup.html'
+    }
+  } catch (e) {}
+  return 'popup.html'
+}
+
+// 主显示器正中央；取不到显示器信息时让宿主用 center:true 兜底
+function popupCenterPosition(width, height) {
+  try {
+    const display = window.ztools.getPrimaryDisplay()
+    const b = display.bounds || display.workArea
+    if (!b || typeof b.width !== 'number' || typeof b.height !== 'number') return null
+    return {
+      x: Math.round(b.x + (b.width - width) / 2),
+      y: Math.round(b.y + (b.height - height) / 2)
+    }
+  } catch (e) {
+    return null
+  }
+}
+
+// 打开屏幕弹窗；任何失败（宿主能力缺失、创建异常、返回空值）返回 false，由调用方降级为系统通知。
+// 关闭链路：页面只置 window.__popupShouldClose 标志（ZTools 独立窗口里页面自身的 window.close()
+// 不生效，实测点击按钮与倒计时到期都关不掉），这里轮询标志后走宿主代理 win.close()，
+// close 不生效再 destroy 兜底，确保窗口一定消失。
+const POPUP_POLL_MS = 400
+const POPUP_PAGE_FAIL_LIMIT = 20 // 页面持续取不到关闭标志（加载失败等）时强制销毁的阈值
+const activePopups = new Map() // winId → 弹窗记录（轮询/兜底定时器与窗口代理）
+
+function releasePopup(record) {
+  if (record.pollTimer) {
+    clearInterval(record.pollTimer)
+    record.pollTimer = null
+  }
+  if (record.backupTimer) {
+    clearTimeout(record.backupTimer)
+    record.backupTimer = null
+  }
+  activePopups.delete(record.winId)
+}
+
+function destroyPopupWindow(win) {
+  try {
+    if (!win.isDestroyed()) win.destroy()
+  } catch (e) {}
+}
+
+// 经宿主代理关窗；close 调用返回 Error（宿主拒绝/窗口已不存在）时直接销毁
+function closePopupWindow(win) {
+  let closed = false
+  try {
+    if (win.isDestroyed()) return
+    const r = win.close()
+    closed = !(r instanceof Error)
+  } catch (e) {
+    closed = false
+  }
+  if (!closed) destroyPopupWindow(win)
+}
+
+function startPopupLifecycle(win, notify) {
+  const record = { win, winId: win.id, pollTimer: null, backupTimer: null, pageFailCount: 0 }
+  activePopups.set(record.winId, record)
+
+  // 轮询页面关闭标志（关闭按钮 / Esc / 自动关闭到期都会置位）
+  record.pollTimer = setInterval(() => {
+    let destroyed = false
+    try {
+      destroyed = win.isDestroyed() === true
+    } catch (e) {
+      destroyed = true
+    }
+    if (destroyed) {
+      releasePopup(record)
+      return
+    }
+    let pending
+    try {
+      pending = win.webContents.executeJavaScript('window.__popupShouldClose === true')
+    } catch (e) {
+      pending = null
+    }
+    if (!pending || typeof pending.then !== 'function') return
+    pending.then((shouldClose) => {
+      if (shouldClose === true) {
+        releasePopup(record)
+        closePopupWindow(win)
+      }
+    }).catch(() => {
+      // executeJavaScript 失败：页面加载失败或渲染进程异常，连续多次后强制销毁防止死窗口
+      record.pageFailCount++
+      if (record.pageFailCount >= POPUP_PAGE_FAIL_LIMIT) {
+        releasePopup(record)
+        destroyPopupWindow(win)
+      }
+    })
+  }, POPUP_POLL_MS)
+
+  // 自动关闭的宿主侧兜底：页面倒计时是主路径，这里留 5s 余量强制关闭
+  if (notify.closeMode === 'auto') {
+    record.backupTimer = setTimeout(() => {
+      releasePopup(record)
+      closePopupWindow(win)
+    }, (notify.duration + 5) * 1000)
+  }
+}
+
+function showPopupWindow(reminder, notify) {
+  try {
+    const z = window.ztools
+    if (!z || typeof z.createBrowserWindow !== 'function') return false
+    const query = new URLSearchParams({
+      preset: notify.preset,
+      bg: notify.bgColor,
+      opacity: String(notify.opacity),
+      close: notify.closeMode,
+      dur: String(notify.duration),
+      title: reminder.title || '提醒',
+      content: reminder.content || ''
+    }).toString()
+    const pos = popupCenterPosition(POPUP_WIDTH, POPUP_HEIGHT)
+    // 屏上已有弹窗时按活动数量阶梯错位，避免多个弹窗完全重叠
+    const cascade = activePopups.size * 28
+    if (pos) {
+      pos.x += cascade
+      pos.y += cascade
+    }
+    const win = z.createBrowserWindow(popupPageUrl() + '?' + query, {
+      width: POPUP_WIDTH,
+      height: POPUP_HEIGHT,
+      ...(pos ? { x: pos.x, y: pos.y } : { center: true }),
+      frame: false,
+      transparent: true,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      alwaysOnTop: true,
+      skipTaskbar: true,
+      hasShadow: false,
+      webPreferences: { devTools: false, zoomFactor: 1, backgroundThrottling: false }
+    })
+    if (!win || typeof win.id !== 'number') return false
+    startPopupLifecycle(win, notify)
+    return true
+  } catch (e) {
+    console.error('[easyremind] showPopupWindow error:', e)
+    return false
+  }
+}
+
+function deliverNotification(target) {
+  // 弹窗提醒：优先开屏幕弹窗，失败自动降级为系统通知，保证不漏提醒
+  if (target.notify) {
+    if (showPopupWindow(target, target.notify)) return
+    addLog('[降级] 「' + target.title + '」弹窗打开失败，已改用系统通知', { id: target.id })
+  }
+
   // 发送系统通知：标题=任务名，内容=描述
   try {
     const notif = new Notification(target.title, {
@@ -1082,6 +1308,7 @@ window.services = {
       enabled: true,
       lastTriggered: 0,
       lastFiredSlot: 0,
+      notify: normalizeNotify(formData.notify),
       createdAt: Date.now()
     }
     mirrorLegacyFields(reminder)
@@ -1119,7 +1346,9 @@ window.services = {
       groupId: nextGroupId,
       order,
       // 改了调度参数，旧的「已触发时刻」不能再挡住重新算出来的同一时刻
-      lastFiredSlot: 0
+      lastFiredSlot: 0,
+      // 提醒方式（弹窗配置）：以表单为准整体替换；未配置（系统通知）时为 undefined，序列化时不落键
+      notify: normalizeNotify(formData.notify)
     }
     mirrorLegacyFields(reminders[index])
     writeReminders(reminders)

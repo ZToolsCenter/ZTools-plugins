@@ -50,6 +50,22 @@ export interface IntervalRule extends RuleBase {
 
 export type TriggerRule = OnceRule | DailyRule | IntervalRule
 
+// ==================== 屏幕弹窗提醒 ====================
+
+// 弹窗样式预设：决定默认背景色与图标语义
+export type PopupPreset = 'info' | 'warning' | 'danger' | 'relax'
+
+export type PopupCloseMode = 'auto' | 'manual'
+
+// 屏幕弹窗配置；提醒数据里 notify 有值即表示「弹窗提醒」，无值表示「系统通知」
+export interface PopupNotify {
+  preset: PopupPreset
+  bgColor: string // "#RRGGBB"
+  opacity: number  // 背景不透明度 30-100（%）
+  closeMode: PopupCloseMode
+  duration: number // 自动关闭秒数 5-600
+}
+
 export interface Reminder {
   id: string
   title: string
@@ -65,6 +81,8 @@ export interface Reminder {
   lastTriggered: number
   // 最近一次已触发过的计划时刻（时间戳，用于同一时刻去重）
   lastFiredSlot?: number
+  // 屏幕弹窗配置；缺省表示按系统通知提醒
+  notify?: PopupNotify
   createdAt: number
 }
 
@@ -73,6 +91,7 @@ export interface ReminderFormData {
   content: string
   rules: TriggerRule[]
   groupId?: string
+  notify?: PopupNotify
 }
 
 export const WEEKDAY_LABELS = ['日', '一', '二', '三', '四', '五', '六']
@@ -87,6 +106,53 @@ export const DAY_FILTER_LABELS: Record<DayFilter, string> = {
   all: '不限',
   workday: '仅工作日',
   holiday: '仅节假日'
+}
+
+// ==================== 屏幕弹窗默认值与归一化 ====================
+
+export const POPUP_PRESET_LABELS: Record<PopupPreset, string> = {
+  info: '默认',
+  warning: '警告',
+  danger: '危险',
+  relax: '轻松'
+}
+
+export const POPUP_PRESET_COLORS: Record<PopupPreset, string> = {
+  info: '#409EFF',
+  warning: '#E6A23C',
+  danger: '#F56C6C',
+  relax: '#67C23A'
+}
+
+export const POPUP_OPACITY_MIN = 30
+export const POPUP_OPACITY_MAX = 100
+export const POPUP_DURATION_MIN = 5
+export const POPUP_DURATION_MAX = 600
+
+export function createPopupNotify(): PopupNotify {
+  return { preset: 'info', bgColor: POPUP_PRESET_COLORS.info, opacity: 92, closeMode: 'auto', duration: 15 }
+}
+
+function clampInt(v: unknown, min: number, max: number, fallback: number): number {
+  const n = Math.round(Number(v))
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(max, Math.max(min, n))
+}
+
+// 旧数据/外部写入的 notify 就地修复为合法配置；非对象返回 null（按系统通知处理）
+export function normalizePopupNotify(raw: any): PopupNotify | null {
+  if (!raw || typeof raw !== 'object') return null
+  const preset: PopupPreset = raw.preset in POPUP_PRESET_COLORS ? raw.preset : 'info'
+  const bgColor = typeof raw.bgColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.bgColor)
+    ? raw.bgColor
+    : POPUP_PRESET_COLORS[preset]
+  return {
+    preset,
+    bgColor,
+    opacity: clampInt(raw.opacity, POPUP_OPACITY_MIN, POPUP_OPACITY_MAX, 92),
+    closeMode: raw.closeMode === 'manual' ? 'manual' : 'auto',
+    duration: clampInt(raw.duration, POPUP_DURATION_MIN, POPUP_DURATION_MAX, 15)
+  }
 }
 
 function generateRuleId(): string {
@@ -219,6 +285,7 @@ export function migrateReminder(raw: any): Reminder {
     enabled,
     lastTriggered: raw.lastTriggered || 0,
     lastFiredSlot: raw.lastFiredSlot || 0,
+    notify: normalizePopupNotify(raw.notify) || undefined,
     createdAt
   }
 }
