@@ -43,6 +43,24 @@ function hhmm(ms: number) {
   return new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })
 }
 
+function pillText(e: NoticeEntry) {
+  const mode = props.cfg.dmContent || 'full'
+  let s: string
+  if (mode === 'title') s = e.title
+  else if (mode === 'body') s = e.body || e.title
+  else s = e.title + (e.body ? ' · ' + e.body : '')
+  const max = Number(props.cfg.dmMaxLen) || 0
+  if (max > 0 && s.length > max) s = Array.from(s).slice(0, max).join('') + '…'
+  return s
+}
+
+function radiusStyle() {
+  const shape = props.cfg.dmShape || 'pill'
+  if (shape === 'square') return { borderRadius: '2px' }
+  if (shape === 'rect') return { borderRadius: Math.min(20, Math.max(0, Number(props.cfg.dmRadius) || 12)) + 'px' }
+  return { borderRadius: '20px' }
+}
+
 function lanes() {
   return Math.max(1, Number(props.cfg.dmLanes) || 3)
 }
@@ -89,12 +107,12 @@ function frame(now: number) {
         laneFreeAt[lane] = now + ((p.w + LANE_GAP) / speed) * 1000
         if (p.el) {
           p.el.style.visibility = 'visible'
-          p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 4) + 'px)'
+          p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 8) + 'px)'
         }
       }
     } else {
       p.x += (ltr ? 1 : -1) * speed * dt
-      if (p.el) p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 4) + 'px)'
+      if (p.el) p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 8) + 'px)'
       if (ltr ? p.x > vw + 80 : p.x + p.w < -80) removed = true
     }
   }
@@ -126,20 +144,20 @@ defineExpose({ push })
       :class="{ merged: p.entry.merged }"
       :style="[
         {
-          transform: 'translate(' + p.x + 'px,' + (p.lane * 48 + 4) + 'px)',
+          transform: 'translate(' + p.x + 'px,' + (p.lane * 48 + 8) + 'px)',
           visibility: p.active ? 'visible' : 'hidden',
           fontSize: (cfg.dmFontSize || 13) + 'px',
           background: rgba(cfg.dmBg, cfg.dmOpacity || 0.78),
           color: textColor()
         },
-        borderStyle()
+        borderStyle(),
+        radiusStyle()
       ]"
     >
-      <span v-if="cfg.dmEmoji" class="emoji">{{ cfg.dmEmoji }}</span>
-      <span class="dot" :style="{ background: p.entry.color }"></span>
       <span v-if="cfg.showApp !== '0'" class="who">{{ p.entry.name }}</span>
-      <span class="txt">{{ p.entry.title }}{{ p.entry.body ? ' · ' + p.entry.body : '' }}</span>
+      <span class="txt">{{ pillText(p.entry) }}</span>
       <span v-if="cfg.showTime === '1'" class="time">{{ hhmm(p.entry.at) }}</span>
+      <span v-if="cfg.dmEmoji" class="badge" :class="'b-' + (cfg.dmBadgePos || 'tr')" :style="{ background: rgba(cfg.dmBg, 1) }">{{ cfg.dmEmoji }}</span>
     </div>
   </div>
 </template>
@@ -171,14 +189,34 @@ defineExpose({ push })
   outline: 1px dashed currentColor;
   outline-offset: -3px;
 }
-.emoji {
-  flex: none;
-}
-.dot {
-  flex: none;
-  width: 8px;
-  height: 8px;
+.badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
+  box-shadow:
+    0 1px 5px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(127, 127, 127, 0.5);
+  font-size: 12px;
+  z-index: 1;
+}
+.b-tr {
+  top: -6px;
+  right: -4px;
+}
+.b-tl {
+  top: -6px;
+  left: -4px;
+}
+.b-br {
+  bottom: -6px;
+  right: -4px;
+}
+.b-bl {
+  bottom: -6px;
+  left: -4px;
 }
 .who {
   opacity: 0.72;
