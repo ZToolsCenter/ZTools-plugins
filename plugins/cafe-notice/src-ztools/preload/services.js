@@ -57,7 +57,12 @@ const DEFAULT_CONFIG = {
   dmText: '',
   dmBorder: 'none',
   dmEmoji: '',
-  showApp: '1',
+  dmContent: 'full',
+  dmMaxLen: '60',
+  dmShape: 'pill',
+  dmRadius: '12',
+  dmScheme: 'ink',
+  dmBadgePos: 'tr',  showApp: '1',
   showTime: '0',
   listDisplay: 'primary',
   listCorner: 'tr',
@@ -65,7 +70,9 @@ const DEFAULT_CONFIG = {
   listMax: '6',
   listBg: '#181a20',
   listOpacity: '0.92',
-  listText: ''
+  listText: '',
+  listScheme: '',
+  listBadgePos: 'tr'
 }
 
 // —— 本地存储 ——

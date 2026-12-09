@@ -167,6 +167,7 @@ defineExpose({ push })
       </div>
       <div class="title" @click="toggle(c)">{{ c.entry.title }}</div>
       <div v-if="c.expanded && c.entry.body" class="body">{{ c.entry.body }}</div>
+      <span v-if="cfg.dmEmoji" class="badge" :class="'b-' + (cfg.listBadgePos || 'tr')" :style="{ background: rgba(cfg.listBg, 1) }">{{ cfg.dmEmoji }}</span>
     </div>
   </div>
 </template>
@@ -176,13 +177,44 @@ defineExpose({ push })
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 4px;
+  padding: 8px;
   font: 13px/1.5 system-ui, 'Microsoft YaHei', sans-serif;
 }
 .card {
+  position: relative;
   border-radius: 12px;
   padding: 10px 12px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+.badge {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow:
+    0 1px 5px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(127, 127, 127, 0.5);
+  font-size: 12px;
+  z-index: 1;
+  pointer-events: none;
+}
+.b-tr {
+  top: -6px;
+  right: -4px;
+}
+.b-tl {
+  top: -6px;
+  left: -4px;
+}
+.b-br {
+  bottom: -6px;
+  right: -4px;
+}
+.b-bl {
+  bottom: -6px;
+  left: -4px;
 }
 .head {
   display: flex;
