@@ -188,6 +188,7 @@ function cancel() {
           :model-value="multiValue(f)"
           multiple
           filterable
+          :reserve-keyword="false"
           allow-create
           default-first-option
           clearable

@@ -185,6 +185,7 @@ function toggleMulti(f: FieldDef, opt: string) {
             :model-value="multiValue(f)"
             multiple
             filterable
+            :reserve-keyword="false"
             allow-create
             default-first-option
             clearable
