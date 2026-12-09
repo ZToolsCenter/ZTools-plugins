@@ -188,6 +188,7 @@ function submit() {
           :model-value="multiValue"
           multiple
           filterable
+          :reserve-keyword="false"
           allow-create
           default-first-option
           clearable
