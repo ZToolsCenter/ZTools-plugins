@@ -1,0 +1,61 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "image-batch",
+  "title": "图片批量处理",
+  "description": "图片批量处理插件：压缩、格式转换、修改尺寸、添加水印、添加圆角、添加边框、补边留白、裁剪、旋转、翻转，以及合并为 PDF、图片和 GIF、手动裁剪。本地 Sharp 引擎，离线处理。",
+  "author": "readerc",
+  "version": "1.0.32",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "image-batch",
+      "explain": "批量处理图片并输出处理结果",
+      "icon": "logo.png",
+      "cmds": [
+        "图片批量处理",
+        {
+          "type": "img",
+          "label": "图片批量处理"
+        },
+        {
+          "type": "files",
+          "fileType": "file",
+          "label": "图片批量处理",
+          "minLength": 1,
+          "extensions": [
+            "jpg",
+            "jpeg",
+            "png",
+            "svg",
+            "webp",
+            "tiff",
+            "tif",
+            "avif",
+            "heic",
+            "heif",
+            "bmp",
+            "gif",
+            "ico"
+          ]
+        },
+        {
+          "type": "files",
+          "fileType": "directory",
+          "label": "读取文件夹内所有图片",
+          "maxLength": 1
+        }
+      ]
+    }
+  ],
+  "platform": [
+    "win32"
+  ],
+  "homepage": "https://github.com/ReaderC",
+  "license": "MIT",
+  "unpack": "@(runtime-packages/**/*.node|runtime-packages/**/*.dll)"
+}

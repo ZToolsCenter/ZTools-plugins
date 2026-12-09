@@ -1,0 +1,252 @@
+/* Element Plus theme mapped from Apple HIG tokens (see
+ * ~/workspace/custom-skills/apple-hig/skills/playbook/tokens.md).
+ * One accent only: blue #007AFF (light) / #0A84FF (dark).
+ * Dark mode is driven by the `dark` class on <html> (main.ts syncs it
+ * from prefers-color-scheme); Element Plus dark css-vars are imported
+ * in main.ts alongside this file. */
+
+:root {
+  --el-font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+  --el-font-size-base: 14px;
+  --el-font-size-small: 13px;
+  --el-font-size-extra-small: 12px;
+
+  --el-color-primary: #007AFF;
+  --el-color-primary-light-3: #4DA3FF;
+  --el-color-primary-light-5: #80BEFF;
+  --el-color-primary-light-7: #B3D9FF;
+  --el-color-primary-light-8: #CCE6FF;
+  --el-color-primary-light-9: #E5F2FF;
+  --el-color-primary-dark-2: #0062CC;
+
+  --el-color-success: #34C759;
+  --el-color-success-light-3: #6AD88A;
+  --el-color-success-light-5: #97E6AD;
+  --el-color-success-light-7: #C4F2D0;
+  --el-color-success-light-8: #D9F7E1;
+  --el-color-success-light-9: #ECFBF0;
+  --el-color-success-dark-2: #28A747;
+
+  --el-color-warning: #FF9500;
+  --el-color-warning-light-3: #FFB340;
+  --el-color-warning-light-5: #FFC973;
+  --el-color-warning-light-7: #FFDFA6;
+  --el-color-warning-light-8: #FFEBCC;
+  --el-color-warning-light-9: #FFF5E5;
+  --el-color-warning-dark-2: #CC7700;
+
+  --el-color-danger: #FF3B30;
+  --el-color-danger-light-3: #FF726B;
+  --el-color-danger-light-5: #FF9D97;
+  --el-color-danger-light-7: #FFC7C4;
+  --el-color-danger-light-8: #FFDAD8;
+  --el-color-danger-light-9: #FFEFEE;
+  --el-color-danger-dark-2: #D70015;
+
+  --el-color-info: #8E8E93;
+
+  --el-text-color-primary: #000000;
+  --el-text-color-regular: #3A3A3C;
+  --el-text-color-secondary: #6E6E73;
+  --el-text-color-placeholder: #8E8E93;
+  --el-text-color-disabled: #C7C7CC;
+
+  --el-border-color: rgba(60, 60, 67, 0.29);
+  --el-border-color-light: rgba(60, 60, 67, 0.18);
+  --el-border-color-lighter: rgba(60, 60, 67, 0.12);
+  --el-border-color-extra-light: rgba(60, 60, 67, 0.08);
+  --el-border-color-dark: rgba(60, 60, 67, 0.4);
+  --el-border-color-darker: rgba(60, 60, 67, 0.5);
+
+  --el-fill-color: #F2F2F7;
+  --el-fill-color-light: #F2F2F7;
+  --el-fill-color-lighter: #F7F7FA;
+  --el-fill-color-extra-light: #FAFAFC;
+  --el-fill-color-dark: #E5E5EA;
+  --el-fill-color-darker: #D1D1D6;
+  --el-fill-color-blank: #FFFFFF;
+
+  --el-bg-color: #FFFFFF;
+  --el-bg-color-page: #F2F2F7;
+  --el-bg-color-overlay: #FFFFFF;
+
+  --el-border-radius-base: 12px;
+  --el-border-radius-small: 8px;
+  --el-border-radius-round: 9999px;
+  --el-border-radius-circle: 50%;
+
+  --el-box-shadow-light: 0 1px 2px rgba(0, 0, 0, 0.04), 0 1px 3px rgba(0, 0, 0, 0.06);
+  --el-box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  --el-box-shadow-dark: 0 12px 32px rgba(0, 0, 0, 0.12);
+
+  --el-component-size: 32px;
+  --el-component-size-large: 36px;
+  --el-component-size-small: 28px;
+
+  --el-transition-duration: 240ms;
+  --el-transition-duration-fast: 120ms;
+}
+
+html.dark {
+  --el-color-primary: #0A84FF;
+  --el-color-primary-light-3: #4A9FFF;
+  --el-color-primary-light-5: #7AB8FF;
+  --el-color-primary-light-7: #ADD4FF;
+  --el-color-primary-light-8: #C9E3FF;
+  --el-color-primary-light-9: #E4F1FF;
+  --el-color-primary-dark-2: #0A84FF;
+
+  --el-color-success: #30D158;
+  --el-color-success-light-3: #67DD83;
+  --el-color-success-light-5: #94E8A8;
+  --el-color-success-light-7: #C2F2CE;
+  --el-color-success-light-8: #D8F7DF;
+  --el-color-success-light-9: #EBFBEF;
+  --el-color-success-dark-2: #30D158;
+
+  --el-color-warning: #FF9F0A;
+  --el-color-warning-light-3: #FFB943;
+  --el-color-warning-light-5: #FFCD76;
+  --el-color-warning-light-7: #FFE0A8;
+  --el-color-warning-light-8: #FFEBCC;
+  --el-color-warning-light-9: #FFF5E5;
+  --el-color-warning-dark-2: #FF9F0A;
+
+  --el-color-danger: #FF453A;
+  --el-color-danger-light-3: #FF776E;
+  --el-color-danger-light-5: #FF9F99;
+  --el-color-danger-light-7: #FFC8C5;
+  --el-color-danger-light-8: #FFDBD9;
+  --el-color-danger-light-9: #FFEFEE;
+  --el-color-danger-dark-2: #FF453A;
+
+  --el-text-color-primary: #FFFFFF;
+  --el-text-color-regular: #EBEBF5;
+  --el-text-color-secondary: rgba(235, 235, 245, 0.6);
+  --el-text-color-placeholder: #636366;
+  --el-text-color-disabled: #48484A;
+
+  --el-border-color: rgba(84, 84, 88, 0.6);
+  --el-border-color-light: rgba(84, 84, 88, 0.45);
+  --el-border-color-lighter: rgba(84, 84, 88, 0.3);
+  --el-border-color-extra-light: rgba(84, 84, 88, 0.2);
+  --el-border-color-dark: rgba(84, 84, 88, 0.75);
+  --el-border-color-darker: rgba(84, 84, 88, 0.9);
+
+  --el-fill-color: #1C1C1E;
+  --el-fill-color-light: #1C1C1E;
+  --el-fill-color-lighter: #2C2C2E;
+  --el-fill-color-extra-light: #3A3A3C;
+  --el-fill-color-dark: #2C2C2E;
+  --el-fill-color-darker: #48484A;
+  --el-fill-color-blank: #000000;
+
+  --el-bg-color: #000000;
+  --el-bg-color-page: #000000;
+  --el-bg-color-overlay: #1C1C1E;
+
+  --el-box-shadow-light: 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --el-box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --el-box-shadow-dark: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+
+/* Element Plus component-level HIG tuning. */
+.el-button {
+  font-weight: 600;
+  border-radius: var(--el-border-radius-base);
+}
+.el-button--primary {
+  box-shadow: var(--el-box-shadow-light);
+}
+/* A4: dark primary buttons use a deeper blue so white text reaches 4.5:1
+   (#0A84FF is only 2.78:1; #0066CC is ~5.7:1). Scoped to buttons only —
+   switches, sliders and nav accents keep #0A84FF. Light stays #007AFF
+   (4.02:1, Apple system-blue convention). */
+html.dark .el-button--primary {
+  --el-color-primary: #0066CC;
+}
+.el-button.is-circle {
+  border-radius: 50%;
+}
+/* Segmented groups are now SegmentedField (el-radio-button based, wraps to
+   multiple lines); el-segmented is no longer used — its sliding pill cannot
+   track a wrapped second row. See src/components/SegmentedField.vue. */
+.el-slider__runway {
+  height: 6px;
+}
+.el-slider__bar {
+  height: 6px;
+}
+.el-slider__button {
+  width: 20px;
+  height: 20px;
+  border: none;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25), 0 0 0 0.5px rgba(0, 0, 0, 0.05);
+}
+.el-switch {
+  --el-switch-on-color: var(--el-color-primary);
+}
+.el-color-picker__trigger {
+  border-radius: var(--el-border-radius-small);
+}
+/* A5: a white swatch is invisible on a light panel — put a checkerboard
+   behind the colour and inset the colour itself 2px so the board shows
+   as a frame around it (white is now recognisable as white). */
+.el-color-picker__color {
+  background-image: linear-gradient(45deg, #E5E5EA 25%, transparent 25%, transparent 75%, #E5E5EA 75%, #E5E5EA), linear-gradient(45deg, #E5E5EA 25%, transparent 25%, transparent 75%, #E5E5EA 75%, #E5E5EA);
+  background-size: 8px 8px;
+  background-position: 0 0, 4px 4px;
+}
+.el-color-picker__color-inner {
+  position: absolute;
+  inset: 2px;
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+}
+/* The trigger shows a small arrow-down glyph centred on the swatch; the
+   user finds it noisy — a bare colour swatch is enough (the hex text and
+   the 屏幕取色 button sit next to it). Element Plus styles the icon as
+   `.el-color-picker .el-color-picker__icon` (specificity 0,2,0), so a bare
+   single-class rule loses to it — match that selector (and come later in
+   the file) to actually hide it. */
+.el-color-picker .el-color-picker__icon {
+  display: none;
+}
+html.dark .el-color-picker__color {
+  background-image: linear-gradient(45deg, #2C2C2E 25%, transparent 25%, transparent 75%, #2C2C2E 75%, #2C2C2E), linear-gradient(45deg, #2C2C2E 25%, transparent 25%, transparent 75%, #2C2C2E 75%, #2C2C2E);
+}
+.el-dialog {
+  border-radius: 22px;
+}
+.el-dialog__header {
+  font-weight: 600;
+}
+.el-message {
+  border-radius: var(--el-border-radius-round);
+}
+.el-select__wrapper {
+  border-radius: var(--el-border-radius-base);
+}
+.el-input__wrapper {
+  border-radius: var(--el-border-radius-base);
+}
+.el-input-number {
+  width: 72px;
+}
+/* NOTE: do NOT override .el-input-number .el-input__wrapper padding —
+   Element Plus reserves the button zones via that padding, and shrinking
+   it lets the +/- buttons overlay the value (2-digit values clip). */
+.el-popover {
+  border-radius: var(--el-border-radius-base);
+}
+.el-tooltip__trigger {
+  outline: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .el-button, .el-segmented, .el-slider, .el-switch, .el-dialog, .el-message {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
