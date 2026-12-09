@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>提醒弹窗</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: transparent;
+      overflow: hidden;
+      font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      user-select: none;
+    }
+    body { display: flex; align-items: center; justify-content: center; padding: 0; }
+
+    .card {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      border-radius: 14px;
+      /* 不加 box-shadow：透明窗口会把它裁切出四周一圈灰边 */
+      overflow: hidden;
+      animation: pop-in 0.18s ease-out;
+    }
+    @keyframes pop-in {
+      from { transform: scale(0.88); opacity: 0; }
+      to { transform: scale(1); opacity: 1; }
+    }
+
+    .card-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 16px 8px;
+      -webkit-app-region: drag;
+    }
+    .badge {
+      flex-shrink: 0;
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.22);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .badge svg { display: block; }
+    .card-title {
+      flex: 1;
+      min-width: 0;
+      font-size: 15px;
+      font-weight: 600;
+      line-height: 1.4;
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .card-close {
+      flex-shrink: 0;
+      width: 26px;
+      height: 26px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: inherit;
+      font-size: 16px;
+      line-height: 1;
+      cursor: pointer;
+      -webkit-app-region: no-drag;
+      opacity: 0.75;
+    }
+    .card-close:hover { background: rgba(0, 0, 0, 0.15); opacity: 1; }
+
+    .card-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 2px 18px 14px;
+    }
+    .content-text {
+      /* margin:auto 在 flex 容器里水平+垂直居中；内容溢出时自动贴顶，不会裁掉上半部分 */
+      margin: auto;
+      text-align: center;
+      font-size: 14px;
+      line-height: 1.7;
+      white-space: pre-wrap;
+      word-break: break-word;
+      opacity: 0.95;
+    }
+
+    .card-footer {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 0 18px 14px;
+      -webkit-app-region: no-drag;
+    }
+    .card-footer:empty { display: none; }
+    .countdown {
+      flex: 1;
+      font-size: 12px;
+      opacity: 0.8;
+      text-align: right;
+    }
+  </style>
+</head>
+<body>
+  <div class="card" id="card">
+    <div class="card-header">
+      <div class="badge" id="badge"></div>
+      <div class="card-title" id="title"></div>
+      <button class="card-close" id="closeBtn" title="关闭">&#10005;</button>
+    </div>
+    <div class="card-body" id="content">
+      <span class="content-text" id="contentText"></span>
+    </div>
+    <div class="card-footer" id="footer">
+      <span class="countdown" id="countdown"></span>
+    </div>
+  </div>
+
+  <script>
+    var ICONS = {
+      info: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9.2" fill="none"/><line x1="12" y1="10.5" x2="12" y2="16.5"/><line x1="12" y1="7" x2="12" y2="7.01"/></svg>',
+      warning: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.6 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0z"/><line x1="12" y1="9" x2="12" y2="13.5"/><line x1="12" y1="17" x2="12" y2="17.01"/></svg>',
+      danger: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="9.2"/><line x1="8.5" y1="8.5" x2="15.5" y2="15.5"/><line x1="15.5" y1="8.5" x2="8.5" y2="15.5"/></svg>',
+      relax: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9.2"/><polyline points="7.5 12.5 10.8 15.8 16.5 9.5"/></svg>'
+    }
+
+    // 深浅背景自动切换文字色： luminance > 0.62 视为浅色背景
+    function isLightColor(hex) {
+      var v = hex.replace('#', '')
+      var r = parseInt(v.slice(0, 2), 16)
+      var g = parseInt(v.slice(2, 4), 16)
+      var b = parseInt(v.slice(4, 6), 16)
+      return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62
+    }
+
+    function hexToRgba(hex, alphaPercent) {
+      var v = hex.replace('#', '')
+      var a = Math.min(100, Math.max(0, Number(alphaPercent) || 0)) / 100
+      var r = parseInt(v.slice(0, 2), 16)
+      var g = parseInt(v.slice(2, 4), 16)
+      var b = parseInt(v.slice(4, 6), 16)
+      return 'rgba(' + r + ', ' + g + ', ' + b + ', ' + a + ')'
+    }
+
+    var PRESETS = ['info', 'warning', 'danger', 'relax']
+
+    var params = new URLSearchParams(location.search)
+    var preset = PRESETS.indexOf(params.get('preset')) !== -1 ? params.get('preset') : 'info'
+    var bgColor = /^#[0-9a-fA-F]{6}$/.test(params.get('bg') || '') ? params.get('bg') : '#409EFF'
+    var opacity = Math.min(100, Math.max(30, Number(params.get('opacity')) || 92))
+    var closeMode = params.get('close') === 'manual' ? 'manual' : 'auto'
+    var duration = Math.min(600, Math.max(5, Math.round(Number(params.get('dur')) || 15)))
+
+    var light = isLightColor(bgColor)
+    var card = document.getElementById('card')
+    card.style.background = hexToRgba(bgColor, opacity)
+    card.style.color = light ? '#1d2129' : '#ffffff'
+
+    document.getElementById('badge').innerHTML = ICONS[preset]
+    document.getElementById('title').textContent = params.get('title') || '提醒'
+    document.getElementById('contentText').textContent = params.get('content') || ''
+
+    var closeBtn = document.getElementById('closeBtn')
+    var countdownEl = document.getElementById('countdown')
+
+    // ZTools 独立窗口里页面自身的 window.close() 不生效，
+    // 置关闭标志后由插件 preload 轮询到再走宿主代理关窗
+    function close() {
+      if (window.__popupShouldClose) return
+      window.__popupShouldClose = true
+      try { window.close() } catch (e) {}
+    }
+    closeBtn.addEventListener('click', close)
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') close()
+    })
+
+    if (closeMode === 'manual') {
+      countdownEl.style.display = 'none'
+    } else {
+      // 用绝对时刻判断是否到期：后台节流把定时器拖慢也不会关不上
+      var deadline = Date.now() + duration * 1000
+      var timer = setInterval(function () {
+        var left = Math.round((deadline - Date.now()) / 1000)
+        if (left <= 0) {
+          clearInterval(timer)
+          close()
+          return
+        }
+        countdownEl.textContent = left + ' 秒后自动关闭'
+      }, 250)
+      countdownEl.textContent = duration + ' 秒后自动关闭'
+    }
+  </script>
+</body>
+</html>

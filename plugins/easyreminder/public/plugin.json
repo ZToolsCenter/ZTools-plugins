@@ -4,7 +4,7 @@
   "title": "定时提醒",
   "description": "同一任务可配置多条提醒规则（间隔 / 每日 / 一次性自由组合），后台稳定触发",
   "author": "咖啡八杯",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "categories": ["productivity"],
   "main": "index.html",
   "preload": "preload/services.js",

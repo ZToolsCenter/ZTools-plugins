@@ -1,10 +1,12 @@
 ﻿<script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type {
   AlignMode,
   DayFilter,
   DaySchedule,
+  PopupNotify,
+  PopupPreset,
   Reminder,
   ReminderFormData,
   ReminderGroup,
@@ -14,6 +16,14 @@ import type {
 import {
   DAY_FILTER_LABELS,
   REMINDER_TYPE_LABELS,
+  POPUP_PRESET_LABELS,
+  POPUP_PRESET_COLORS,
+  POPUP_OPACITY_MIN,
+  POPUP_OPACITY_MAX,
+  POPUP_DURATION_MIN,
+  POPUP_DURATION_MAX,
+  createPopupNotify,
+  normalizePopupNotify,
   createRule,
   describeRule,
   migrateReminder
@@ -62,6 +72,44 @@ interface RuleFormInstance {
 
 const form = ref({ title: '', content: '', groupId: '' })
 const drafts = ref<RuleDraft[]>([])
+
+// 提醒方式：notification=系统通知（默认，notify 不落库），popup=屏幕弹窗
+const notifyMode = ref<'notification' | 'popup'>('notification')
+const notify = ref<PopupNotify>(createPopupNotify())
+
+// 预设图标与弹窗页保持一致的字形
+const POPUP_PRESET_GLYPHS: Record<PopupPreset, string> = {
+  info: 'i',
+  warning: '!',
+  danger: '✕',
+  relax: '✓'
+}
+
+// ==================== 弹窗效果预览 ====================
+function hexToRgb(hex: string): string {
+  const v = hex.replace('#', '')
+  return `${parseInt(v.slice(0, 2), 16)}, ${parseInt(v.slice(2, 4), 16)}, ${parseInt(v.slice(4, 6), 16)}`
+}
+
+// 浅色背景换深色文字，与弹窗页的判断规则一致
+function isLightBg(hex: string): boolean {
+  const v = hex.replace('#', '')
+  const r = parseInt(v.slice(0, 2), 16)
+  const g = parseInt(v.slice(2, 4), 16)
+  const b = parseInt(v.slice(4, 6), 16)
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.62
+}
+
+const previewStyle = computed(() => ({
+  background: `rgba(${hexToRgb(notify.value.bgColor)}, ${notify.value.opacity / 100})`,
+  color: isLightBg(notify.value.bgColor) ? '#1d2129' : '#ffffff'
+}))
+
+// 切换样式预设时套用该预设的默认背景色
+function changePreset(preset: PopupPreset): void {
+  notify.value.preset = preset
+  notify.value.bgColor = POPUP_PRESET_COLORS[preset]
+}
 
 // 子表单实例：key = 规则 key + ':' + 规则类型，不同类型间切换时各自挂载
 const ruleForms = new Map<string, RuleFormInstance>()
@@ -121,12 +169,22 @@ function loadFromReminder(r: Reminder): void {
   drafts.value = migrated.rules.map(draftFromRule)
   drafts.value.forEach((d, i) => { d.expanded = i === 0 })
   ruleForms.clear()
+  const saved = normalizePopupNotify(migrated.notify)
+  if (saved) {
+    notifyMode.value = 'popup'
+    notify.value = saved
+  } else {
+    notifyMode.value = 'notification'
+    notify.value = createPopupNotify()
+  }
 }
 
 function resetForm(): void {
   form.value = { title: '', content: '', groupId: '' }
   drafts.value = [draftFromNew('interval')]
   ruleForms.clear()
+  notifyMode.value = 'notification'
+  notify.value = createPopupNotify()
 }
 
 onMounted(() => {
@@ -383,7 +441,8 @@ function handleSubmit(): void {
     title: form.value.title,
     content: form.value.content,
     rules,
-    groupId: resolveGroupId(form.value.groupId)
+    groupId: resolveGroupId(form.value.groupId),
+    notify: notifyMode.value === 'popup' ? { ...notify.value } : undefined
   })
 }
 </script>
@@ -404,6 +463,70 @@ function handleSubmit(): void {
         <label>提醒内容</label>
         <el-input v-model="form.content" type="textarea" placeholder="输入提醒内容（可选）" :rows="2" maxlength="200" show-word-limit />
       </div>
+
+      <div class="form-item">
+        <label>提醒方式</label>
+        <el-radio-group v-model="notifyMode" size="small">
+          <el-radio-button value="notification">系统通知</el-radio-button>
+          <el-radio-button value="popup">屏幕弹窗</el-radio-button>
+        </el-radio-group>
+        <div class="form-tip">屏幕弹窗在屏幕正中央弹出独立窗口，比系统通知更容易被注意到</div>
+      </div>
+
+      <template v-if="notifyMode === 'popup'">
+        <div class="form-item">
+          <label>弹窗样式</label>
+          <el-radio-group
+            :model-value="notify.preset"
+            size="small"
+            @update:model-value="(v: string | number | boolean | undefined) => changePreset(v as PopupPreset)"
+          >
+            <el-radio-button v-for="(label, key) in POPUP_PRESET_LABELS" :key="key" :value="key">
+              {{ label }}
+            </el-radio-button>
+          </el-radio-group>
+          <div class="form-tip">预设样式决定默认背景色，也可在下方自定义背景颜色</div>
+        </div>
+
+        <div class="form-item popup-style-row">
+          <div class="popup-style-col">
+            <label>背景颜色</label>
+            <el-color-picker v-model="notify.bgColor" />
+          </div>
+          <div class="popup-style-col popup-opacity-col">
+            <label>背景不透明度 {{ notify.opacity }}%</label>
+            <el-slider v-model="notify.opacity" :min="POPUP_OPACITY_MIN" :max="POPUP_OPACITY_MAX" />
+          </div>
+        </div>
+
+        <div class="form-item">
+          <label>关闭方式</label>
+          <el-radio-group v-model="notify.closeMode" size="small">
+            <el-radio-button value="auto">自动关闭</el-radio-button>
+            <el-radio-button value="manual">手动关闭</el-radio-button>
+          </el-radio-group>
+          <div v-if="notify.closeMode === 'auto'" class="popup-duration">
+            显示 <el-input-number v-model="notify.duration" :min="POPUP_DURATION_MIN" :max="POPUP_DURATION_MAX" size="small" /> 秒后自动关闭
+          </div>
+          <div class="form-tip" v-else>弹窗停留直到手动点击关闭；按住顶部标题区域可拖动窗口</div>
+        </div>
+
+        <div class="form-item">
+          <label>效果预览</label>
+          <div class="popup-preview" :style="previewStyle">
+            <div class="popup-preview-head">
+              <span class="popup-preview-badge">{{ POPUP_PRESET_GLYPHS[notify.preset] }}</span>
+              <span class="popup-preview-title">{{ form.title.trim() || '提醒标题' }}</span>
+            </div>
+            <div class="popup-preview-body">{{ form.content.trim() || '提醒内容显示在这里' }}</div>
+            <div class="popup-preview-foot">
+              <span class="popup-preview-tip">
+                {{ notify.closeMode === 'auto' ? notify.duration + ' 秒后自动关闭' : '手动关闭 · 可拖动' }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </template>
 
       <div class="form-item">
         <label>分组</label>
@@ -533,6 +656,99 @@ function handleSubmit(): void {
   color: var(--el-text-color-placeholder);
   margin-top: 6px;
   line-height: 1.5;
+}
+
+/* ===== 弹窗提醒配置 ===== */
+.popup-style-row {
+  display: flex;
+  gap: 18px;
+}
+
+.popup-style-col {
+  flex-shrink: 0;
+}
+
+.popup-style-col label {
+  margin-bottom: 8px;
+}
+
+.popup-opacity-col {
+  flex: 1;
+  min-width: 160px;
+}
+
+.popup-opacity-col :deep(.el-slider) {
+  margin-top: 10px;
+  padding-right: 8px;
+}
+
+.popup-duration {
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.popup-preview {
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  transition: background 0.15s, color 0.15s;
+}
+
+.popup-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.popup-preview-badge {
+  flex-shrink: 0;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.popup-preview-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.popup-preview-body {
+  padding: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  opacity: 0.95;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.popup-preview-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0 0;
+}
+
+.popup-preview-tip {
+  font-size: 11px;
+  opacity: 0.8;
 }
 
 .rules-header {

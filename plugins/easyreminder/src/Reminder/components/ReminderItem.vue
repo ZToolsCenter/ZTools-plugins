@@ -58,6 +58,8 @@ function ruleMarker(rule: TriggerRule): string {
         </div>
       </div>
       <div class="item-meta">
+        <!-- 屏幕弹窗提醒标记：无 notify 配置时按系统通知提醒，不显示 -->
+        <span v-if="reminder.notify" class="tag tag-popup" title="触发时在屏幕中央弹窗提醒">弹窗</span>
         <!-- 每条规则一个标签：同一任务可配置多条规则 -->
         <span
           v-for="rule in reminder.rules"
@@ -211,6 +213,11 @@ function ruleMarker(rule: TriggerRule): string {
 .tag-rule {
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
+}
+
+.tag-popup {
+  background: var(--el-color-warning-light-9);
+  color: var(--el-color-warning);
 }
 
 .tag-rule-off {
