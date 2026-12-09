@@ -5,7 +5,7 @@
   "categories": ["development"],
   "description": "开发百宝箱——只做实际开发中会用到的工具，不做凑数功能，每个工具都对应真实开发场景里的具体问题，做到真正提效。支持多标签页同时使用多个工具",
   "author": "咖啡八杯",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",
@@ -102,6 +102,12 @@
       "explain": "多行与单行文本互转，支持自定义分隔符和包裹符，每行加引号/逗号合并或按分隔符拆分",
       "icon": "logo.png",
       "cmds": ["文本转换", "多行转一行", "一行转多行", "合并行", "拆分行", "texttransform", "加引号", "行转换"]
+    },
+    {
+      "code": "textdiff",
+      "explain": "逐行对比两段文本差异，行内差异精确到字符，支持并排 / 合并两种视图、忽略大小写 / 空白 / 空行、差异统计与复制",
+      "icon": "logo.png",
+      "cmds": ["diff", "文本对比", "文本差异", "文本比较", "差异对比", "textdiff", "对比"]
     },
     {
       "code": "jsontool",

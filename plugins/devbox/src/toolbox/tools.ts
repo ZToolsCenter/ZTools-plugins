@@ -13,6 +13,7 @@ import HTMLPreview from '../tools/HTMLPreview/index.vue'
 import TimeConvert from '../tools/TimeConvert/index.vue'
 import TextCompress from '../tools/TextCompress/index.vue'
 import TextTransform from '../tools/TextTransform/index.vue'
+import TextDiff from '../tools/TextDiff/index.vue'
 import JsonTool from '../tools/JsonTool/index.vue'
 
 export interface Tool {
@@ -128,6 +129,12 @@ export const categories: Category[] = [
         explain: '文本转换',
         icon: '',
         component: TextTransform,
+      },
+      {
+        code: 'textdiff',
+        explain: '文本对比',
+        icon: '',
+        component: TextDiff,
       },
       {
         code: 'jsontool',
