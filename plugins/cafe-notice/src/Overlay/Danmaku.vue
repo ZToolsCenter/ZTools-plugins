@@ -14,14 +14,27 @@ interface Pill {
   w: number
   active: boolean
   el?: HTMLElement | null
+  // 激活时定格起点/时刻/速度/方向：位移按 (now - startAt) 绝对推算，
+  // 不随单帧耗时抖动；速度与方向变更只对新弹幕生效，避免存量弹幕跳位
+  x0: number
+  startAt: number
+  speed: number
+  dir: 1 | -1
 }
 
 const root = ref<HTMLElement | null>(null)
 const pills = shallowRef<Pill[]>([])
 let laneFreeAt: number[] = []
 let pillSeq = 0
-let lastTick = 0
 let raf = 0
+let lastCfgSpeed = 0
+let lastCfgDir: 0 | 1 | -1 = 0
+
+// 位移坐标对齐物理像素：亚像素位置会让文字/圆角在运动中反复重采样，产生锯齿与闪烁
+const DPR = Math.max(1, window.devicePixelRatio || 1)
+function snap(x: number) {
+  return Math.round(x * DPR) / DPR
+}
 
 function rgba(hex: string, alpha: string | number) {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex || '')
@@ -76,18 +89,32 @@ function push(entry: NoticeEntry) {
     x: ltr ? -8 : vw + 8,
     w: 0,
     active: false,
-    el: null
+    el: null,
+    x0: 0,
+    startAt: 0,
+    speed: 0,
+    dir: ltr ? 1 : -1
   })
 }
 
 function frame(now: number) {
-  const dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0
-  lastTick = now
-  const speed = Math.max(20, Number(props.cfg.dmSpeed) || 140)
-  const ltr = props.cfg.dmDirection === 'ltr'
   const vw = root.value ? root.value.clientWidth : 800
   const n = lanes()
   while (laneFreeAt.length < n) laneFreeAt.push(0)
+  // 设置里改速度/方向要实时生效：以当前位置为起点重置时间基准，存量弹幕平滑切换不跳位
+  const wantSpeed = Math.max(20, Number(props.cfg.dmSpeed) || 140)
+  const wantDir: 1 | -1 = props.cfg.dmDirection === 'ltr' ? 1 : -1
+  if (wantSpeed !== lastCfgSpeed || wantDir !== lastCfgDir) {
+    lastCfgSpeed = wantSpeed
+    lastCfgDir = wantDir
+    for (const p of pills.value) {
+      if (!p.active) continue
+      p.x0 = p.x
+      p.startAt = now
+      p.speed = wantSpeed
+      p.dir = wantDir
+    }
+  }
   let removed = false
   for (const p of pills.value) {
     if (!p.active) {
@@ -103,20 +130,24 @@ function frame(now: number) {
       if (lane >= 0 && p.w > 0) {
         p.lane = lane
         p.active = true
-        p.x = ltr ? -p.w - 8 : vw + 8
-        laneFreeAt[lane] = now + ((p.w + LANE_GAP) / speed) * 1000
+        p.dir = props.cfg.dmDirection === 'ltr' ? 1 : -1
+        p.speed = Math.max(20, Number(props.cfg.dmSpeed) || 140)
+        p.x0 = p.dir === 1 ? -p.w - 8 : vw + 8
+        p.x = p.x0
+        p.startAt = now
+        laneFreeAt[lane] = now + ((p.w + LANE_GAP) / p.speed) * 1000
         if (p.el) {
           p.el.style.visibility = 'visible'
-          p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 8) + 'px)'
+          p.el.style.transform = 'translate(' + snap(p.x) + 'px,' + (p.lane * LANE_H + 8) + 'px)'
         }
       }
     } else {
-      p.x += (ltr ? 1 : -1) * speed * dt
-      if (p.el) p.el.style.transform = 'translate(' + p.x + 'px,' + (p.lane * LANE_H + 8) + 'px)'
-      if (ltr ? p.x > vw + 80 : p.x + p.w < -80) removed = true
+      p.x = p.x0 + p.dir * p.speed * ((now - p.startAt) / 1000)
+      if (p.el) p.el.style.transform = 'translate(' + snap(p.x) + 'px,' + (p.lane * LANE_H + 8) + 'px)'
+      if (p.dir === 1 ? p.x > vw + 80 : p.x + p.w < -80) removed = true
     }
   }
-  if (removed) pills.value = pills.value.filter((p) => (ltr ? p.x <= vw + 80 : p.x + p.w >= -80))
+  if (removed) pills.value = pills.value.filter((p) => !p.active || (p.dir === 1 ? p.x <= vw + 80 : p.x + p.w >= -80))
   raf = requestAnimationFrame(frame)
 }
 

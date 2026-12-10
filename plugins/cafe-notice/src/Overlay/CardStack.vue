@@ -127,14 +127,23 @@ function onMove(e: MouseEvent) {
 }
 
 // 穿透状态下 mousemove 依赖宿主转发，未必每次都送达；用真实光标位置定时兜底，
-// 这样卡片恰好出现在静止的指针下方时也能变成可点
+// 这样卡片恰好出现在静止的指针下方时也能变成可点。
+// 同时兜底 hover 挂起：mouseleave 在窗口穿透切换/指针快速划出时会丢，
+// 丢失的卡片 hovered 永远为 true、倒计时停住，看起来就是「卡片一直不消失」。
 const watchdog = setInterval(() => {
+  let on = false
   try {
     const p = window.ztools.getCursorScreenPoint()
-    setClickable(hitCard(p.x - window.screenX, p.y - window.screenY))
+    on = hitCard(p.x - window.screenX, p.y - window.screenY)
+    if (!on) {
+      for (const c of cards.value) {
+        if (c.hovered) hover(c, false)
+      }
+    }
   } catch (e) {
     /* 宿主不支持光标查询时只依赖 mousemove */
   }
+  setClickable(on)
 }, 500)
 
 onMounted(() => window.addEventListener('mousemove', onMove, { passive: true }))

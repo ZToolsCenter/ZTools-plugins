@@ -261,12 +261,13 @@ onMounted(load)
               <el-option v-for="d in displays" :key="d.id" :label="d.label" :value="d.id" />
             </el-select>
           </el-form-item>
-          <el-form-item label="角落">
+          <el-form-item label="位置">
             <el-select :model-value="cfg.listCorner" style="width: 130px" @change="v => patch({ listCorner: v })">
               <el-option label="右上" value="tr" />
               <el-option label="左上" value="tl" />
               <el-option label="右下" value="br" />
               <el-option label="左下" value="bl" />
+              <el-option label="屏幕中央" value="center" />
             </el-select>
           </el-form-item>
           <el-form-item label="停留 ms">
