@@ -58,7 +58,9 @@ function decodeValue(buf, type, pos) {
   if (type >= 12) {
     const size = (type - 12) >> 1
     const raw = buf.subarray(pos, pos + size)
-    return [type % 2 === 0 ? Buffer.from(raw) : new TextDecoder('utf-8').decode(raw), size]
+    // BLOB 直接给视图（Buffer.subarray 零拷贝）：Payload 可达数 KB，整表解码时
+    // 逐行复制会让单次轮询的临时分配翻倍；视图只在解析期间存活，不影响释放
+    return [type % 2 === 0 ? raw : new TextDecoder('utf-8').decode(raw), size]
   }
   return [null, 0] // 10/11 是内部保留类型
 }

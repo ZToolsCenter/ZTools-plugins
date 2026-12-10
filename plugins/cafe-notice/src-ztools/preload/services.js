@@ -104,6 +104,16 @@ function readJson(file, fallback) {
   }
 }
 
+/** mtime+size 摘要，文件没变时用来跳过重复的磁盘读取 */
+function fileStamp(file) {
+  try {
+    const s = fs.statSync(file)
+    return s.mtimeMs + ':' + s.size
+  } catch (e) {
+    return ''
+  }
+}
+
 function writeJson(file, value) {
   const text = JSON.stringify(value)
   try {
@@ -122,8 +132,16 @@ function writeJson(file, value) {
 // 避免每 1.5s 一次的采集写入顺手覆盖掉用户刚改的设置
 const STATE_KEYS = new Set(['lastFiletime', 'stats', 'collectorLock'])
 
+// 配置合并结果按两个文件的 mtime+size 缓存：getConfig 在采集循环里每 tick
+// 被调用多次，不缓存就是每 tick 十几次磁盘读 + JSON 解析
+let cfgCache = { key: '', merged: null }
+
 function getConfig() {
-  return Object.assign({}, DEFAULT_CONFIG, readJson(CONFIG_FILE, {}), readJson(STATE_FILE, {}))
+  const key = fileStamp(CONFIG_FILE) + '|' + fileStamp(STATE_FILE)
+  if (cfgCache.key === key && cfgCache.merged) return cfgCache.merged
+  const merged = Object.assign({}, DEFAULT_CONFIG, readJson(CONFIG_FILE, {}), readJson(STATE_FILE, {}))
+  cfgCache = { key, merged }
+  return merged
 }
 
 function setConfig(patch) {
@@ -136,6 +154,7 @@ function setConfig(patch) {
   }
   if (Object.keys(config).length) writeJson(CONFIG_FILE, Object.assign(readJson(CONFIG_FILE, {}), config))
   if (Object.keys(state).length) writeJson(STATE_FILE, Object.assign(readJson(STATE_FILE, {}), state))
+  cfgCache = { key: '', merged: null }
 }
 
 // apps.json 很小但被 resolveApp 高频读取：按 mtime 缓存，文件一改就失效
@@ -645,8 +664,15 @@ function geometryFor(mode, cfg, currentHeight) {
   const wa = d.workArea
   const m = 16
   const corner = cfg.listCorner || 'tr'
-  const x = corner.includes('l') ? wa.x + m : wa.x + wa.width - width - m
-  const y = corner.includes('t') ? wa.y + m : wa.y + wa.height - height - m
+  let x
+  let y
+  if (corner === 'center') {
+    x = wa.x + Math.round((wa.width - width) / 2)
+    y = wa.y + Math.round((wa.height - height) / 2)
+  } else {
+    x = corner.includes('l') ? wa.x + m : wa.x + wa.width - width - m
+    y = corner.includes('t') ? wa.y + m : wa.y + wa.height - height - m
+  }
   return { x, y, width, height }
 }
 
@@ -963,10 +989,18 @@ function readNotifications(file, since) {
   return rows
 }
 
+// 源库三件套没变化的 tick（大多数空闲时刻）整轮跳过：
+// 否则每 1.5s 都要把整库复制到临时目录、全文读入内存再解析全表，
+// 这是采集循环内存与 CPU 占用的最大来源
+const WPN_FILES = ['wpndatabase.db', 'wpndatabase.db-wal', 'wpndatabase.db-shm']
+let lastWpnStamp = ''
+
 async function pollOnce() {
   const out = { rows: 0, entries: [], error: null }
+  const stamp = WPN_FILES.map((f) => f + '=' + fileStamp(path.join(WPN_DIR, f))).join('|')
+  if (stamp === lastWpnStamp) return out
   fs.mkdirSync(WPN_COPY_DIR, { recursive: true })
-  for (const file of ['wpndatabase.db', 'wpndatabase.db-wal', 'wpndatabase.db-shm']) {
+  for (const file of WPN_FILES) {
     try {
       fs.copyFileSync(path.join(WPN_DIR, file), path.join(WPN_COPY_DIR, file))
     } catch (e) {
@@ -982,6 +1016,8 @@ async function pollOnce() {
     out.error = String((e && e.message) || e)
     return out
   }
+  // 读成功才推进摘要，失败时下一 tick 原样重试
+  lastWpnStamp = stamp
 
   await warmNames(rows.map((r) => r.aumid || ''))
 
@@ -1039,16 +1075,19 @@ function startCollector() {
       status.pollCount += 1
       status.lastError = res.error
       status.collected += res.entries.length
-      setConfig({
-        stats: JSON.stringify({
-          pollCount: status.pollCount,
-          collected: status.collected,
-          lastPollAt: status.lastPollAt,
-          lastError: status.lastError,
-          overlayCount: overlayIds.size,
-          leader: INSTANCE
+      // 统计只是给状态页看的，每 4 个 tick（6s）写一次盘就够
+      if (status.pollCount % 4 === 0) {
+        setConfig({
+          stats: JSON.stringify({
+            pollCount: status.pollCount,
+            collected: status.collected,
+            lastPollAt: status.lastPollAt,
+            lastError: status.lastError,
+            overlayCount: overlayIds.size,
+            leader: INSTANCE
+          })
         })
-      })
+      }
       if (status.pollCount % 120 === 0) prune()
     })
   }, POLL_MS)
