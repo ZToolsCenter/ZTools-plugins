@@ -2,7 +2,7 @@
   "name": "qr-tool",
   "title": "二维码工具",
   "description": "二维码生成与识别：输入文本或网址生成二维码图片，选择或拖入图片解析其中的内容",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "iwindy",
   "platform": ["win32", "darwin", "linux"],
   "main": "index.html",

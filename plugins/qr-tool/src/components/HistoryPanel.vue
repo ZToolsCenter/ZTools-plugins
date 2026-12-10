@@ -8,6 +8,7 @@ const props = defineProps({
   kind: { type: String, default: "gen" },
   gen: { type: Array, default: () => [] },
   dec: { type: Array, default: () => [] },
+  limit: { type: Number, default: 50 },
 });
 
 const emit = defineEmits(["reuse-gen", "remove", "clear", "goto"]);
@@ -108,7 +109,7 @@ onBeforeUnmount(() => clearTimeout(clearTimer));
     </div>
 
     <div v-if="current.length" class="his-foot">
-      <span>共 {{ current.length }} 条，最多保留 50 条</span>
+      <span>共 {{ current.length }} 条，最多保留 {{ props.limit }} 条</span>
       <button
         class="btn btn-danger-ghost btn-sm his-clear"
         type="button"
