@@ -557,7 +557,7 @@ async function handleUpdateHoliday() {
 </script>
 
 <template>
-  <div class="reminder-app">
+  <div class="reminder-app" :class="{ 'form-mode': showForm }">
     <div v-if="!showForm">
       <div class="app-header">
         <h2>定时提醒</h2>
@@ -787,6 +787,26 @@ async function handleUpdateHoliday() {
 <style scoped>
 .reminder-app {
   padding: 16px;
+}
+
+/* 表单模式下占用整个窗口高度，让表单内部滚动、底部操作栏常驻可见 */
+.reminder-app.form-mode {
+  height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.reminder-app.form-mode > .reminder-form {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reminder-app.form-mode .log-section {
+  margin-top: 0;
 }
 
 .app-header {

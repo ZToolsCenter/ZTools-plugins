@@ -454,14 +454,30 @@ function handleSubmit(): void {
     </div>
 
     <div class="form-body">
-      <div class="form-item">
-        <label>提醒标题</label>
-        <el-input v-model="form.title" placeholder="输入提醒标题" maxlength="50" clearable />
+      <div class="form-row">
+        <div class="form-item form-col-title">
+          <label>提醒标题</label>
+          <el-input v-model="form.title" size="small" placeholder="输入提醒标题" maxlength="50" clearable />
+        </div>
+        <div class="form-item form-col-group">
+          <label>分组</label>
+          <el-select
+            v-model="form.groupId"
+            size="small"
+            filterable
+            allow-create
+            default-first-option
+            placeholder="不分组，可输入新组名"
+          >
+            <el-option label="不分组" value="" />
+            <el-option v-for="g in groups || []" :key="g.id" :label="g.name" :value="g.id" />
+          </el-select>
+        </div>
       </div>
 
       <div class="form-item">
         <label>提醒内容</label>
-        <el-input v-model="form.content" type="textarea" placeholder="输入提醒内容（可选）" :rows="2" maxlength="200" show-word-limit />
+        <el-input v-model="form.content" type="textarea" size="small" placeholder="输入提醒内容（可选）" :rows="2" maxlength="200" show-word-limit />
       </div>
 
       <div class="form-item">
@@ -491,11 +507,11 @@ function handleSubmit(): void {
         <div class="form-item popup-style-row">
           <div class="popup-style-col">
             <label>背景颜色</label>
-            <el-color-picker v-model="notify.bgColor" />
+            <el-color-picker v-model="notify.bgColor" size="small" />
           </div>
           <div class="popup-style-col popup-opacity-col">
             <label>背景不透明度 {{ notify.opacity }}%</label>
-            <el-slider v-model="notify.opacity" :min="POPUP_OPACITY_MIN" :max="POPUP_OPACITY_MAX" />
+            <el-slider v-model="notify.opacity" size="small" :min="POPUP_OPACITY_MIN" :max="POPUP_OPACITY_MAX" />
           </div>
         </div>
 
@@ -506,7 +522,7 @@ function handleSubmit(): void {
             <el-radio-button value="manual">手动关闭</el-radio-button>
           </el-radio-group>
           <div v-if="notify.closeMode === 'auto'" class="popup-duration">
-            显示 <el-input-number v-model="notify.duration" :min="POPUP_DURATION_MIN" :max="POPUP_DURATION_MAX" size="small" /> 秒后自动关闭
+            显示 <el-input-number v-model="notify.duration" size="small" :min="POPUP_DURATION_MIN" :max="POPUP_DURATION_MAX" /> 秒后自动关闭
           </div>
           <div class="form-tip" v-else>弹窗停留直到手动点击关闭；按住顶部标题区域可拖动窗口</div>
         </div>
@@ -527,21 +543,6 @@ function handleSubmit(): void {
           </div>
         </div>
       </template>
-
-      <div class="form-item">
-        <label>分组</label>
-        <el-select
-          v-model="form.groupId"
-          filterable
-          allow-create
-          default-first-option
-          placeholder="不分组，输入新组名可直接创建"
-          style="width: 100%"
-        >
-          <el-option label="不分组" value="" />
-          <el-option v-for="g in groups || []" :key="g.id" :label="g.name" :value="g.id" />
-        </el-select>
-      </div>
 
       <div class="form-item">
         <div class="rules-header">
@@ -623,39 +624,71 @@ function handleSubmit(): void {
     </div>
 
     <div class="form-actions">
-      <el-button @click="emit('cancel')">取消</el-button>
-      <el-button type="primary" @click="handleSubmit">保存</el-button>
+      <el-button size="small" @click="emit('cancel')">取消</el-button>
+      <el-button size="small" type="primary" @click="handleSubmit">保存</el-button>
     </div>
   </div>
 </template>
 
 <style scoped>
 .reminder-form {
-  padding: 16px;
+  /* 统一表单内所有 Element Plus 控件的默认高度为小号，消除大小不一 */
+  --el-component-size: 24px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.form-header {
+  flex-shrink: 0;
 }
 
 .form-header h3 {
-  margin: 0 0 16px 0;
+  margin: 0 0 12px 0;
   font-size: 16px;
   color: var(--el-text-color-primary);
 }
 
+/* 中间区域内部滚动，底部操作栏固定可见，不再需要翻页找保存按钮 */
+.form-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-right: 6px;
+}
+
 .form-item {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .form-item label {
   display: block;
   font-size: 13px;
   color: var(--el-text-color-secondary);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .form-tip {
   font-size: 11px;
   color: var(--el-text-color-placeholder);
-  margin-top: 6px;
+  margin-top: 4px;
   line-height: 1.5;
+}
+
+.form-row {
+  display: flex;
+  gap: 10px;
+}
+
+.form-col-title {
+  flex: 1.6;
+  min-width: 0;
+}
+
+.form-col-group {
+  flex: 1;
+  min-width: 0;
 }
 
 /* ===== 弹窗提醒配置 ===== */
@@ -844,7 +877,7 @@ function handleSubmit(): void {
 }
 
 .rule-body {
-  padding: 4px 10px 12px;
+  padding: 4px 10px 8px;
   border-top: 1px solid var(--el-border-color-lighter);
 }
 
@@ -853,9 +886,14 @@ function handleSubmit(): void {
 }
 
 .form-actions {
+  flex-shrink: 0;
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
-  margin-top: 16px;
+  padding: 8px 0;
+  margin-top: 4px;
+  border-top: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
 }
 </style>

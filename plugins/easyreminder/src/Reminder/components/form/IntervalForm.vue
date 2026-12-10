@@ -245,15 +245,15 @@ defineExpose({
           <span class="tip-badge">?</span>
         </el-tooltip>
       </label>
-      <el-switch v-model="unifiedTime" @change="onUnifiedChange" active-text="统一时间" size="small" />
+      <el-switch v-model="unifiedTime" size="small" @change="onUnifiedChange" active-text="统一时间" />
     </div>
 
     <!-- 统一时间：所有星期共用同一组时段 -->
     <div class="unified-ranges" v-if="unifiedTime">
       <div v-for="(range, i) in unifiedRanges" :key="i" class="range-row">
-        <el-input v-model="range.startTime" type="time" size="small" />
+        <el-input v-model="range.startTime" size="small" type="time" />
         <span class="range-sep">-</span>
-        <el-input v-model="range.endTime" type="time" size="small" />
+        <el-input v-model="range.endTime" size="small" type="time" />
         <el-button
           v-if="unifiedRanges.length > 1"
           size="small"
@@ -274,9 +274,9 @@ defineExpose({
         <div class="day-range-label">周{{ WEEKDAY_LABELS[day] }}</div>
         <div class="day-range-body">
           <div v-for="(range, i) in rangesOf(day)" :key="i" class="range-row">
-            <el-input v-model="range.startTime" type="time" size="small" />
+            <el-input v-model="range.startTime" size="small" type="time" />
             <span class="range-sep">-</span>
-            <el-input v-model="range.endTime" type="time" size="small" />
+            <el-input v-model="range.endTime" size="small" type="time" />
             <el-button
               v-if="rangesOf(day).length > 1"
               size="small"
@@ -297,13 +297,14 @@ defineExpose({
   <div class="form-item">
     <label>提醒间隔</label>
     <div class="interval-row">
-      <el-select v-model.number="interval" @change="customInterval = undefined" style="flex: 1">
+      <el-select v-model.number="interval" size="small" @change="customInterval = undefined" style="flex: 1">
         <el-option v-for="p in presetIntervals" :key="p.value" :value="p.value" :label="p.label" />
         <el-option :value="0" label="自定义…" />
       </el-select>
       <el-input-number
         v-if="interval === 0"
         v-model="customInterval"
+        size="small"
         :min="1"
         :max="1440"
         placeholder="分钟数"
@@ -315,7 +316,7 @@ defineExpose({
 
   <div class="form-item">
     <label>触发对齐</label>
-    <el-radio-group v-model="align">
+    <el-radio-group v-model="align" size="small">
       <el-radio-button v-for="opt in alignOptions" :key="opt.value" :value="opt.value">
         {{ opt.label }}
       </el-radio-button>
@@ -333,14 +334,14 @@ defineExpose({
 
 <style scoped>
 .form-item {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .form-item label {
   display: block;
   font-size: 13px;
   color: var(--el-text-color-secondary);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .weekday-header {
@@ -355,7 +356,8 @@ defineExpose({
 }
 
 .btn-select-all {
-  padding: 2px 10px;
+  height: 24px;
+  padding: 0 10px;
   border: 1px solid var(--el-border-color);
   border-radius: 4px;
   background: var(--el-bg-color);
@@ -376,14 +378,14 @@ defineExpose({
 }
 
 .weekday-btn {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: 1px solid var(--el-border-color);
   background: var(--el-bg-color);
   color: var(--el-text-color-primary);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   transition: all 0.2s;
   display: flex;
   align-items: center;
@@ -470,7 +472,7 @@ defineExpose({
 .form-tip {
   font-size: 11px;
   color: var(--el-text-color-placeholder);
-  margin-top: 6px;
+  margin-top: 4px;
   line-height: 1.5;
 }
 

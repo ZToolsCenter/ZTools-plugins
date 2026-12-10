@@ -72,6 +72,7 @@ defineExpose({
       <label>提醒日期</label>
       <el-date-picker 
         v-model="onceDate" 
+        size="small"
         type="date" 
         placeholder="选择日期" 
         value-format="YYYY-MM-DD" 
@@ -80,21 +81,21 @@ defineExpose({
     </div>
     <div class="form-col">
       <label>提醒时间</label>
-      <el-input v-model="onceTime" type="time" />
+      <el-input v-model="onceTime" size="small" type="time" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .form-item {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .form-item label {
   display: block;
   font-size: 13px;
   color: var(--el-text-color-secondary);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .form-row {
