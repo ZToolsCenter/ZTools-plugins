@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>屏幕取色</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #000; cursor: crosshair;
+    font-family: system-ui, 'Segoe UI', 'Microsoft YaHei', sans-serif; }
+  /* The capture is shown as a plain <img>, not a canvas: in this host the
+     overlay window's canvas did not composite (v1.0.12–v1.0.15: blank
+     canvas sampling #000000 while the live desktop showed through), but
+     an <img> renders the frozen screenshot directly. Sampling still uses
+     an offscreen canvas (drawn once from the same image). */
+  #shotImg { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block;
+    object-fit: fill; background: #000; }
+  #mag { position: fixed; z-index: 10; width: 148px; pointer-events: none; display: none;
+    background: rgba(20, 20, 20, 0.92); border: 1px solid rgba(255, 255, 255, 0.35);
+    border-radius: 10px; padding: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+  #magCanvas { width: 132px; height: 132px; display: block; border-radius: 6px; }
+  #magHex { margin-top: 6px; color: #fff; font-size: 14px; font-weight: 600; text-align: center;
+    font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
+  #bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 10;
+    display: flex; align-items: center; gap: 10px; background: rgba(20, 20, 20, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 999px; padding: 8px 16px;
+    color: #fff; font-size: 14px; pointer-events: none; white-space: nowrap; }
+  #swatch { width: 20px; height: 20px; border-radius: 50%; background: #fff;
+    border: 2px solid rgba(255, 255, 255, 0.8); flex-shrink: 0; }
+  #hex { font-weight: 700; font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
+  #rgb { color: rgba(255, 255, 255, 0.75); font-family: ui-monospace, 'SF Mono', Consolas, monospace; }
+  #hint { color: rgba(255, 255, 255, 0.6); }
+  #err { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, 0.85); color: #fff; font-size: 16px; text-align: center; padding: 24px; }
+</style>
+</head>
+<body>
+<img id="shotImg" alt="">
+<div id="mag"><canvas id="magCanvas" width="132" height="132"></canvas><div id="magHex">#FFFFFF</div></div>
+<div id="bar" hidden><span id="swatch"></span><span id="hex">#FFFFFF</span><span id="rgb">255, 255, 255</span><span id="hint">画面已冻结 · 点击取色 · 方向键微调 1px · 回车确认 · 右键 / Esc 取消</span><span id="diag" style="color:rgba(255,255,255,0.45);font-size:12px"></span></div>
+<div id="err"></div>
+<script>
+(function () {
+  'use strict';
+  var SESSION_KEY = 'imgbatch:picker-session';
+  var RESULT_KEY = 'imgbatch:picker-result';
+  var shotImg = document.getElementById('shotImg');
+  var mag = document.getElementById('mag');
+  var magCanvas = document.getElementById('magCanvas');
+  var magHex = document.getElementById('magHex');
+  var bar = document.getElementById('bar');
+  var swatch = document.getElementById('swatch');
+  var hexEl = document.getElementById('hex');
+  var rgbEl = document.getElementById('rgb');
+  var errEl = document.getElementById('err');
+  var magCtx = magCanvas.getContext('2d');
+  // Offscreen canvas for pixel sampling only — never displayed, so a
+  // compositing failure here cannot blank the visible screenshot.
+  var sampleCanvas = document.createElement('canvas');
+  var sampleCtx = sampleCanvas.getContext('2d');
+  var session = null;
+  var token = '';
+  var done = false;
+  var lastColor = null; // { r, g, b, hex }
+  var imgW = 0, imgH = 0; // sampled image size (after frame crop)
+  // Current sampling point, in image pixels. Set by the mouse; the arrow
+  // keys nudge it by 1 image pixel for fine-tuning (Shift = 10px).
+  // -1 means the mouse has not moved yet — arrows then start from the
+  // centre of the screen.
+  var curX = -1, curY = -1;
+
+  // Surface any script error on screen: a silent failure here leaves a
+  // blank picker with no clue what broke.
+  window.addEventListener('error', function (e) {
+    try { showError('取色页出错：' + (e && e.message ? e.message : '未知错误')); } catch (err) {}
+  });
+
+  function ztools() { return (typeof window !== 'undefined') ? window.ztools : null; }
+  function db() { var z = ztools(); return z && z.dbStorage ? z.dbStorage : null; }
+
+  function toHex(r, g, b) {
+    function h(n) { var s = n.toString(16).toUpperCase(); return s.length === 1 ? '0' + s : s; }
+    return '#' + h(r) + h(g) + h(b);
+  }
+  function showError(msg) {
+    errEl.textContent = msg;
+    errEl.style.display = 'flex';
+  }
+  /** Best-effort self-close: the plugin also closes this window from its
+   * side once it reads the result, so a failure here is not fatal. */
+  function closeSelf() {
+    try { window.close(); } catch (e) { /* plugin closes us */ }
+  }
+  // Bring the plugin window back. showMainWindow is unconfirmed (declared
+  // in the .d.ts, not in API_STATUS.md), so fall back to redirecting to
+  // this plugin — re-entering shows the window. Returns what happened.
+  function restorePlugin() {
+    var z = ztools();
+    if (!z) return 'none';
+    try {
+      if (typeof z.showMainWindow === 'function') {
+        var ok = z.showMainWindow();
+        if (ok) return 'shown';
+      }
+    } catch (e) {}
+    try {
+      if (typeof z.redirect === 'function') {
+        z.redirect('image-batch', { type: 'text', data: 'picker-restore:' + token });
+        return 'redirected';
+      }
+    } catch (e) {}
+    return 'none';
+  }
+  function writeResult(obj) {
+    if (done) return;
+    done = true;
+    obj = obj || {};
+    obj.token = token;
+    obj.createdAt = Date.now();
+    // The result must be in dbStorage BEFORE any restore action: a
+    // redirect re-enters the plugin, and the re-entry reads the result
+    // from dbStorage to apply the colour.
+    try { var d = db(); if (d) d.setItem(RESULT_KEY, obj); } catch (e) { /* plugin times out and cleans up */ }
+    try {
+      var z = ztools();
+      if (z && typeof z.sendToParent === 'function') z.sendToParent('imgbatch:pick-color', obj);
+    } catch (e) { /* dbStorage is the reliable channel */ }
+    // Restore the plugin window before closing (the plugin also restores
+    // from its side; this is the first attempt, and it records how).
+    var restored = restorePlugin();
+    try { var d2 = db(); if (d2) { obj.restored = restored; d2.setItem(RESULT_KEY, obj); } } catch (e) {}
+    closeSelf();
+  }
+  // Safety net: if this window closes without a result (Alt+F4, taskbar
+  // close), still try to bring the plugin back — never leave it hidden.
+  window.addEventListener('beforeunload', function () {
+    if (done) return;
+    try { restorePlugin(); } catch (e) {}
+  });
+
+  function readSession() {
+    return new Promise(function (resolve) {
+      var tries = 0;
+      var timer = setInterval(function () {
+        tries++;
+        var s = null;
+        try { var d = db(); if (d) s = d.getItem(SESSION_KEY); } catch (e) { /* retry */ }
+        if (s && s.token && s.image) {
+          clearInterval(timer);
+          resolve(s);
+        } else if (tries >= 50) {
+          clearInterval(timer);
+          resolve(null);
+        }
+      }, 100);
+    });
+  }
+
+  function setup(sessionData) {
+    session = sessionData;
+    token = session.token;
+    var img = new Image();
+    img.onload = function () { render(img); };
+    img.onerror = function () {
+      showError('截图加载失败，请重试');
+      setTimeout(function () { writeResult({ error: '截图加载失败' }); }, 1500);
+    };
+    img.src = session.image;
+  }
+
+  function virtualBounds(displays) {
+    if (!displays.length) return null;
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    displays.forEach(function (d) {
+      var b = d.bounds || { x: 0, y: 0, width: d.size.width, height: d.size.height };
+      minX = Math.min(minX, b.x); minY = Math.min(minY, b.y);
+      maxX = Math.max(maxX, b.x + b.width); maxY = Math.max(maxY, b.y + b.height);
+    });
+    return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+  }
+
+  function render(img) {
+    // Diagnostic: if the image did not decode (0 size) the picker would
+    // sample #000000 everywhere. Fail loudly instead of showing a black
+    // magnifier.
+    if (!img.naturalWidth || !img.naturalHeight) {
+      showError('截图无效（0 尺寸），请重试');
+      setTimeout(function () { writeResult({ error: '截图无效' }); }, 1500);
+      return;
+    }
+    var displays = Array.isArray(session.displays) ? session.displays : [];
+    var primary = session.primary || (displays.length ? displays[0] : null);
+    var target = session.target || (primary && primary.bounds) || { x: 0, y: 0, width: window.innerWidth, height: window.innerHeight };
+    // Determine which screen area the capture covers: the primary display,
+    // or the whole virtual screen (all displays). Fall back to the target
+    // display when the size matches neither.
+    var frame = target;
+    if (primary) {
+      var pDip = { w: primary.size.width, h: primary.size.height };
+      var pPhys = { w: primary.size.width * primary.scaleFactor, h: primary.size.height * primary.scaleFactor };
+      var vBounds = virtualBounds(displays);
+      var vDip = vBounds ? { w: vBounds.width, h: vBounds.height } : null;
+      var vPhys = vBounds ? { w: vBounds.width * primary.scaleFactor, h: vBounds.height * primary.scaleFactor } : null;
+      // The capture is requested at DIP size (v1.0.23, speed) but the host
+      // may return physical pixels — match either.
+      if ((Math.abs(img.naturalWidth - pDip.w) <= 4 && Math.abs(img.naturalHeight - pDip.h) <= 4) ||
+          (Math.abs(img.naturalWidth - pPhys.w) <= 4 && Math.abs(img.naturalHeight - pPhys.h) <= 4)) {
+        frame = { x: primary.bounds.x, y: primary.bounds.y, width: primary.bounds.width, height: primary.bounds.height };
+      } else if (vPhys && ((Math.abs(img.naturalWidth - vDip.w) <= 8 && Math.abs(img.naturalHeight - vDip.h) <= 8) ||
+          (Math.abs(img.naturalWidth - vPhys.w) <= 8 && Math.abs(img.naturalHeight - vPhys.h) <= 8))) {
+        frame = vBounds;
+      }
+    }
+    // Source region of the capture that this window shows (the target display).
+    // Guard against a degenerate frame (0 width/height) which would make
+    // the source rect empty and leave the picker blank.
+    var frameW = (frame && frame.width) || target.width || img.naturalWidth;
+    var frameH = (frame && frame.height) || target.height || img.naturalHeight;
+    var rx = (target.x - frame.x) / frameW * img.naturalWidth;
+    var ry = (target.y - frame.y) / frameH * img.naturalHeight;
+    var rw = target.width / frameW * img.naturalWidth;
+    var rh = target.height / frameH * img.naturalHeight;
+    if (!(rw > 0) || !(rh > 0) || !isFinite(rw) || !isFinite(rh)) {
+      // Fall back to the whole image — a blank picker is worse than a
+      // slightly mis-framed one.
+      rx = 0; ry = 0; rw = img.naturalWidth; rh = img.naturalHeight;
+    }
+    // Display the frozen screenshot as an <img>: crop via a temporary
+    // canvas only when the capture covers more than this display, so the
+    // <img> shows exactly this display's pixels.
+    var needCrop = rx !== 0 || ry !== 0 || rw !== img.naturalWidth || rh !== img.naturalHeight;
+    if (needCrop) {
+      var crop = document.createElement('canvas');
+      crop.width = Math.max(1, Math.round(rw));
+      crop.height = Math.max(1, Math.round(rh));
+      var cctx = crop.getContext('2d');
+      cctx.drawImage(img, rx, ry, rw, rh, 0, 0, crop.width, crop.height);
+      shotImg.src = crop.toDataURL('image/png');
+      imgW = crop.width; imgH = crop.height;
+      // Sampling canvas = the same cropped pixels.
+      sampleCanvas.width = imgW; sampleCanvas.height = imgH;
+      sampleCtx.drawImage(crop, 0, 0);
+    } else {
+      shotImg.src = session.image;
+      imgW = img.naturalWidth; imgH = img.naturalHeight;
+      sampleCanvas.width = imgW; sampleCanvas.height = imgH;
+      sampleCtx.drawImage(img, 0, 0);
+    }
+    // Diagnostic (shown in the bottom bar): image size, so a blank picker
+    // can be told apart from a wrongly-framed one.
+    try {
+      var diag = document.getElementById('diag');
+      if (diag) diag.textContent = img.naturalWidth + 'x' + img.naturalHeight + ' -> ' + imgW + 'x' + imgH;
+    } catch (e) {}
+    bar.hidden = false;
+    bindEvents();
+  }
+
+  function canvasPos(clientX, clientY) {
+    return {
+      x: Math.max(0, Math.min(imgW - 1, (clientX / window.innerWidth) * imgW)),
+      y: Math.max(0, Math.min(imgH - 1, (clientY / window.innerHeight) * imgH)),
+    };
+  }
+  function clientPos(px, py) {
+    return {
+      x: (px / imgW) * window.innerWidth,
+      y: (py / imgH) * window.innerHeight,
+    };
+  }
+  function readPixel(px, py) {
+    try {
+      var d = sampleCtx.getImageData(Math.floor(px), Math.floor(py), 1, 1).data;
+      return { r: d[0], g: d[1], b: d[2], hex: toHex(d[0], d[1], d[2]) };
+    } catch (e) { return null; }
+  }
+
+  // Refresh the magnifier + bottom bar for the image pixel (px, py).
+  // The sampling point is always a whole pixel: the mouse position is
+  // floored to its containing pixel, so one arrow press moves exactly
+  // one pixel (a fractional start would make the first presses appear
+  // to do nothing).
+  function updateMagnifierAt(px, py) {
+    curX = Math.max(0, Math.min(imgW - 1, Math.floor(px)));
+    curY = Math.max(0, Math.min(imgH - 1, Math.floor(py)));
+    var color = readPixel(curX, curY);
+    // 8x zoom of the 16x16 region around the sampling point.
+    var S = 16;
+    var sx = Math.max(0, Math.min(imgW - S, Math.round(curX - S / 2)));
+    var sy = Math.max(0, Math.min(imgH - S, Math.round(curY - S / 2)));
+    magCtx.imageSmoothingEnabled = false;
+    magCtx.clearRect(0, 0, magCanvas.width, magCanvas.height);
+    magCtx.drawImage(sampleCanvas, sx, sy, S, S, 0, 0, magCanvas.width, magCanvas.height);
+    // Crosshair on the centre pixel.
+    magCtx.strokeStyle = 'rgba(255,255,255,0.9)';
+    magCtx.lineWidth = 1;
+    var c = magCanvas.width / 2;
+    magCtx.beginPath(); magCtx.moveTo(c, 0); magCtx.lineTo(c, magCanvas.height); magCtx.stroke();
+    magCtx.beginPath(); magCtx.moveTo(0, c); magCtx.lineTo(magCanvas.width, c); magCtx.stroke();
+    magCtx.strokeStyle = 'rgba(0,0,0,0.6)';
+    magCtx.strokeRect(0.5, 0.5, magCanvas.width - 1, magCanvas.height - 1);
+    // Position near the sampling point, clamped inside the viewport.
+    var screen = clientPos(curX, curY);
+    var mw = 164, mh = 190;
+    var left = screen.x + 18, top = screen.y + 18;
+    if (left + mw > window.innerWidth) left = screen.x - mw - 12;
+    if (top + mh > window.innerHeight) top = screen.y - mh - 12;
+    mag.style.left = Math.max(4, left) + 'px';
+    mag.style.top = Math.max(4, top) + 'px';
+    mag.style.display = 'block';
+    if (color) {
+      lastColor = color;
+      magHex.textContent = color.hex;
+      swatch.style.background = color.hex;
+      hexEl.textContent = color.hex;
+      rgbEl.textContent = color.r + ', ' + color.g + ', ' + color.b;
+    }
+  }
+  function updateMagnifier(clientX, clientY) {
+    var p = canvasPos(clientX, clientY);
+    updateMagnifierAt(p.x, p.y);
+  }
+  // Arrow-key nudge: move the sampling point by whole image pixels.
+  // Starts from the centre when the mouse has not moved yet.
+  function nudge(dx, dy) {
+    if (curX < 0 || curY < 0) {
+      updateMagnifierAt(imgW / 2 + dx, imgH / 2 + dy);
+    } else {
+      updateMagnifierAt(curX + dx, curY + dy);
+    }
+  }
+
+  function bindEvents() {
+    document.addEventListener('mousemove', function (e) { updateMagnifier(e.clientX, e.clientY); });
+    document.addEventListener('click', function (e) {
+      if (done) return;
+      var p = canvasPos(e.clientX, e.clientY);
+      var color = lastColor || readPixel(p.x, p.y);
+      if (color) writeResult({ hex: color.hex });
+    });
+    document.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      writeResult({ cancelled: true });
+    });
+    document.addEventListener('keydown', function (e) {
+      if (done) return;
+      if (e.key === 'Escape') { writeResult({ cancelled: true }); return; }
+      // Arrow keys nudge the sampling point by 1 image pixel (Shift:
+      // 10px) so the exact pixel can be picked without moving the mouse.
+      // Enter/Space confirms at the current point.
+      var step = e.shiftKey ? 10 : 1;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); nudge(-step, 0); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); nudge(step, 0); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); nudge(0, -step); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); nudge(0, step); }
+      else if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        var color = (curX >= 0 && curY >= 0) ? (lastColor || readPixel(curX, curY)) : lastColor;
+        if (color) writeResult({ hex: color.hex });
+      }
+    });
+  }
+
+  readSession().then(function (s) {
+    if (!s) {
+      showError('取色会话已失效，请重试');
+      setTimeout(function () { writeResult({ cancelled: true, error: '取色会话已失效' }); }, 1500);
+      return;
+    }
+    setup(s);
+  });
+})();
+</script>
+</body>
+</html>
