@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.1.2 - 2026-12-10
+
+### Changed
+
+- 将插件默认窗口高度从 `820px` 调整为更适配小屏设备的 `620px`（同步更新 `pluginSetting.height` 与 preload 初始化高度）。
+
+### Added
+
+- 在「偏好设置 → 外观与主题 (Themes)」中新增「插件窗口高度」自定义选项，支持紧凑小屏（540px）、标准高度（620px）、舒适高屏（720px）与大屏展开（820px）四档切换，并持久化保存、实时同步宿主窗口高度。
+
 ## 0.1.1 - 2026-11-25
 
 ### Fixed

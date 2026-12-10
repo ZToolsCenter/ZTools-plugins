@@ -144,7 +144,7 @@ describe("ZTools Developer Tool & Release Runtime Resolution", () => {
 
     assert.ok(global.window.typoraBridge, "window.typoraBridge should be defined");
     assert.equal(global.window.services, bridge);
-    assert.equal(expandedHeight, 820, "Should automatically expand ZTools window height to 820");
+    assert.equal(expandedHeight, 620, "Should automatically expand ZTools window height to default 620");
     assert.equal(typeof enteredCallback, "function", "Should bind ztools.onPluginEnter");
 
     let receivedEnterAction = null;
@@ -189,6 +189,15 @@ describe("ZTools Developer Tool & Release Runtime Resolution", () => {
     assert.equal(openedExternalUrl, null);
     assert.equal(bridge.openExternalUrl("https://ztools.app/docs"), true);
     assert.equal(openedExternalUrl, "https://ztools.app/docs");
+
+    // Window height customization verification
+    assert.equal(bridge.setWindowHeight("compact"), true);
+    assert.equal(expandedHeight, 540);
+    assert.equal(bridge.setWindowHeight("large"), true);
+    assert.equal(expandedHeight, 820);
+    bridge.savePersistedState({ preferences: { windowHeight: "tall" } });
+    enteredCallback({ code: "typora-workbench", type: "text", payload: "typora" });
+    assert.equal(expandedHeight, 720, "Should restore persisted windowHeight preset on plugin enter");
 
     // Credential encoding at rest verification (Finding #5)
     bridge.savePersistedState({

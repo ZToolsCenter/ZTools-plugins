@@ -16,7 +16,7 @@ async function checkLayoutWebdav(scenario) {
   await page.waitForSelector('.typora-workbench');
   assert.equal(pageErrors.length, 0, `Expected 0 page errors, got: ${pageErrors.join('; ')}`);
   assert.equal(consoleErrors.length, 0, `Expected 0 console errors, got: ${consoleErrors.join('; ')}`);
-  assert.ok(expendHeights.includes(820), 'Should request ZTools window height expansion to 820');
+  assert.ok(expendHeights.includes(620), 'Should request ZTools window height expansion to default 620');
 
   // 1a. Verify NO default workspace and NO workspace auto-loaded on startup (shows "打开文件夹..." button in #file-library instead)
   const fileLibraryText = await page.locator('#file-library').innerText();
@@ -355,6 +355,13 @@ async function checkLayoutWebdav(scenario) {
   // Capture WebDAV UI verified screenshot
   const webdavScreenshotPath = path.join(screenshotRoot, 'typora_webdav_verified.png');
   await page.screenshot({ path: webdavScreenshotPath });
+
+  // Verify window height preference selector in Appearance tab
+  await page.locator('#ty-preferences .ty-pref-nav-btn', { hasText: '外观与主题' }).click();
+  await page.getByLabel('插件窗口高度').selectOption('compact');
+  await page.waitForFunction(() => true);
+  assert.ok(expendHeights.includes(540), 'Selecting compact window height should call setExpendHeight(540)');
+  await page.getByLabel('插件窗口高度').selectOption('default');
 
   // Close Preferences Modal
   await page.locator('#ty-preferences .ty-preferences-header .ty-icon-btn').click();
