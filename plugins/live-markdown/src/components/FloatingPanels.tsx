@@ -1348,6 +1348,24 @@ export const PreferencesModal: React.FC<PreferencesModalProps> = ({
                   </select>
                 </div>
 
+                <div className="ty-pref-select-row">
+                  <span>插件窗口高度</span>
+                  <select
+                    aria-label="插件窗口高度"
+                    value={preferences.windowHeight ?? "default"}
+                    onChange={(e) =>
+                      onUpdatePreferences({
+                        windowHeight: e.target.value as TyporaPreferences["windowHeight"]
+                      })
+                    }
+                  >
+                    <option value="compact">紧凑小屏 (540px)</option>
+                    <option value="default">标准高度 (620px)</option>
+                    <option value="tall">舒适高屏 (720px)</option>
+                    <option value="large">大屏展开 (820px)</option>
+                  </select>
+                </div>
+
                 <CodeThemeSetting value={preferences.codeTheme} onChange={(codeTheme) => onUpdatePreferences({ codeTheme })} />
 
                 <div className="ty-pref-theme-grid">

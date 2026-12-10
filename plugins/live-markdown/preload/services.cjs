@@ -264,15 +264,50 @@ function isDirectory(targetPath) {
   }
 }
 
-function ensurePluginWindowExpanded() {
+const WINDOW_HEIGHT_PRESETS = {
+  compact: 540,
+  default: 620,
+  tall: 720,
+  large: 820
+};
+const DEFAULT_WINDOW_HEIGHT = WINDOW_HEIGHT_PRESETS.default;
+const MIN_WINDOW_HEIGHT = 420;
+const MAX_WINDOW_HEIGHT = 1200;
+
+function resolveWindowHeightPx(value) {
+  if (typeof value === "string" && Object.prototype.hasOwnProperty.call(WINDOW_HEIGHT_PRESETS, value)) {
+    return WINDOW_HEIGHT_PRESETS[value];
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(MIN_WINDOW_HEIGHT, Math.min(MAX_WINDOW_HEIGHT, Math.round(value)));
+  }
+  return DEFAULT_WINDOW_HEIGHT;
+}
+
+function readConfiguredWindowHeight() {
+  const saved = loadPersistedState();
+  const presetOrPx =
+    saved && saved.preferences && typeof saved.preferences === "object"
+      ? saved.preferences.windowHeight
+      : undefined;
+  return resolveWindowHeightPx(presetOrPx);
+}
+
+function setWindowHeight(heightOrPreset) {
   const ztools = getZTools();
   if (ztools && typeof ztools.setExpendHeight === "function") {
     try {
-      ztools.setExpendHeight(820);
+      ztools.setExpendHeight(resolveWindowHeightPx(heightOrPreset));
+      return true;
     } catch {
       // Ignore height adjustment errors
     }
   }
+  return false;
+}
+
+function ensurePluginWindowExpanded() {
+  setWindowHeight(readConfiguredWindowHeight());
 }
 
 function recoverFromDeadDevServerIfNeeded() {
@@ -408,6 +443,7 @@ function createBridgeApi() {
     openExternalUrl,
     revealInFinder,
     isDirectory,
+    setWindowHeight,
     subscribePluginEnter,
     setWorkspaceRoots: (roots) => {
       explicitRootsManaged = true;

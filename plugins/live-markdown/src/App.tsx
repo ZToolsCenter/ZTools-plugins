@@ -1,4 +1,4 @@
-import React, { useCallback, useDeferredValue, useMemo, useRef, useState } from "react";
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { AppEditorColumn } from "./components/AppEditorColumn";
 import { AppOverlayContainer } from "./components/AppOverlayContainer";
 import { UnsavedChangesDialog } from "./components/UnsavedChangesDialog";
@@ -9,6 +9,7 @@ import {
   parseMarkdownDocument
 } from "./core/markdownParser";
 import { getThemeCss } from "./core/themeStyles";
+import { resolveWindowHeightPx } from "./core/windowHeight";
 import { LoadedDocument, PreferencesTab, TyporaBridgeApi, TyporaPreferences } from "./types/typora";
 import { useWebdavSync } from "./hooks/useWebdavSync";
 import { useDocumentEditing } from "./hooks/useDocumentEditing";
@@ -110,6 +111,23 @@ export const App: React.FC = () => {
     },
     [bridge]
   );
+
+  // Sync window height preference to ZTools host
+  useEffect(() => {
+    const targetHeight = resolveWindowHeightPx(preferences.windowHeight);
+    if (typeof bridge?.setWindowHeight === "function") {
+      bridge.setWindowHeight(targetHeight);
+      return;
+    }
+    const ztools = typeof window !== "undefined" ? (window as { ztools?: { setExpendHeight?: (h: number) => void } }).ztools : undefined;
+    if (typeof ztools?.setExpendHeight === "function") {
+      try {
+        ztools.setExpendHeight(targetHeight);
+      } catch {
+        // ignore
+      }
+    }
+  }, [bridge, preferences.windowHeight]);
 
   const {
     addWorkspaceFolders,

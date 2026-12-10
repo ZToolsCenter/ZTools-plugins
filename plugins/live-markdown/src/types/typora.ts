@@ -260,11 +260,14 @@ export interface WebdavSyncResult {
   error?: string;
 }
 
+export type WindowHeightPreset = import("../core/windowHeight").WindowHeightPreset;
+
 export interface TyporaPreferences {
   theme: ThemeName;
   codeTheme?: import("../core/codeThemes").CodeTheme;
   fontSize: number;
   lineWidth: "default" | "wide" | "full";
+  windowHeight?: WindowHeightPreset;
   autoSave: boolean;
   showLineNumbersInCode: boolean;
   wrapCodeBlocks: boolean;
@@ -328,6 +331,7 @@ export interface TyporaBridgeApi {
   revealInFinder: (targetPath: string) => boolean;
   isDirectory?: (targetPath: string) => boolean;
   setWorkspaceRoots?: (roots: string[]) => void;
+  setWindowHeight?: (heightOrPreset: WindowHeightPreset | number) => boolean;
   subscribePluginEnter: (
     listener: (action: { code?: string; type?: string; payload?: unknown }) => void
   ) => () => void;

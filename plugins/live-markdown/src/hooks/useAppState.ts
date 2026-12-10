@@ -1,4 +1,5 @@
 import { normalizeCodeTheme } from "../core/codeThemes";
+import { normalizeWindowHeightPreset } from "../core/windowHeight";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { readScopedEditorSelectionText, type EditorSelectionMode } from "../core/ai/editorSelectionSync";
 import { PromptDialogState } from "../components/FloatingPanels";
@@ -11,7 +12,7 @@ import { findOwningWorkspace } from "../utils/pathUtils";
 import { FileViewMode, LoadedDocument, PreferencesTab, SidebarTab, SortDirection, SortField, TyporaBridgeApi, TyporaPreferences, WorkspaceScanResult } from "../types/typora";
 
 export const DEFAULT_PREFERENCES: TyporaPreferences = {
-  theme: "github", codeTheme: "auto", fontSize: 16, lineWidth: "default", autoSave: true,
+  theme: "github", codeTheme: "auto", fontSize: 16, lineWidth: "default", windowHeight: "default", autoSave: true,
   showLineNumbersInCode: true, wrapCodeBlocks: true, enableInlineMath: true,
   enableSubscriptSuperscript: true, enableHighlight: true, enableDiagrams: true,
   strictMode: false, imageRootPathMode: "assets", copyImagesAsAbsolute: true,
@@ -22,9 +23,25 @@ export function useAppState(bridge: TyporaBridgeApi | null) {
   const [preferences, setPreferences] = useState<TyporaPreferences>(() => {
     try {
       const saved = bridge?.loadPersistedState?.();
-      if (saved?.preferences && typeof saved.preferences === "object") return { ...DEFAULT_PREFERENCES, ...(saved.preferences as Partial<TyporaPreferences>), codeTheme: normalizeCodeTheme((saved.preferences as Partial<TyporaPreferences>).codeTheme) };
+      if (saved?.preferences && typeof saved.preferences === "object") {
+        const savedPrefs = saved.preferences as Partial<TyporaPreferences>;
+        return {
+          ...DEFAULT_PREFERENCES,
+          ...savedPrefs,
+          codeTheme: normalizeCodeTheme(savedPrefs.codeTheme),
+          windowHeight: normalizeWindowHeightPreset(savedPrefs.windowHeight)
+        };
+      }
       const localRaw = localStorage.getItem("typora_ztools_preferences_v1");
-      if (localRaw) return { ...DEFAULT_PREFERENCES, ...(JSON.parse(localRaw) as Partial<TyporaPreferences>), codeTheme: normalizeCodeTheme(JSON.parse(localRaw).codeTheme) };
+      if (localRaw) {
+        const localPrefs = JSON.parse(localRaw) as Partial<TyporaPreferences>;
+        return {
+          ...DEFAULT_PREFERENCES,
+          ...localPrefs,
+          codeTheme: normalizeCodeTheme(localPrefs.codeTheme),
+          windowHeight: normalizeWindowHeightPreset(localPrefs.windowHeight)
+        };
+      }
     } catch { /* ignore */ }
     return DEFAULT_PREFERENCES;
   });
