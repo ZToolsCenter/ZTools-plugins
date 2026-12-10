@@ -82,20 +82,20 @@ defineExpose({
   </div>
   <div class="form-item">
     <label>提醒时间</label>
-    <el-input v-model="dailyTime" type="time" />
+    <el-input v-model="dailyTime" size="small" type="time" />
   </div>
 </template>
 
 <style scoped>
 .form-item {
-  margin-bottom: 14px;
+  margin-bottom: 10px;
 }
 
 .form-item label {
   display: block;
   font-size: 13px;
   color: var(--el-text-color-secondary);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .weekday-header {
@@ -110,7 +110,8 @@ defineExpose({
 }
 
 .btn-select-all {
-  padding: 2px 10px;
+  height: 24px;
+  padding: 0 10px;
   border: 1px solid var(--el-border-color);
   border-radius: 4px;
   background: var(--el-bg-color);
@@ -131,14 +132,14 @@ defineExpose({
 }
 
 .weekday-btn {
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
   border: 1px solid var(--el-border-color);
   background: var(--el-bg-color);
   color: var(--el-text-color-primary);
   cursor: pointer;
-  font-size: 13px;
+  font-size: 12px;
   transition: all 0.2s;
   display: flex;
   align-items: center;
