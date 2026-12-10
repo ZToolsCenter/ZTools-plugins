@@ -10,6 +10,7 @@ const path = require('path');
 const sharp = require('sharp');
 const { PDFDocument } = require('pdf-lib');
 const { createService } = require('../src-ztools/preload/lib/service');
+const { localizeError } = require('../src-ztools/preload/lib/errors');
 const { makeQuadrantPngDataUrl } = require('./helpers.cjs');
 
 let passed = 0;
@@ -83,6 +84,30 @@ function countGifFrames(buf) {
   const insp = await svc.inspectFiles([quadPath, path.join(tmp, 'missing.png')]);
   check('inspectFiles: good file inspected', insp.items.length === 1 && insp.items[0].width === 200 && insp.items[0].height === 100 && insp.items[0].ext === 'png', `items=${insp.items.length} ${insp.items[0] ? `${insp.items[0].width}x${insp.items[0].height}` : ''}`);
   check('inspectFiles: missing file recorded in errors, no throw', insp.errors.length === 1 && insp.errors[0].path === path.join(tmp, 'missing.png') && !!insp.errors[0].error, `errors=${JSON.stringify(insp.errors)}`);
+  check('inspectFiles: missing file error is Chinese (文件不存在)', insp.errors[0].error === '文件不存在', insp.errors[0].error);
+
+  // ================= error localisation (v1.0.34) =================
+  // Raw Sharp / system English must never reach the UI: every surfaced
+  // error is Chinese, with no Latin letters in it.
+  const noLatin = (s) => typeof s === 'string' && !/[A-Za-z]/.test(s);
+  check('localizeError: Sharp unsupported-format message translated',
+    localizeError(new Error('Input buffer contains unsupported image format')) === '不支持的图片格式或文件已损坏');
+  check('localizeError: ENOENT code translated',
+    localizeError(Object.assign(new Error("ENOENT: no such file or directory, stat 'x'"), { code: 'ENOENT' })) === '文件不存在');
+  check('localizeError: permission denied translated',
+    localizeError(new Error('EACCES: permission denied, open x')) === '没有权限访问该文件');
+  check('localizeError: already-Chinese message passes through',
+    localizeError(new Error('不是有效的图片文件')) === '不是有效的图片文件');
+  check('localizeError: unknown English falls back to generic Chinese, no Latin letters',
+    noLatin(localizeError(new Error('Something completely unexpected happened'))), localizeError(new Error('Something completely unexpected happened')));
+  const corruptPath = path.join(tmp, 'corrupt.png');
+  fs.writeFileSync(corruptPath, Buffer.from('this is not an image at all, just garbage bytes 0123456789'));
+  const corruptInsp = await svc.inspectFiles([corruptPath]);
+  check('inspectFiles: corrupt file error is Chinese, no Latin letters',
+    corruptInsp.errors.length === 1 && noLatin(corruptInsp.errors[0].error), JSON.stringify(corruptInsp.errors));
+  const corruptRun = await svc.runOperation('compress', [{ path: corruptPath, ext: 'png', width: 200, height: 100, animated: false }], { quality: 80 });
+  check('runOperation: corrupt file result error is Chinese, no Latin letters',
+    corruptRun.results.length === 1 && !!corruptRun.results[0].error && noLatin(corruptRun.results[0].error), JSON.stringify(corruptRun.results[0] && corruptRun.results[0].error));
 
   // ================= scanFolder =================
   const scanDir = path.join(tmp, 'scan');
