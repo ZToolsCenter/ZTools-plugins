@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <!-- 速贴备忘 logo：扁平单色底板 + 便签卡 + 回车键帽（回车即贴） -->
+  <rect x="6" y="6" width="116" height="116" rx="28" fill="#4f6ef7"/>
+  <!-- 便签卡：右上角折角 -->
+  <path d="M40 26h36l18 18v50a6 6 0 0 1-6 6H40a6 6 0 0 1-6-6V32a6 6 0 0 1 6-6z" fill="#ffffff"/>
+  <path d="M76 26l18 18h-14a4 4 0 0 1-4-4z" fill="#ccd7ff"/>
+  <!-- 便签行 -->
+  <rect x="46" y="50" width="34" height="6" rx="3" fill="#4f6ef7" opacity="0.5"/>
+  <rect x="46" y="64" width="26" height="6" rx="3" fill="#4f6ef7" opacity="0.32"/>
+  <!-- 回车键帽 -->
+  <rect x="64" y="76" width="44" height="32" rx="8" fill="#f5a623"/>
+  <path d="M77 86h14v10H77" fill="none" stroke="#20242e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M83 91l-6 5 6 5" fill="none" stroke="#20242e" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

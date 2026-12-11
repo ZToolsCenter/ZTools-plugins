@@ -1,0 +1,591 @@
+/**
+ * 基础样式：reset、通用控件（按钮/输入/开关/chip）、滚动条、焦点环、动效预设。
+ * 动效只用于状态过渡：时长/缓动一律引用 theme.css 的 --sm-dur-* / --sm-ease-* 令牌，
+ * 组件内禁止硬编码；Vue 过渡统一用下方预设名（fade / slide / scale / pane / pop）。
+ */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+/* 全局平滑滚动：所有滚动容器（弹窗正文、编辑器、下拉弹层、页面）的键盘与程序化
+   滚动统一走平滑动画（scroll-behavior 不影响滚轮/拖滚动条，二者本就是原生动效）。
+   依赖瞬时 scrollTop 写入的容器单独覆盖回 auto，如虚拟列表的 .os-viewport（MemoList）。 */
+* {
+  scroll-behavior: smooth;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  font-family: var(--sm-font-ui);
+  font-size: var(--sm-font-m);
+  color: var(--sm-text);
+  background: var(--sm-bg);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+#app {
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+input,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+
+/* 文本类内容区域允许选择（列表条目、编辑器） */
+.selectable {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--sm-accent);
+  outline-offset: 1px;
+  border-radius: var(--sm-radius-s);
+}
+
+/* 滚动条：细拇指 + 透明 border 内缩，与容器边缘留出间距，轨道透明融入内容。
+   注意：不要给元素设置 scrollbar-width / scrollbar-color —— Chromium 121+ 中
+   非 auto 值会整体禁用 ::-webkit-scrollbar 伪元素样式，退回原生粗滚动条贴边显示。 */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: var(--sm-border-strong);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: var(--sm-text-3);
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox：无 ::-webkit-scrollbar 伪元素，用标准属性兜底 */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--sm-border-strong) transparent;
+  }
+}
+
+/* OverlayScrollbars 虚拟滚动条（备忘列表的覆盖式滚动条）：柔化默认主题——
+   细圆拇指、随明暗主题取色（文本色低透明度，深浅色自动跟随）、加宽隐形热区更易命中。
+   本文件在 overlayscrollbars.css 之后导入，同特异性规则由此处胜出。
+   过渡一律引用动效令牌：reduced-motion 下自动退化为瞬时切换。 */
+.os-theme-dark,
+.os-theme-light {
+  --os-size: 12px; /* 命中区宽度 */
+  --os-padding-perpendicular: 4px; /* 两侧留白 → 拇指仅 4px 细条，悬浮感 */
+  --os-padding-axis: 4px; /* 两端留白 → 拇指不顶到轨道尽头 */
+  --os-track-border-radius: 999px;
+  --os-handle-border-radius: 999px;
+  --os-handle-min-size: 48px;
+  --os-handle-interactive-area-offset: 6px; /* 拇指外侧的隐形热区 */
+  --os-handle-bg: color-mix(in srgb, var(--sm-text) 25%, transparent);
+  --os-handle-bg-hover: color-mix(in srgb, var(--sm-text) 40%, transparent);
+  --os-handle-bg-active: color-mix(in srgb, var(--sm-text) 55%, transparent);
+}
+
+/* 显隐淡入淡出：默认 0.15s 硬切生硬，放宽为 slow 令牌；
+   保留 top/right/bottom/left 过渡（初始化与主题切换时的让位动画） */
+.os-scrollbar {
+  transition: opacity var(--sm-dur-slow) var(--sm-ease-out), visibility var(--sm-dur-slow) var(--sm-ease-out),
+    top var(--sm-dur-base) var(--sm-ease-out), right var(--sm-dur-base) var(--sm-ease-out),
+    bottom var(--sm-dur-base) var(--sm-ease-out), left var(--sm-dur-base) var(--sm-ease-out);
+}
+
+/* 悬停加深 / 按压再加深：跟随 fast→base 令牌的反馈节奏 */
+.os-scrollbar .os-scrollbar-track,
+.os-scrollbar .os-scrollbar-handle {
+  transition: opacity var(--sm-dur-base) var(--sm-ease-out), background-color var(--sm-dur-base) var(--sm-ease-out),
+    border-color var(--sm-dur-base) var(--sm-ease-out), width var(--sm-dur-base) var(--sm-ease-out),
+    height var(--sm-dur-base) var(--sm-ease-out);
+}
+
+/* ---- 通用控件 ---- */
+
+.sm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: var(--sm-control-border-w) solid var(--sm-border);
+  border-radius: var(--sm-radius-s);
+  background: var(--sm-surface);
+  color: var(--sm-text);
+  cursor: pointer;
+  transition: background var(--sm-dur-fast) var(--sm-ease-out), border-color var(--sm-dur-fast) var(--sm-ease-out);
+  white-space: nowrap;
+}
+
+.sm-btn:hover {
+  background: var(--sm-hover);
+  border-color: var(--sm-border-strong);
+}
+
+.sm-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sm-btn.primary {
+  background: var(--sm-accent-fill);
+  border-color: var(--sm-accent-fill);
+  color: #fff;
+}
+
+.sm-btn.primary:hover {
+  background: var(--sm-accent-fill-hover);
+  border-color: var(--sm-accent-fill-hover);
+}
+
+/* 主按钮里的键帽：跟随按钮底色，不用浅色卡片打断视觉 */
+.sm-btn.primary .kbd {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #fff;
+}
+
+/* 危险按钮（删除确认等）：红字描边态；作为确认框主按钮时加 .primary 变实心红填充 */
+.sm-btn.danger {
+  color: var(--sm-danger);
+}
+
+.sm-btn.danger.primary {
+  background: var(--sm-danger-fill);
+  border-color: var(--sm-danger-fill);
+  color: #fff;
+}
+
+.sm-btn.danger.primary:hover {
+  background: var(--sm-danger-fill-hover);
+  border-color: var(--sm-danger-fill-hover);
+}
+
+/* 危险主按钮里的键帽：与 primary 同口径，跟随按钮底色 */
+.sm-btn.danger.primary .kbd {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #fff;
+}
+
+.sm-btn.small {
+  min-height: 26px;
+  padding: 3px 10px;
+  font-size: var(--sm-font-s);
+}
+
+.sm-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--sm-radius-s);
+  background: transparent;
+  color: var(--sm-text-3);
+  cursor: pointer;
+  transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out);
+  flex: none;
+}
+
+.sm-icon-btn:hover {
+  background: var(--sm-hover);
+  color: var(--sm-text);
+}
+
+.sm-icon-btn.active {
+  color: var(--sm-accent-text);
+}
+
+.sm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sm-field > label {
+  font-size: var(--sm-font-s);
+  color: var(--sm-text-2);
+}
+
+.sm-input,
+.sm-textarea {
+  width: 100%;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: var(--sm-control-border-w) solid var(--sm-border);
+  border-radius: var(--sm-radius-s);
+  background: var(--sm-surface);
+  transition: border-color var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.sm-input:focus,
+.sm-textarea:focus {
+  outline: none;
+  border-color: var(--sm-accent);
+}
+
+.sm-textarea {
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.55;
+}
+
+.sm-textarea.mono {
+  font-family: var(--sm-font-mono);
+  font-size: var(--sm-font-s);
+}
+
+/* 开关 */
+.sm-switch {
+  position: relative;
+  width: 36px;
+  height: 20px;
+  border-radius: 10px;
+  background: var(--sm-border-strong);
+  border: none;
+  cursor: pointer;
+  transition: background var(--sm-dur-base) var(--sm-ease-out);
+  flex: none;
+}
+
+.sm-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--sm-dur-base) var(--sm-ease-out);
+}
+
+.sm-switch.on {
+  background: var(--sm-accent-fill);
+}
+
+.sm-switch.on::after {
+  transform: translateX(16px);
+}
+
+/* 待生效（依赖项还在下载/校验，如地址识别模型）：旋钮停在半途转圈，就绪后才滑到最右。
+   表示「用户已经要求开启，但还差前置条件」，与单纯 on 区分开。 */
+.sm-switch.loading {
+  background: color-mix(in srgb, var(--sm-accent-fill) 45%, var(--sm-border-strong));
+  cursor: progress;
+}
+
+.sm-switch.loading::after {
+  transform: translateX(8px);
+  background: transparent;
+  border: 2px solid color-mix(in srgb, #fff 35%, transparent);
+  border-top-color: #fff;
+  animation: sm-switch-spin 0.8s var(--sm-ease-linear) infinite;
+}
+
+@keyframes sm-switch-spin {
+  to {
+    transform: translateX(8px) rotate(1turn);
+  }
+}
+
+/* 不可用（如依赖项在本平台没有产物）：与 .sm-btn:disabled 同口径 */
+.sm-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* 分组筛选：标签页语义，不用胶囊；激活态用底部 2px accent 卡签 */
+.sm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--sm-radius-s);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--sm-text-2);
+  cursor: pointer;
+  font-size: var(--sm-font-s);
+  white-space: nowrap;
+  transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out),
+    border-color var(--sm-dur-fast) var(--sm-ease-out), box-shadow var(--sm-dur-fast) var(--sm-ease-out);
+  flex: none;
+}
+
+.sm-chip:hover {
+  background: var(--sm-hover);
+  color: var(--sm-text);
+}
+
+.sm-chip.active {
+  background: var(--sm-chip-active-bg);
+  border-color: var(--sm-chip-active-border);
+  color: var(--sm-text);
+  box-shadow: var(--sm-chip-active-shadow);
+}
+
+.sm-chip .dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sm-text-3);
+}
+
+.sm-chip .count {
+  color: var(--sm-text-3);
+  font-size: var(--sm-font-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 单选组（导入策略 / 设置项） */
+.sm-seg {
+  display: inline-flex;
+  border: var(--sm-control-border-w) solid var(--sm-border);
+  border-radius: var(--sm-radius-s);
+  overflow: hidden;
+}
+
+.sm-seg button {
+  padding: 5px 12px;
+  border: none;
+  background: var(--sm-surface);
+  color: var(--sm-text-2);
+  cursor: pointer;
+  font-size: var(--sm-font-s);
+  transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.sm-seg button.active {
+  background: var(--sm-accent-soft);
+  color: var(--sm-accent-text);
+}
+
+/* 键位提示：全站统一的键帽形状（列表编号、底栏、帮助浮层、保存按钮共用） */
+.kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  padding: 0 5px;
+  border: var(--sm-control-border-w) solid var(--sm-border);
+  border-bottom-width: 2px;
+  border-radius: var(--sm-radius-xs);
+  background: var(--sm-surface-2);
+  font-family: var(--sm-font-mono);
+  font-size: var(--sm-font-xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--sm-text-2);
+  line-height: 16px;
+}
+
+/* 高亮命中 */
+.hl {
+  background: var(--sm-highlight);
+  border-radius: 2px;
+}
+
+/* 序号快贴键帽：按住设置的快贴修饰键时贴在「可复制内容」（代码片 / 智能片段 / 图片徽标）左上角的
+   小号编号（1~9 之后接 a~z）。节点由 core/quickKeyBadges 建在 fixed 覆盖层里——
+   不能挂在元素自身的伪元素上：标题是 ellipsis、摘要是 line-clamp，都带 overflow: hidden，
+   角标会被裁掉。覆盖层 pointer-events: none，点击一律穿透到下面的内容。 */
+.quick-key-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.quick-key-badge {
+  position: absolute;
+  transform: translate(-28%, -82%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border: 1px solid var(--sm-accent);
+  border-radius: var(--sm-radius-xs);
+  background: var(--sm-surface);
+  box-shadow: var(--sm-shadow-1);
+  color: var(--sm-accent-text);
+  font-family: var(--sm-font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  animation: quick-key-in var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+@keyframes quick-key-in {
+  from {
+    opacity: 0;
+    transform: translate(-28%, -82%) scale(0.75);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-28%, -82%) scale(1);
+  }
+}
+
+/* ---- 动效预设（Vue <Transition> / <TransitionGroup> 的 name）----
+ * 全项目唯一动效入口：组件只选预设名，时长缓动全部来自 theme.css 令牌。
+ * fade  纯透明度 —— 遮罩、视图切换、无位移元素的显隐；
+ * slide 上滑淡入 + move —— toast、行内提示、小型列表增删（TransitionGroup）；
+ * scale 缩放淡入 —— 右键菜单、悬浮快览、下拉弹层等指针附近的浮层；
+ * pop   遮罩淡入淡出 + .modal 缩放入场 —— 所有居中弹窗（作用于遮罩一层）。
+ */
+
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity var(--sm-dur-base) var(--sm-ease-out);
+}
+
+.fade-leave-active {
+  transition-duration: var(--sm-dur-fast);
+}
+
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
+
+.fade-move {
+  transition: transform var(--sm-dur-slow) var(--sm-ease-in-out);
+}
+
+.slide-enter-active {
+  transition: opacity var(--sm-dur-base) var(--sm-ease-out), transform var(--sm-dur-base) var(--sm-ease-out);
+}
+
+.slide-leave-active {
+  transition: opacity var(--sm-dur-fast) var(--sm-ease-in), transform var(--sm-dur-fast) var(--sm-ease-in);
+}
+
+.slide-enter-from,
+.slide-leave-to {
+  opacity: 0;
+  transform: translateY(var(--sm-move-s));
+}
+
+.slide-move {
+  transition: transform var(--sm-dur-slow) var(--sm-ease-in-out);
+}
+
+.scale-enter-active {
+  transition: opacity var(--sm-dur-base) var(--sm-ease-out), transform var(--sm-dur-base) var(--sm-ease-out);
+}
+
+.scale-leave-active {
+  transition: opacity var(--sm-dur-fast) var(--sm-ease-in), transform var(--sm-dur-fast) var(--sm-ease-in);
+}
+
+.scale-enter-from,
+.scale-leave-to {
+  opacity: 0;
+  transform: scale(0.96);
+}
+
+/* pop：遮罩自身淡入淡出；.modal 内容叠加缩放入场（遮罩单层 Transition 驱动两层动效） */
+.pop-enter-active {
+  transition: opacity var(--sm-dur-slow) var(--sm-ease-out);
+}
+
+.pop-leave-active {
+  transition: opacity var(--sm-dur-fast) var(--sm-ease-in);
+}
+
+.pop-enter-from,
+.pop-leave-to {
+  opacity: 0;
+}
+
+.pop-enter-active .modal {
+  transition: transform var(--sm-dur-slow) var(--sm-ease-out);
+}
+
+.pop-enter-from .modal {
+  transform: scale(0.96) translateY(var(--sm-move-s));
+}
+
+.pop-leave-active .modal {
+  transition: transform var(--sm-dur-fast) var(--sm-ease-in);
+}
+
+.pop-leave-to .modal {
+  transform: scale(0.97);
+}
+
+/* 骨架屏呼吸：两个加载占位共用的氛围动画（时长/缓动走令牌） */
+@keyframes sm-pulse {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+/* 原生滚动条统一为细圆角样式：主列表用 OverlayScrollbars 覆盖式滚动条（不走这里），
+   其余滚动容器（设置/数据/编辑器等）保持观感一致；颜色走令牌随明暗主题翻转 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border-radius: 4px;
+  background: var(--sm-border-strong);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--sm-text-3);
+}
+
+/* 减弱动态效果：令牌已在 theme.css 坍缩为 1ms，这里兜底拦截
+   未走令牌的时长（防回归），并停掉无限循环的氛围动画 */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
