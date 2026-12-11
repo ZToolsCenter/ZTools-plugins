@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { prepareCompatibleImageInput } from "../src/preload/heic-bridge";
+import { prepareCompatibleImageInput } from "../src/preload/image-compat-bridge";
 import { sharp } from "../src/preload/sharp-runtime";
 
 describe("HEIC bridge fallback for security limits", () => {
