@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Z截贴 - 工具栏</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="pinbar">
+  <div class="pinbar-inner" role="toolbar" aria-label="截图贴图工具栏">
+    <button class="icon-btn active" data-action="move" title="移动贴图 / 退出绘制" aria-label="移动贴图" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 2.8v18.4M2.8 12h18.4M12 2.8l-3 3m3-3 3 3M12 21.2l-3-3m3 3 3-3M2.8 12l3-3m-3 3 3 3m15.4-3-3-3m3 3-3 3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span class="dock-sep"></span>
+    <button class="icon-btn tool-btn" data-tool="pen" title="画笔：自由绘制" aria-label="画笔" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 17.5c2.1-5.7 3.9 2.2 6.1-3.1 1.4-3.4 2.5 1.7 4.1-1.7 1.3-2.7 2.8-4.6 5.8-6.7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="m17.8 4.8 2.1 2.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+    </button>
+    <button class="icon-btn tool-btn" data-tool="line" title="直线" aria-label="直线" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 19 19 5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="5" cy="19" r="1.5" fill="currentColor"/><circle cx="19" cy="5" r="1.5" fill="currentColor"/></svg>
+    </button>
+    <button class="icon-btn tool-btn" data-tool="rect" title="矩形框" aria-label="矩形框" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5" stroke="currentColor" stroke-width="1.8"/></svg>
+    </button>
+    <button class="icon-btn tool-btn" data-tool="circle" title="圆形框" aria-label="圆形框" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><ellipse cx="12" cy="12" rx="8" ry="7" stroke="currentColor" stroke-width="1.8"/></svg>
+    </button>
+    <label class="toolbar-color" title="绘制颜色" aria-label="绘制颜色">
+      <input id="toolbar-color" type="color" value="#ff3030" />
+    </label>
+    <span class="dock-sep"></span>
+    <button class="icon-btn" data-action="undo" title="撤销上一步" aria-label="撤销" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 8 4 12l5 4M4.5 12H14a5.5 5.5 0 0 1 0 11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="icon-btn" data-action="clear" title="清除全部标注" aria-label="清除标注" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-.8 13H6.8L6 7m4 3v6m4-6v6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <span class="dock-sep"></span>
+    <button class="icon-btn" data-action="shadow" title="切换阴影" aria-label="切换阴影" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 5.5h16v10H4z" stroke="currentColor" stroke-width="1.6"/><path d="M7 18.5h10M8 8.5h8M8 11.5h5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+    </button>
+    <button class="icon-btn" data-action="save" title="另存为图片" aria-label="另存为图片" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 3.8h11l3 3V20H5a1.5 1.5 0 0 1-1.5-1.5v-13A1.7 1.7 0 0 1 5 3.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M8 4v5h8V4M8 20v-6h8v6m-4-5v3m-2-2 2 2 2-2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="icon-btn danger" data-action="close" title="关闭贴图" aria-label="关闭贴图" type="button">×</button>
+    <button class="icon-btn confirm-btn" data-action="copy" title="复制图片" aria-label="复制图片" type="button">
+      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m5 12.5 4.3 4.2L19.5 6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+  <script src="pinbar.js"></script>
+</body>
+</html>

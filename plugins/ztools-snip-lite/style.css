@@ -1,0 +1,119 @@
+:root {
+  --bg: #111827;
+  --panel: #1f2937;
+  --panel-2: #273244;
+  --line: #3b485c;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --danger: #ef4444;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  font-family: "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  color: var(--text); user-select: none;
+}
+button { font: inherit; color: var(--text); cursor: pointer; }
+body.home {
+  display: flex; align-items: center; justify-content: center; padding: 20px;
+  background: #0f172a;
+}
+.home-card {
+  width: min(520px, 100%); padding: 24px; border: 1px solid var(--line);
+  border-radius: 14px; background: linear-gradient(160deg, #1e293b, #111827);
+  box-shadow: 0 20px 60px rgba(0,0,0,.35);
+}
+.home-head { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.home-logo { width: 48px; height: 48px; border-radius: 12px; }
+.home-head h1 { margin: 0 0 4px; font-size: 22px; }
+.home-head p { margin: 0; color: var(--muted); font-size: 13px; }
+.home-actions { display: flex; margin-bottom: 20px; }
+.home-actions button {
+  flex: 1; padding: 11px; font-weight: 600; border: 1px solid var(--accent);
+  border-radius: 7px; background: var(--accent); color: white;
+}
+.home-actions button:hover { background: var(--accent-hover); }
+.home-help { padding: 14px; border-radius: 10px; background: rgba(255,255,255,.035); border: 1px solid var(--line); }
+.home-help h2 { margin: 0 0 10px; font-size: 14px; }
+.home-help ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.9; }
+kbd { display: inline-block; padding: 1px 5px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; background: var(--panel-2); font: 12px Consolas, monospace; }
+body.pin { overflow: hidden; background: transparent; }
+#pin-canvas {
+  display: block; width: 100vw; height: 100vh; cursor: grab;
+  touch-action: none;
+  /* 蓝色液态玻璃质感：柔和蓝色外沿、轻微冷色辉光，避免大面积黑色投影 */
+  filter:
+    drop-shadow(0 0 1px rgba(190, 235, 255, .92))
+    drop-shadow(0 0 4px rgba(74, 174, 255, .58))
+    drop-shadow(0 3px 9px rgba(28, 125, 255, .30));
+}
+body.pin.no-shadow #pin-canvas { filter: none; }
+body.pinbar { overflow: hidden; background: transparent; user-select: none; }
+.pinbar-inner {
+  position: relative;
+  display: flex; align-items: center; justify-content: center; gap: 2px; width: 476px; height: 44px;
+  padding: 4px 8px; border-radius: 13px;
+  color: #f4faff;
+  background:
+    linear-gradient(135deg, rgba(218, 242, 255, .34), rgba(70, 151, 231, .24) 48%, rgba(23, 76, 151, .36)),
+    rgba(12, 49, 91, .52);
+  border: 1px solid rgba(205, 237, 255, .58);
+  box-shadow:
+    0 4px 12px rgba(16, 91, 173, .20),
+    0 1px 3px rgba(5, 34, 75, .22),
+    inset 0 1px 0 rgba(255, 255, 255, .66),
+    inset 0 -1px 0 rgba(126, 198, 255, .24);
+  backdrop-filter: blur(22px) saturate(185%);
+  -webkit-backdrop-filter: blur(22px) saturate(185%);
+}
+.pinbar-inner::before {
+  content: ""; position: absolute; inset: 1px 2px auto; height: 45%;
+  border-radius: 11px 11px 50% 50%; pointer-events: none;
+  background: linear-gradient(180deg, rgba(255,255,255,.24), rgba(255,255,255,0));
+}
+.icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 30px;
+  width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px;
+  color: #dbe3ef; background: transparent; font-size: 16px; line-height: 1;
+}
+.icon-btn { position: relative; z-index: 1; color: #f1f8ff; text-shadow: 0 1px 2px rgba(0, 40, 90, .25); }
+.icon-btn.active, .icon-btn.tool-btn.active { background: rgba(126, 198, 255, .46); box-shadow: inset 0 1px 0 rgba(255,255,255,.48), 0 0 0 1px rgba(220,245,255,.36); }
+.icon-btn:hover { background: rgba(222, 243, 255, .24); box-shadow: inset 0 1px 0 rgba(255,255,255,.28); }
+.icon-btn.danger:hover { background: rgba(239, 68, 68, .82); color: white; }
+.dock-sep { flex: 0 0 1px; width: 1px; height: 18px; margin: 0 4px; background: rgba(225, 244, 255, .42); }
+.icon-btn svg { display: block; width: 18px; height: 18px; }
+.pin-menu {
+  position: fixed; display: none; z-index: 20; min-width: 150px; padding: 4px;
+  border-radius: 9px; background: rgba(15,23,42,.96); border: 1px solid rgba(255,255,255,.14);
+  box-shadow: 0 12px 32px rgba(0,0,0,.32); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+}
+.pin-menu.show { display: block; }
+.pin-menu button {
+  display: block; width: 100%; padding: 7px 10px; text-align: left; font-size: 12px;
+  color: var(--text); background: transparent; border: 0; border-radius: 6px;
+}
+.pin-menu button:hover { background: rgba(255,255,255,.12); }
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(12px);
+  padding: 8px 14px; border-radius: 8px; background: rgba(17,24,39,.92); color: #fff;
+  font-size: 13px; opacity: 0; pointer-events: none; transition: opacity .18s ease, transform .18s ease; z-index: 99;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+
+.toolbar-color {
+  position: relative; display: inline-flex; flex: 0 0 30px; width: 30px; height: 30px;
+  align-items: center; justify-content: center; border-radius: 8px; cursor: pointer;
+  background: rgba(255,255,255,.12); border: 1px solid rgba(235,248,255,.35);
+}
+.toolbar-color:hover { background: rgba(255,255,255,.24); }
+.toolbar-color::after {
+  content: ""; position: absolute; width: 13px; height: 13px; border: 2px solid #fff;
+  border-radius: 50%; background: var(--picked-color, #ff3030); box-shadow: 0 1px 3px rgba(0,30,70,.35); pointer-events: none;
+}
+.toolbar-color input { width: 22px; height: 22px; padding: 0; border: 0; background: transparent; cursor: pointer; opacity: .01; }
+.toolbar-color input::-webkit-color-swatch-wrapper { padding: 0; }
+.toolbar-color input::-webkit-color-swatch { border: 0; border-radius: 50%; }
+.pinbar-inner { justify-content: center; gap: 2px; }

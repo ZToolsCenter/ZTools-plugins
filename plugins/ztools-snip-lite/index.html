@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Z截贴</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="home">
+  <main class="home-card">
+    <header class="home-head">
+      <img src="logo.png" alt="" class="home-logo" />
+      <div>
+        <h1>Z截贴</h1>
+        <p>区域截图 · 桌面贴图</p>
+      </div>
+    </header>
+    <div class="home-actions">
+      <button class="primary" id="start-capture" type="button">开始截图</button>
+    </div>
+    <section class="home-help">
+      <h2>操作提示</h2>
+      <ul>
+        <li>点击“开始截图”或使用 ZTools 搜索“截图”，拖动鼠标框选屏幕区域。</li>
+        <li>截图确认后会直接生成桌面置顶贴图，贴图保留在截图所在位置。</li>
+        <li>按住鼠标左键可拖动贴图，滚动鼠标滚轮可缩放。</li>
+        <li>悬停贴图可显示工具栏，可旋转、调整透明度、复制、保存或关闭。</li>
+        <li>可连续截图生成多个贴图；框选时按 <kbd>Esc</kbd> 取消，贴图上按 <kbd>Esc</kbd> 关闭。</li>
+      </ul>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="home.js"></script>
+</body>
+</html>

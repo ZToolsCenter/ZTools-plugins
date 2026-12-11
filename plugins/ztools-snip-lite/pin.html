@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Z截贴 - 贴图</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="pin">
+  <canvas id="pin-canvas" aria-label="桌面贴图"></canvas>
+
+  <nav class="pin-menu" id="pin-menu" aria-label="贴图操作">
+    <button data-menu-action="rotateCCW" type="button">逆时针旋转 90°</button>
+    <button data-menu-action="rotateCW" type="button">顺时针旋转 90°</button>
+    <button data-menu-action="shadow" type="button" id="menu-shadow">关闭阴影</button>
+    <button data-menu-action="copy" type="button">复制图片</button>
+    <button data-menu-action="save" type="button">另存为…</button>
+    <button data-menu-action="close" type="button">关闭贴图</button>
+  </nav>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="pin.js"></script>
+</body>
+</html>
