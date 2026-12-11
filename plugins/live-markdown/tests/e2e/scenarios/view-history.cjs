@@ -141,6 +141,12 @@ async function checkViewHistory(scenario) {
     true,
     'Clicking top history button must open File History modal'
   );
+  const historyBackdropStyle = await page.locator('.ty-modal-backdrop:has(.ty-history-modal)').evaluate((el) => {
+    const cs = window.getComputedStyle(el);
+    return { position: cs.position, zIndex: Number(cs.zIndex) };
+  });
+  assert.equal(historyBackdropStyle.position, 'fixed', 'File History modal must render inside fixed .ty-modal-backdrop overlay');
+  assert.ok(historyBackdropStyle.zIndex >= 400, 'File History modal backdrop must overlay main workbench');
 
   // Verify timeline items exist
   await page.waitForSelector('.ty-history-timeline-item');

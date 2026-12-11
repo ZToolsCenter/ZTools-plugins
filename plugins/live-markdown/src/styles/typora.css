@@ -3521,7 +3521,7 @@ body,
   width: 94vw;
   max-width: 1300px;
   height: 88vh;
-  max-height: 860px;
+  max-height: min(860px, calc(100vh - 88px));
   background-color: #ffffff !important;
   color: var(--text-color, #24292f);
   border: 1px solid var(--border-color, #d0d7de);

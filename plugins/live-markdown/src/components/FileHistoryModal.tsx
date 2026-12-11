@@ -260,7 +260,7 @@ export const FileHistoryModal: React.FC<FileHistoryModalProps> = ({
   }, [open, reversedSnapshots, selectedId, confirmClear, previousSnapshot]);
 
   return (
-    <div className="ty-modal-overlay" onClick={onClose}>
+    <div className="ty-modal-backdrop" onClick={onClose}>
       <div
         className="ty-history-modal"
         onClick={(e) => e.stopPropagation()}
