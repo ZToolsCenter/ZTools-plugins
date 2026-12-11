@@ -761,7 +761,7 @@ export const LivePreviewEditor: React.FC<LivePreviewEditorProps> = ({
       // 2. Keep focus if clicking active block auxiliary dropdowns or modal overlays
       if (
         target.closest(
-          ".ty-table-toolbar, .ty-menu-dropdown, .ty-slash-menu-popup, .ty-context-menu, .ty-modal-overlay"
+          ".ty-table-toolbar, .ty-menu-dropdown, .ty-slash-menu-popup, .ty-context-menu, .ty-modal-backdrop, .ty-modal-overlay"
         )
       ) {
         return;

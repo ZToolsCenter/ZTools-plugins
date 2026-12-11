@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - 在「偏好设置 → 外观与主题 (Themes)」中新增「插件窗口高度」自定义选项，支持紧凑小屏（540px）、标准高度（620px）、舒适高屏（720px）与大屏展开（820px）四档切换，并持久化保存、实时同步宿主窗口高度。
 
+### Fixed
+
+- 修复「文件历史版本与快照」使用未定义的 `.ty-modal-overlay` 类导致嵌入文档流、从底部顶起页面的问题，现已与设置弹窗统一对齐为 `.ty-modal-backdrop` 居中模态遮罩层，并适配小屏窗口高度。
+
 ## 0.1.1 - 2026-11-25
 
 ### Fixed
