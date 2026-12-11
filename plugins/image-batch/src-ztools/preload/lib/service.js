@@ -15,6 +15,7 @@ const { mergeToImage, mergeToPdf, mergeToGif } = require('./merge');
 const { createOutputDir, writeOutput, outputNameFor, defaultOutputRoot, dedupeName, splitName } = require('./output');
 const { runBatch } = require('./queue');
 const { isImageFile, extOf, normalizeExt } = require('./formats');
+const { localizeError } = require('./errors');
 
 const PERFORMANCE_PROFILES = {
   compatible: { sharpConcurrency: 1, cacheMemory: 32, cacheItems: 20, batchConcurrency: 2 },
@@ -55,7 +56,7 @@ function createService(getSharp, settings = {}) {
       try {
         return { item: await inspectImage(p, lib) };
       } catch (e) {
-        return { error: { path: p, error: (e && e.message) || String(e) } };
+        return { error: { path: p, error: localizeError(e) } };
       }
     }, { concurrency: 8 });
     const items = [];
@@ -224,7 +225,10 @@ function createService(getSharp, settings = {}) {
         outputDirs.add(path.dirname(out));
         results.push({ inputPath: src, outputPath: dest, newPath: dest, ok: true });
       } catch (e) {
-        results.push({ inputPath: src, ok: false, error: e.code === 'ENOENT' ? '原图不存在' : e.message });
+        // ENOENT keeps its context-specific message (the original is
+        // gone); anything else goes through localizeError so no raw
+        // Sharp / system English reaches the user.
+        results.push({ inputPath: src, ok: false, error: e.code === 'ENOENT' ? '原图不存在' : localizeError(e) });
       }
     }
     // Remove each output folder that is now empty (a run's dated folder).

@@ -198,13 +198,73 @@ export function clearItems() {
   state.selectedId = null
 }
 
+// ---------- queue dedupe ----------
+// Queue identity is the file path, but the same file can arrive spelled
+// differently: Windows paths are case-insensitive, and pickers / drag-drop
+// / super-panel entries mix `\` and `/` (and `D:` vs `d:`). The old check
+// was an exact string match on path, so `D:\Pics\a.png` and `d:/pics/a.png`
+// queued twice. Normalize slashes, case and trailing slashes for
+// comparison only — the stored path keeps its original spelling.
+// pendingAddKeys reserves keys for calls still awaiting inspectFiles, so
+// two overlapping addPaths calls (e.g. two super-panel entries fired at
+// once) cannot both pass the check before either pushes.
+export function normalizeQueuePath(p: string): string {
+  let s = String(p || '').replace(/\\/g, '/')
+  const unc = s.startsWith('//')
+  s = s.replace(/\/{2,}/g, '/')
+  if (unc) s = '/' + s
+  if (s.length > 1) s = s.replace(/\/$/, '')
+  return s.toLowerCase()
+}
+const pendingAddKeys = new Set<string>()
+
+// ---------- queue order ----------
+// The queue is kept in natural filename order (1, 2, 3 … 10, 11), not
+// lexicographic (1, 10, 11, 2 …). Files arrive in readdir / picker order,
+// which is lexicographic on Windows, so sort after every add.
+// localeCompare with numeric:true compares embedded numbers by value.
+// Name first (what the list shows), full path as a tiebreaker so two
+// same-named files from different folders stay in a stable order.
+export function compareNatural(a: { name?: string; path: string }, b: { name?: string; path: string }): number {
+  const an = a.name || a.path.split(/[\\/]/).pop() || a.path
+  const bn = b.name || b.path.split(/[\\/]/).pop() || b.path
+  const c = an.localeCompare(bn, undefined, { numeric: true, sensitivity: 'base' })
+  if (c !== 0) return c
+  return a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: 'base' })
+}
+
+export function sortQueueNatural() {
+  state.items.sort(compareNatural)
+}
+
 export async function addPaths(paths: string[]) {
   if (!paths || !paths.length) return
+  // Reserve the keys synchronously, before the first await: two calls
+  // that overlap in inspectFiles must not both admit the same file.
+  // Only paths not already queued (or already reserved) are inspected.
+  const queuedKeys = new Set(state.items.map((x) => normalizeQueuePath(x.path)))
+  const freshKeys = new Set<string>()
+  const freshPaths: string[] = []
+  for (const p of paths) {
+    const k = normalizeQueuePath(p)
+    if (queuedKeys.has(k) || pendingAddKeys.has(k) || freshKeys.has(k)) continue
+    freshKeys.add(k)
+    pendingAddKeys.add(k)
+    freshPaths.push(p)
+  }
+  if (!freshKeys.size) return
   showReadProgress(true, '读取图片中...')
   try {
-    const { items, errors } = await bridge().inspectFiles(paths)
+    const { items, errors } = await bridge().inspectFiles(freshPaths)
+    // Re-check against the live queue: another call may have pushed the
+    // same file while this one was inspecting (its key was reserved, so
+    // this is only a safety net for paths inspectFiles returns spelled
+    // differently from what was passed in).
+    const seen = new Set<string>(state.items.map((x) => normalizeQueuePath(x.path)))
     for (const it of items) {
-      if (state.items.some((x) => x.path === it.path)) continue
+      const k = normalizeQueuePath(it.path)
+      if (seen.has(k)) continue
+      seen.add(k)
       it.id = 'f' + (++idSeq)
       it.status = ''
       state.items.push(it)
@@ -216,16 +276,20 @@ export async function addPaths(paths: string[]) {
       // proxy, so the assignment notifies the template. The row may be
       // gone by the time the thumbnail resolves (user removed it) — skip.
       bridge().thumbnail(it.path, 128).then((t: string) => {
-        const row = state.items.find((x) => x.path === it.path)
+        const row = state.items.find((x) => normalizeQueuePath(x.path) === k)
         if (row) row.thumb = t
       }).catch(() => {})
     }
+    // Keep the queue in natural filename order (1, 2, 3 … 10, 11):
+    // readdir / picker order is lexicographic (1, 10, 11, 2 …).
+    sortQueueNatural()
     if (errors && errors.length) toast(`有 ${errors.length} 个文件无法读取，已跳过`)
     if (!state.selectedId && state.items.length) state.selectedId = state.items[0].id
   } catch (e: any) {
     toast('读取图片失败：' + e.message)
   } finally {
     showReadProgress(false)
+    for (const k of freshKeys) pendingAddKeys.delete(k)
   }
 }
 
@@ -826,7 +890,7 @@ export function initStore() {
     // Live entries: files picked in the super panel (or anywhere else)
     // while the plugin is already open arrive via onPluginEnter, which
     // the preload rebroadcasts as a window event — pick them up here.
-    // (addPaths dedupes by path, so a double delivery is harmless.)
+    // (addPaths dedupes by normalized path, so a double delivery is harmless.)
     window.addEventListener('imgbatch:enter', (e: any) => {
       const paths = (e as CustomEvent<string[]>).detail
       if (paths && paths.length) addPaths(paths)

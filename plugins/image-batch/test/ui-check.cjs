@@ -242,6 +242,20 @@ function parseRgba(s) {
     await page.locator('#clearBtn').click();
     await page.waitForTimeout(200);
 
+    // --- queue natural sort (user report 2026-12-11) ---
+    // Files arrive in readdir / picker (lexicographic) order — 1, 10, 11,
+    // 2 — but the queue must show natural order: 1, 2, 3 … 10, 11.
+    await navItems.nth(0).click();
+    await dropFiles(page, ['/tmp/1.png', '/tmp/10.png', '/tmp/11.png', '/tmp/2.png', '/tmp/3.png']);
+    await page.waitForTimeout(400);
+    const queueNames = await page.locator('.image-files-item').evaluateAll((rows) =>
+      rows.map((r) => (r.querySelector('.image-files-item-name > div:first-child') || {}).textContent || '').map((s) => s.trim()));
+    check('queue is in natural filename order (1, 2, 3, 10, 11)',
+      JSON.stringify(queueNames) === JSON.stringify(['1.png', '2.png', '3.png', '10.png', '11.png']),
+      `got ${JSON.stringify(queueNames)}`);
+    await page.locator('#clearBtn').click();
+    await page.waitForTimeout(200);
+
     // --- crop panel ---
     await navItems.nth(6).click();
     // rect fields are v-show hidden in ratio mode, so read textContent

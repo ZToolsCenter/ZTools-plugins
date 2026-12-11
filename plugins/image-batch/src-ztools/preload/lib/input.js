@@ -14,6 +14,7 @@
  */
 const fs = require('fs');
 const { extOf } = require('./formats');
+const { localizeError } = require('./errors');
 const { icoToPngBuffer, icoDimensions, bmpToPngBuffer } = require('./bmp-ico');
 
 async function readInputBuffer(filePath, sharp) {
@@ -61,7 +62,7 @@ async function inspectImage(filePath, sharp) {
   try {
     meta = await sharp(buf, { limitInputPixels: false }).metadata();
   } catch (e) {
-    throw new Error(`无法读取图片信息：${e.message || e}`);
+    throw new Error(`无法读取图片信息：${localizeError(e)}`);
   }
   if (!meta || !meta.width || !meta.height) throw new Error('无法读取图片信息：不是有效的图片文件');
   return {

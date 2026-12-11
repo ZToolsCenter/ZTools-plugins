@@ -120,6 +120,23 @@ async function delayRunOp(page, ms) {
       await page.evaluate(() => window.dispatchEvent(new CustomEvent('imgbatch:enter', { detail: ['/tmp/e.png'] })));
       await page.waitForTimeout(500);
       check('2.re-entering the same file does not duplicate (also ui-check)', (await page.locator('.image-files-item').count()) === 2);
+      // v1.0.34 dedupe: same file spelled differently must not queue twice.
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('imgbatch:enter', { detail: ['/TMP/E.PNG'] })));
+      await page.waitForTimeout(500);
+      check('2.case-variant re-entry does not duplicate', (await page.locator('.image-files-item').count()) === 2);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('imgbatch:enter', { detail: ['/tmp\\e.png'] })));
+      await page.waitForTimeout(500);
+      check('2.backslash-variant re-entry does not duplicate', (await page.locator('.image-files-item').count()) === 2);
+      // Two overlapping entries of a NEW file, fired synchronously before
+      // either inspect resolves, must admit it only once.
+      await page.evaluate(() => {
+        window.dispatchEvent(new CustomEvent('imgbatch:enter', { detail: ['/tmp/f.png'] }));
+        window.dispatchEvent(new CustomEvent('imgbatch:enter', { detail: ['/tmp/f.png'] }));
+      });
+      await page.waitForTimeout(500);
+      check('2.overlapping double entry adds the file once', (await page.locator('.image-files-item').count()) === 3);
+      await dropFiles(page, ['/tmp/g.png', '/tmp/g.png']);
+      check('2.same file twice in one drop adds one row', (await page.locator('.image-files-item').count()) === 4);
       await checkErrors('2.queue', errors);
       await page.close();
     }

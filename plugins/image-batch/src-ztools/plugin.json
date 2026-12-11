@@ -4,7 +4,7 @@
   "title": "图片批量处理",
   "description": "图片批量处理插件：压缩、格式转换、修改尺寸、添加水印、添加圆角、添加边框、补边留白、裁剪、旋转、翻转，以及合并为 PDF、图片和 GIF、手动裁剪。本地 Sharp 引擎，离线处理。",
   "author": "readerc",
-  "version": "1.0.33",
+  "version": "1.0.36",
   "main": "dist/index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",
@@ -57,5 +57,5 @@
   ],
   "homepage": "https://github.com/ReaderC",
   "license": "MIT",
-  "unpack": "@(runtime-packages/**/*.node|runtime-packages/**/*.dll)"
+  "unpack": "runtime-packages/**"
 }
