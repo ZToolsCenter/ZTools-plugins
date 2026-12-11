@@ -1,0 +1,18 @@
+{
+  "name": "apidebug",
+  "title": "POST",
+  "description": "类似 Apipost 的 HTTP 接口调试工具，支持 GET/POST/PUT/PATCH/DELETE 等方法、请求参数、请求头、多种 Body 格式与响应查看、请求历史。",
+  "version": "1.0.0",
+  "author": "flyjin",
+  "platform": ["win32", "darwin", "linux"],
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "apidebug",
+      "explain": "API 调试 - 发送 HTTP 请求并查看响应",
+      "cmds": ["apidebug", "api调试", "接口调试", "post调试", "http调试", "apipost"]
+    }
+  ]
+}

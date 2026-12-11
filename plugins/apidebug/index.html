@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>API 调试</title>
+  <link rel="stylesheet" href="index.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="toolbar">
+      <select id="method" class="method" title="请求方法">
+        <option>GET</option>
+        <option selected>POST</option>
+        <option>PUT</option>
+        <option>PATCH</option>
+        <option>DELETE</option>
+        <option>HEAD</option>
+        <option>OPTIONS</option>
+      </select>
+      <input id="url" class="url" placeholder="https://api.example.com/path" spellcheck="false" autocomplete="off" />
+      <button id="send" class="send">发送</button>
+      <button id="copyCurl" class="ghost" title="复制 cURL 命令">cURL</button>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-head">
+          <span>历史记录</span>
+          <button id="clearHistory" class="mini" title="清空历史">清空</button>
+        </div>
+        <ul id="history" class="history"></ul>
+      </aside>
+
+      <main class="main">
+        <section class="request card">
+          <div class="tabs">
+            <button class="tab active" data-tab="params">Params</button>
+            <button class="tab" data-tab="headers">Headers</button>
+            <button class="tab" data-tab="body">Body</button>
+            <label class="ssl">
+              <input type="checkbox" id="sslVerify" checked />
+              校验 SSL 证书
+            </label>
+          </div>
+
+          <div class="tab-panel" id="panel-params">
+            <div class="kv-head">
+              <span class="col-check"></span>
+              <span class="col-key">键</span>
+              <span class="col-value">值</span>
+              <span class="col-del"></span>
+            </div>
+            <div id="paramsRows" class="kv-rows"></div>
+            <button class="add-row" data-add="params">+ 添加参数</button>
+          </div>
+
+          <div class="tab-panel hidden" id="panel-headers">
+            <div class="kv-head">
+              <span class="col-check"></span>
+              <span class="col-key">键</span>
+              <span class="col-value">值</span>
+              <span class="col-del"></span>
+            </div>
+            <div id="headersRows" class="kv-rows"></div>
+            <button class="add-row" data-add="headers">+ 添加请求头</button>
+          </div>
+
+          <div class="tab-panel hidden" id="panel-body">
+            <div class="body-toolbar">
+              <select id="bodyType">
+                <option value="none">none</option>
+                <option value="json" selected>JSON</option>
+                <option value="text">Text</option>
+                <option value="xml">XML</option>
+                <option value="form">x-www-form-urlencoded</option>
+                <option value="multipart">form-data</option>
+              </select>
+            </div>
+            <div id="rawBodyWrap">
+              <textarea id="rawBody" class="raw-body" placeholder='{"key": "value"}' spellcheck="false"></textarea>
+            </div>
+            <div id="kvBodyWrap" class="hidden">
+              <div class="kv-head">
+                <span class="col-check"></span>
+                <span class="col-key">键</span>
+                <span class="col-value">值</span>
+                <span class="col-del"></span>
+              </div>
+              <div id="bodyRows" class="kv-rows"></div>
+              <button class="add-row" data-add="body">+ 添加字段</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="response card">
+          <div class="resp-head">
+            <div class="resp-meta">
+              <span id="respStatus" class="resp-status">—</span>
+              <span id="respMeta">尚未发送请求</span>
+            </div>
+            <div class="resp-tabs">
+              <button class="tab active" data-resp="body">Body</button>
+              <button class="tab" data-resp="headers">Headers</button>
+            </div>
+          </div>
+          <pre id="respBody" class="resp-body">在左侧填写请求信息，点击「发送」开始调试。</pre>
+          <pre id="respHeaders" class="resp-body hidden"></pre>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <script src="index.js"></script>
+</body>
+</html>
