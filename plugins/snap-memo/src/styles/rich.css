@@ -1,0 +1,391 @@
+/**
+ * 富文本样式（全局）：编辑区（RichEditor 的 .rich-editor）与列表展示（RichHtml 的 .sm-rich）
+ * 共用同一套结构类名与外观，两处只差容器与交互。
+ * 编辑区里的节点是脚本建出来的 DOM，不带 scoped 标记，所以正文相关样式必须放在全局。
+ * 颜色一律走主题变量；文字色 / 底色 / 代码着色各有一组调色板变量（明暗两套，见下方）。
+ */
+
+/* ---- 调色板 ---- */
+:root {
+  /* 文字色 span.tc-* */
+  --tc-red: #c9403a;
+  --tc-orange: #c26a0a;
+  --tc-green: #26875a;
+  --tc-blue: #2b62d9;
+  --tc-purple: #7742d3;
+  --tc-gray: #667085;
+  /* 底色 span.hl-*（半透明，暗色下叠在深底上仍然可读） */
+  --hl-yellow: rgba(250, 204, 21, 0.38);
+  --hl-green: rgba(74, 222, 128, 0.3);
+  --hl-blue: rgba(96, 165, 250, 0.3);
+  --hl-pink: rgba(244, 114, 182, 0.3);
+  --hl-orange: rgba(251, 146, 60, 0.32);
+  --hl-purple: rgba(192, 132, 252, 0.3);
+  --hl-gray: rgba(148, 163, 184, 0.32);
+  /* 底色实色版本（--hl-*-solid）：仅供调色板浮窗的色块预览用，保证观感不被面板底色稀释；
+     正文底纹仍用上面的半透明变量。dark 主题不覆盖（各 hue 单独给出，见 --hl-*-dark-solid）。 */
+  --hl-yellow-solid: #facc15;
+  --hl-green-solid: #4ade80;
+  --hl-blue-solid: #60a5fa;
+  --hl-pink-solid: #f472b6;
+  --hl-orange-solid: #fb923c;
+  --hl-purple-solid: #c084fc;
+  --hl-gray-solid: #94a3b8;
+  /* 代码着色 */
+  --tok-kw: #7742d3;
+  --tok-str: #a24f0c;
+  --tok-num: #0c6e86;
+}
+
+[data-theme='dark'] {
+  --tc-red: #ff8580;
+  --tc-orange: #f0a75c;
+  --tc-green: #6fd39a;
+  --tc-blue: #8ab8ff;
+  --tc-purple: #c8a2ff;
+  --tc-gray: #a3abbb;
+  /* 暗色下的底色实色版本：比 light 略提亮，浮窗色块在深色面板上观感一致 */
+  --hl-yellow-solid: #fde047;
+  --hl-green-solid: #86efac;
+  --hl-blue-solid: #93c5fd;
+  --hl-pink-solid: #f9a8d4;
+  --hl-orange-solid: #fdba74;
+  --hl-purple-solid: #d8b4fe;
+  --hl-gray-solid: #cbd5e1;
+  --tok-kw: #c8a2ff;
+  --tok-str: #e6b877;
+  --tok-num: #84cfe2;
+}
+
+/* ---- 正文容器：编辑区与展示区共用 ---- */
+.sm-rich,
+.rich-editor {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: var(--sm-font-s);
+  line-height: 1.55;
+  color: var(--sm-text);
+}
+
+/* 段落之间不留间距：没有用到富文本格式时，观感与原来的纯文本逐行一致 */
+.sm-rich p,
+.rich-editor p {
+  min-height: 1.55em;
+}
+
+/* 结构块之间留一点呼吸；与相邻段落的衔接靠块自身的边框/缩进区分 */
+.sm-rich :is(h1, h2, h3, h4, ul, ol, blockquote, .code-block, table, hr),
+.rich-editor :is(h1, h2, h3, h4, ul, ol, blockquote, .code-block, table, hr) {
+  margin: 6px 0;
+}
+
+.sm-rich :is(h1, h2, h3, h4),
+.rich-editor :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.sm-rich h1,
+.rich-editor h1 {
+  font-size: 1.4em;
+}
+
+.sm-rich h2,
+.rich-editor h2 {
+  font-size: 1.22em;
+}
+
+.sm-rich h3,
+.rich-editor h3 {
+  font-size: 1.08em;
+}
+
+.sm-rich ul,
+.sm-rich ol,
+.rich-editor ul,
+.rich-editor ol {
+  padding-left: 1.6em;
+}
+
+.sm-rich ul,
+.rich-editor ul {
+  list-style: disc;
+}
+
+.sm-rich ol,
+.rich-editor ol {
+  list-style: decimal;
+}
+
+/* 嵌套无序列表换一层符号 */
+.sm-rich ul ul,
+.rich-editor ul ul {
+  list-style: circle;
+}
+
+.sm-rich blockquote,
+.rich-editor blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--sm-border-strong);
+  color: var(--sm-text-2);
+}
+
+.sm-rich hr,
+.rich-editor hr {
+  border: none;
+  border-top: 1px solid var(--sm-border-strong);
+}
+
+/* 行内代码：等宽 + 浅底细边（展示区里它是可点击的 chip，样式见 CodeChip.vue） */
+.sm-rich code:not(.code-chip),
+.rich-editor code {
+  font-family: var(--sm-font-mono);
+  font-size: 0.92em;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--sm-surface-2);
+  border: 1px solid var(--sm-border);
+}
+
+.sm-rich a,
+.rich-editor a {
+  color: var(--sm-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* 手动设为快捷复制的文本保留正文比例与字体，仅用淡色虚线下划线标记；不套代码片的等宽字形。 */
+.sm-rich .sm-quick-copy {
+  font-family: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  font-style: inherit;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  text-decoration: underline;
+  text-decoration-style: dashed;
+  text-decoration-color: color-mix(in srgb, var(--sm-accent) 45%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: copy;
+}
+
+.sm-rich .sm-quick-copy:hover,
+.sm-rich .sm-quick-copy:focus-visible {
+  background: var(--sm-hover);
+  outline: none;
+}
+
+/* 文字色 / 底色 */
+.tc-red {
+  color: var(--tc-red);
+}
+.tc-orange {
+  color: var(--tc-orange);
+}
+.tc-green {
+  color: var(--tc-green);
+}
+.tc-blue {
+  color: var(--tc-blue);
+}
+.tc-purple {
+  color: var(--tc-purple);
+}
+.tc-gray {
+  color: var(--tc-gray);
+}
+.hl-yellow {
+  background: var(--hl-yellow);
+}
+.hl-green {
+  background: var(--hl-green);
+}
+.hl-blue {
+  background: var(--hl-blue);
+}
+.hl-pink {
+  background: var(--hl-pink);
+}
+.hl-orange {
+  background: var(--hl-orange);
+}
+.hl-purple {
+  background: var(--hl-purple);
+}
+.hl-gray {
+  background: var(--hl-gray);
+}
+.sm-rich span[class*='hl-'],
+.rich-editor span[class*='hl-'] {
+  border-radius: 3px;
+  padding: 1px 0;
+}
+
+/* 表格 */
+.sm-rich table,
+.rich-editor table {
+  border-collapse: collapse;
+  max-width: 100%;
+  display: block;
+  overflow-x: auto;
+  font-size: 0.95em;
+}
+
+.sm-rich :is(th, td),
+.rich-editor :is(th, td) {
+  min-width: 72px;
+  padding: 3px 8px;
+  border: 1px solid var(--sm-border);
+  text-align: left;
+  vertical-align: top;
+  white-space: pre-wrap;
+}
+
+.sm-rich th,
+.rich-editor th {
+  background: var(--sm-surface-2);
+  font-weight: 600;
+}
+
+/* ---- 代码块：外壳 + 工具栏 + 正文（编辑区部件与展示区同一套类名） ---- */
+.code-block {
+  border: 1px solid var(--sm-border);
+  border-radius: var(--sm-radius-s);
+  background: var(--sm-surface-2);
+  overflow: hidden;
+}
+
+.code-block__bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--sm-border);
+  background: var(--sm-surface);
+  font-size: var(--sm-font-xs);
+  line-height: 18px;
+  color: var(--sm-text-3);
+}
+
+.code-block__lang,
+.code-block__lang-label {
+  font: inherit;
+  color: inherit;
+}
+
+.code-block__lang {
+  max-width: 120px;
+  padding: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.code-block__lang:hover {
+  background: var(--sm-hover);
+  color: var(--sm-text);
+}
+
+.code-block__lang:focus-visible {
+  outline: none;
+  color: var(--sm-accent-text);
+}
+
+.code-block__spacer {
+  flex: 1;
+}
+
+.code-block__btn {
+  flex: none;
+  font: inherit;
+  padding: 0 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sm-text-3);
+  cursor: pointer;
+  transition:
+    background var(--sm-dur-fast) var(--sm-ease-out),
+    color var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.code-block__btn:hover,
+.code-block__btn:focus-visible {
+  background: var(--sm-hover);
+  color: var(--sm-text);
+  outline: none;
+}
+
+.code-block__btn[data-code-action='delete']:hover {
+  color: var(--sm-danger);
+}
+
+.code-block__pre {
+  margin: 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-family: var(--sm-font-mono);
+  font-size: var(--sm-font-xs);
+  line-height: 1.55;
+  white-space: pre;
+  word-break: normal;
+  tab-size: 2;
+  color: var(--sm-text);
+}
+
+/* 代码块「编辑代码」态：正文成为独立编辑区 */
+.code-block.editing {
+  border-color: var(--sm-accent);
+}
+
+.code-block.editing .code-block__pre {
+  background: var(--sm-surface);
+  cursor: text;
+}
+
+.tok-kw {
+  color: var(--tok-kw);
+}
+.tok-str {
+  color: var(--tok-str);
+}
+.tok-num {
+  color: var(--tok-num);
+}
+.tok-com {
+  color: var(--sm-text-3);
+  font-style: italic;
+}
+
+/* 编辑区的行内图片：限高等比、与文字同行；像素缺失时占位框提示 */
+.rich-editor .rich-img {
+  display: inline-block;
+  vertical-align: text-bottom;
+  max-height: 96px;
+  max-width: 100%;
+  margin: 0 2px;
+  border: 1px solid var(--sm-border);
+  border-radius: 5px;
+  cursor: default;
+  user-select: all; /* 整体选中，退格一次删除 */
+}
+
+.rich-editor .rich-img.missing {
+  width: 64px;
+  height: 40px;
+  background: var(--sm-surface-2);
+  border: 1px dashed var(--sm-border-strong);
+}
+
+/* 敏感标记（span.sm-secret）：正文里照常可读可编辑，用淡红底 + 虚线下划线标出来；
+   列表与预览里的遮罩展示由 SecretSpan 组件负责，这里只管编辑区。 */
+.rich-editor .sm-secret {
+  background: color-mix(in srgb, var(--sm-danger) 13%, transparent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--sm-danger) 55%, transparent);
+  border-radius: 3px;
+  padding: 0 4px;
+}

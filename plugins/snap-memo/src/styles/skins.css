@@ -1,0 +1,350 @@
+/**
+ * 界面皮肤：同一套结构，四种配色与材质（默认石墨即 theme.css 的 :root）。
+ *
+ * 契约：
+ * 1. 皮肤只改「表面色 / 边框粗细与线型 / 圆角 / 阴影 / 选中态着色比例」，
+ *    **不改字体、字号、字重、行高，也不改强调色**——强调色一律来自宿主注入的
+ *    `--plugin-primary-color`（theme.css 的 :root 已把它派生成 --sm-accent-*），
+ *    字体由 core/fonts.ts 下载的 Maple Mono + 阿里巴巴普惠体统一承担。
+ *    所以换皮肤是「换纸、换笔、换压印」，不是换排版。
+ * 2. 每个皮肤写两块：亮色 `[data-skin='x']` 与暗色 `[data-skin='x'][data-theme='dark']`。
+ *    暗色块特异性更高，两处都列的令牌在暗色下以暗色块为准；暗色块必须覆盖亮色块里
+ *    所有与明暗相关的取值（漏掉的会继承亮色值，在深底上必然不可读）。
+ * 3. 结构类覆写一律以 `html[data-skin='x']` 开头：组件样式是 scoped（带 [data-v-*]），
+ *    特异性 0,2,0，全局规则要压过它必须到 0,2,1 以上。
+ * 4. 选中态是「整圈描边 + 底色（+ 可选阴影）」，不再有单侧卡签：
+ *    单边高亮在圆角处会被裁成断头，也读不出「整条被选中」。底色与描边都用
+ *    color-mix 掺入 --sm-accent，各皮肤只调掺入比例（越安静的皮肤掺得越少）。
+ *
+ * 四套皮肤：
+ *   wabi   侘寂     —— 暖纸底 + 发丝线 + 2px 圆角 + 几乎无阴影，选中只提亮一档纸色。
+ *   retro  复古     —— 奶油纸 + 棕褐 2px 边框，印刷品的年代感。
+ *   brutal 野兽派   —— 纯黑 2px 边框 + 零圆角 + 零模糊硬阴影。
+ *   sketch 铅笔手绘 —— 速写本纸色 + 浅铅笔辅助线 + 硬偏移阴影，选中的那条用重笔描出来。
+ */
+
+/* ============================== 侘寂 wabi ============================== */
+
+[data-skin='wabi'] {
+  --sm-bg: #f2ede4;
+  --sm-surface: #f7f3ec;
+  --sm-surface-2: #ece5d8;
+  --sm-border: #ddd5c7;
+  --sm-border-strong: #c6bba7;
+  --sm-text: #3a3a3a;
+  --sm-text-2: #6b6459;
+  --sm-text-3: #8b8377;
+  --sm-hover: #efe9dd;
+
+  /* 掺入比例很低：侘寂的选中是「这张纸被挪亮了一档」，不是被标记成一块色 */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 6%, #fdfaf3);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 42%, #b3a690);
+  /* 侘寂允许的最大阴影：一条 1px 的接触影，把选中的那张纸从纸堆里抬起来 */
+  --sm-select-shadow: 0 1px 2px rgba(58, 58, 58, 0.06);
+
+  --sm-danger: #a4483c;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #5f7350;
+  --sm-warning-bg: #f1e7d1;
+  --sm-warning-text: #7a6134;
+  --sm-mask: rgba(58, 58, 58, 0.34);
+  --sm-highlight: rgba(139, 111, 78, 0.26);
+
+  --sm-radius-xs: 2px;
+  --sm-radius-s: 2px;
+  --sm-radius-m: 2px;
+  --sm-radius-l: 2px;
+  --sm-shadow-1: 0 1px 2px rgba(58, 58, 58, 0.04);
+  --sm-shadow-2: 0 2px 14px rgba(58, 58, 58, 0.1);
+
+  --sm-card-border-w: 1px;
+  --sm-card-shadow: none;
+  --sm-card-shadow-hover: none;
+  --sm-control-border-w: 1px;
+
+  --sm-chip-active-bg: #f7f3ec;
+  --sm-chip-active-border: color-mix(in srgb, var(--sm-accent) 30%, #d3c9b8);
+  --sm-chip-active-shadow: none;
+}
+
+[data-skin='wabi'][data-theme='dark'] {
+  --sm-bg: #1c1a17;
+  --sm-surface: #232019;
+  --sm-surface-2: #2b2721;
+  --sm-border: #3a352c;
+  --sm-border-strong: #4e4739;
+  --sm-text: #e8e2d6;
+  --sm-text-2: #b3aa99;
+  --sm-text-3: #8f8577;
+  --sm-hover: #2a261f;
+
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 12%, #2e2922);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 48%, #6d6353);
+  --sm-select-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+
+  --sm-danger: #cf8074;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #9ab48a;
+  --sm-warning-bg: #332c1f;
+  --sm-warning-text: #d3b98a;
+  --sm-mask: rgba(0, 0, 0, 0.5);
+  --sm-highlight: rgba(181, 167, 140, 0.22);
+  --sm-shadow-2: 0 2px 16px rgba(0, 0, 0, 0.45);
+
+  --sm-chip-active-bg: #2b2721;
+  --sm-chip-active-border: color-mix(in srgb, var(--sm-accent) 34%, #4e4739);
+}
+
+/* ============================== 复古 retro ============================== */
+
+[data-skin='retro'] {
+  --sm-bg: #f5e6d3;
+  --sm-surface: #faf0e2;
+  --sm-surface-2: #efdcc3;
+  --sm-border: #d8bd9c;
+  --sm-border-strong: #bd9c73;
+  --sm-text: #3f2a17;
+  --sm-text-2: #7a5c3e;
+  --sm-text-3: #96795a;
+  --sm-hover: #f2e0c9;
+
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 6%, #fdf7ec);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 58%, #b08a5f);
+  --sm-select-shadow: none;
+
+  --sm-danger: #c94c4c;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #2e4a3f;
+  --sm-warning-bg: #f8e8c9;
+  --sm-warning-text: #816904;
+  --sm-mask: rgba(63, 42, 23, 0.44);
+  --sm-highlight: rgba(201, 76, 76, 0.2);
+
+  --sm-radius-xs: 3px;
+  --sm-radius-s: 4px;
+  --sm-radius-m: 4px;
+  --sm-radius-l: 6px;
+  --sm-shadow-1: 0 1px 2px rgba(90, 60, 30, 0.08);
+  --sm-shadow-2: 0 3px 14px rgba(90, 60, 30, 0.16);
+
+  --sm-card-border-w: 2px;
+  --sm-card-shadow: none;
+  --sm-card-shadow-hover: none;
+  --sm-control-border-w: 2px;
+
+  --sm-chip-active-bg: #faf0e2;
+  --sm-chip-active-border: color-mix(in srgb, var(--sm-accent) 45%, #b98a5c);
+  --sm-chip-active-shadow: inset 0 -2px 0 var(--sm-accent);
+}
+
+[data-skin='retro'][data-theme='dark'] {
+  --sm-bg: #241a12;
+  --sm-surface: #2d2117;
+  --sm-surface-2: #37291c;
+  --sm-border: #55402a;
+  --sm-border-strong: #745837;
+  --sm-text: #f2e4cf;
+  --sm-text-2: #c9b294;
+  --sm-text-3: #a08a6d;
+  --sm-hover: #33261a;
+
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 14%, #3a2b1c);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 56%, #745837);
+
+  --sm-danger: #d97070;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #8fb0a1;
+  --sm-warning-bg: #3a2f1c;
+  --sm-warning-text: #d9b36a;
+  --sm-mask: rgba(0, 0, 0, 0.55);
+  --sm-highlight: rgba(201, 76, 76, 0.26);
+  --sm-shadow-2: 0 3px 16px rgba(0, 0, 0, 0.5);
+
+  --sm-chip-active-bg: #33261a;
+  --sm-chip-active-border: color-mix(in srgb, var(--sm-accent) 50%, #745837);
+}
+
+/* ============================== 野兽派 brutal ============================== */
+
+[data-skin='brutal'] {
+  --sm-bg: #f4f4f4;
+  --sm-surface: #ffffff;
+  --sm-surface-2: #ededed;
+  --sm-border: #000000;
+  --sm-border-strong: #000000;
+  --sm-text: #000000;
+  --sm-text-2: #2b2b2b;
+  --sm-text-3: #575757;
+  --sm-hover: #eaeaea;
+
+  /* 选中 = 掺了强调色的实底 + 纯黑描边 + 强调色硬阴影：整条被「按」在纸面上 */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 18%, #ffffff);
+  --sm-select-border: #000000;
+  --sm-select-shadow: 4px 4px 0 var(--sm-accent);
+
+  --sm-danger: #d92b2b;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #00a86b;
+  --sm-warning-bg: #fff3cc;
+  --sm-warning-text: #7a5b00;
+  --sm-mask: rgba(0, 0, 0, 0.5);
+  --sm-highlight: #ffec27;
+
+  --sm-radius-xs: 0;
+  --sm-radius-s: 0;
+  --sm-radius-m: 0;
+  --sm-radius-l: 0;
+  --sm-shadow-1: 2px 2px 0 #000000;
+  --sm-shadow-2: 4px 4px 0 #000000;
+
+  --sm-card-border-w: 2px;
+  --sm-card-shadow: 2px 2px 0 #000000;
+  --sm-card-shadow-hover: 3px 3px 0 #000000;
+  --sm-control-border-w: 2px;
+
+  --sm-chip-active-bg: color-mix(in srgb, var(--sm-accent) 18%, #ffffff);
+  --sm-chip-active-border: #000000;
+  --sm-chip-active-shadow: none;
+}
+
+[data-skin='brutal'][data-theme='dark'] {
+  --sm-bg: #121212;
+  --sm-surface: #1c1c1c;
+  --sm-surface-2: #262626;
+  --sm-border: #f5f5f5;
+  --sm-border-strong: #ffffff;
+  --sm-text: #f5f5f5;
+  --sm-text-2: #cfcfcf;
+  --sm-text-3: #9a9a9a;
+  --sm-hover: #2a2a2a;
+
+  /* 深色下描边反转为白，强调色只落在硬阴影上（深底掺色会让正文读不出来） */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 16%, #262626);
+  --sm-select-border: #f5f5f5;
+  --sm-select-shadow: 3px 3px 0 var(--sm-accent);
+
+  --sm-danger: #ff5d5d;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #38d99a;
+  --sm-warning-bg: #3a2f10;
+  --sm-warning-text: #ffec27;
+  --sm-mask: rgba(0, 0, 0, 0.62);
+  --sm-highlight: rgba(255, 236, 39, 0.26);
+
+  --sm-shadow-1: 2px 2px 0 #ffffff;
+  --sm-shadow-2: 4px 4px 0 #ffffff;
+  --sm-card-shadow: 2px 2px 0 #ffffff;
+  --sm-card-shadow-hover: 3px 3px 0 #ffffff;
+
+  --sm-chip-active-bg: color-mix(in srgb, var(--sm-accent) 16%, #262626);
+  --sm-chip-active-border: #f5f5f5;
+}
+
+/* ============================== 铅笔手绘 sketch ============================== */
+
+[data-skin='sketch'] {
+  --sm-bg: #f5f0e8;
+  --sm-surface: #f5f0e8;
+  --sm-surface-2: #ebe4d6;
+  /* 常态是浅铅笔线（像草稿里的辅助线），描重了的那条才是当前条目 */
+  --sm-border: #b6ad9e;
+  --sm-border-strong: #2c2c2c;
+  --sm-text: #2c2c2c;
+  --sm-text-2: #5b554b;
+  --sm-text-3: #857e72;
+  --sm-hover: #efe8db;
+
+  /* 选中那条用重笔（实心铅笔色）描边，强调色落在偏移阴影上，像彩色铅笔蹭出来的影 */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 7%, #fbf6ec);
+  --sm-select-border: #2c2c2c;
+  --sm-select-shadow: 4px 4px 0 color-mix(in srgb, var(--sm-accent) 32%, rgba(44, 44, 44, 0.18));
+
+  --sm-danger: #e74c3c;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #27ae60;
+  --sm-warning-bg: #fdf0d5;
+  --sm-warning-text: #a1741a;
+  --sm-mask: rgba(44, 44, 44, 0.4);
+  --sm-highlight: rgba(243, 156, 18, 0.36);
+
+  --sm-radius-xs: 2px;
+  --sm-radius-s: 2px;
+  --sm-radius-m: 2px;
+  --sm-radius-l: 3px;
+  --sm-shadow-1: 2px 2px 0 rgba(44, 44, 44, 0.12);
+  --sm-shadow-2: 5px 5px 0 rgba(44, 44, 44, 0.18);
+
+  --sm-card-border-w: 2px;
+  --sm-card-shadow: 2px 2px 0 rgba(44, 44, 44, 0.13);
+  --sm-card-shadow-hover: 4px 4px 0 rgba(44, 44, 44, 0.16);
+  --sm-control-border-w: 2px;
+
+  --sm-chip-active-bg: #f5f0e8;
+  --sm-chip-active-border: #2c2c2c;
+  --sm-chip-active-shadow: 2px 2px 0 color-mix(in srgb, var(--sm-accent) 30%, rgba(44, 44, 44, 0.14));
+}
+
+[data-skin='sketch'][data-theme='dark'] {
+  --sm-bg: #201e1b;
+  --sm-surface: #272420;
+  --sm-surface-2: #302c27;
+  --sm-border: #5c574d;
+  --sm-border-strong: #b6ad9e;
+  --sm-text: #ece6da;
+  --sm-text-2: #b6ae9f;
+  --sm-text-3: #8f887b;
+  --sm-hover: #2d2925;
+
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 14%, #332e28);
+  --sm-select-border: #ece6da;
+  --sm-select-shadow: 4px 4px 0 color-mix(in srgb, var(--sm-accent) 26%, rgba(0, 0, 0, 0.42));
+
+  --sm-danger: #f07361;
+  --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
+  --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 82%, #0a0f1e);
+  --sm-success: #4fc98a;
+  --sm-warning-bg: #3a3223;
+  --sm-warning-text: #e0bb6f;
+  --sm-mask: rgba(0, 0, 0, 0.55);
+  --sm-highlight: rgba(243, 156, 18, 0.3);
+
+  --sm-chip-active-bg: #2d2925;
+  --sm-chip-active-border: #b6ad9e;
+  --sm-chip-active-shadow: 2px 2px 0 color-mix(in srgb, var(--sm-accent) 24%, rgba(0, 0, 0, 0.5));
+
+  --sm-shadow-1: 2px 2px 0 rgba(0, 0, 0, 0.35);
+  --sm-shadow-2: 5px 5px 0 rgba(0, 0, 0, 0.45);
+  --sm-card-shadow: 2px 2px 0 rgba(0, 0, 0, 0.35);
+  --sm-card-shadow-hover: 4px 4px 0 rgba(0, 0, 0, 0.42);
+}
+
+/* ============================== 结构类覆写 ============================== */
+
+/* 野兽派：按下时位移量等于阴影偏移、阴影归零（物理压平）；只动按钮自身的 box-shadow */
+html[data-skin='brutal'] .sm-btn {
+  box-shadow: 2px 2px 0 var(--sm-border-strong);
+}
+
+html[data-skin='brutal'] .sm-btn:hover {
+  box-shadow: 3px 3px 0 var(--sm-border-strong);
+}
+
+html[data-skin='brutal'] .sm-btn:active {
+  box-shadow: none;
+  transform: translate(2px, 2px);
+}
+
+/* 手绘：按钮用虚线铅笔边，卡片用实线（对应「按钮虚线、卡片实线」的手绘惯例） */
+html[data-skin='sketch'] .sm-btn,
+html[data-skin='sketch'] .sm-input,
+html[data-skin='sketch'] .sm-textarea,
+html[data-skin='sketch'] .sm-seg {
+  border-style: dashed;
+}
