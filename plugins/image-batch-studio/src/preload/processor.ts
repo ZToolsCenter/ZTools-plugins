@@ -25,13 +25,12 @@ import {
   maxProcessSourcePixels
 } from "./processing-limits";
 import { sharp } from "./sharp-runtime";
-import { prepareCompatibleImageInput } from "./heic-bridge";
+import { prepareCompatibleImageInput } from "./image-compat-bridge";
 import { decideCompressionFallback, hasPrivateMetadata } from "./compression-fallback";
-
-const imageExtensions = new Set(["jpg", "jpeg", "png", "webp", "avif", "heif", "heic", "tif", "tiff", "gif"]);
+import { extensionWithoutDot, isDngExtension, isSupportedImageExtension } from "../shared/formats";
 
 function isSupportedImage(filePath: string): boolean {
-  return imageExtensions.has(path.extname(filePath).slice(1).toLowerCase());
+  return isSupportedImageExtension(filePath);
 }
 
 async function ensureDirectory(directory: string) {
@@ -101,8 +100,8 @@ function safeSvgColor(value: string | undefined, fallback = "#ffffff"): string {
 }
 
 function formatFromPath(filePath: string): ImageFormat {
-  const ext = path.extname(filePath).slice(1).toLowerCase();
-  if (ext === "jpg") return "jpeg";
+  const ext = extensionWithoutDot(filePath);
+  if (ext === "jpg" || ext === "dng") return "jpeg";
   if (ext === "tif") return "tiff";
   if (ext === "heic") return "heif";
   if (ext === "jpeg" || ext === "png" || ext === "webp" || ext === "avif" || ext === "heif" || ext === "tiff" || ext === "gif") {
@@ -134,8 +133,9 @@ function isCompressionFallbackEligible(
       settings.watermark?.enabled
   );
 
+  const isNativeSharpInput = !isDngExtension(inputPath);
   const inputExtFormat = formatFromPath(inputPath);
-  const isSameFormat = format === inputExtFormat;
+  const isSameFormat = isNativeSharpInput && format === inputExtFormat;
 
   return Boolean(settings.compression && !hasContentTransform && isSameFormat);
 }

@@ -10,17 +10,26 @@ import type {
 } from "../shared/types";
 import { imageDataUrlToBuffer } from "./data-url";
 import { createGif, mergeImages, mergePdfs, processImages } from "./processor";
-import { discoverFiles, isBrowserRenderableImage, isImagePath } from "./file-discovery";
+import { discoverFiles, type DiscoveredFiles, isBrowserRenderableImage, isImagePath } from "./file-discovery";
 import { hostCompatibility } from "../shared/host-compatibility";
 import { requestZToolsScreenCapture } from "../shared/ztools-screen-capture";
+import { SUPPORTED_IMPORT_EXTENSIONS, WATERMARK_IMAGE_EXTENSIONS } from "../shared/formats";
 import { createFileDragGrantStore } from "./file-drag-grants";
-import { prepareCompatibleImageInput } from "./heic-bridge";
+import {
+  buildFileCacheKey,
+  dedupeInFlight,
+  ensurePrivateDir,
+  fileExistsNonEmpty,
+  setCompatCacheRoot,
+  writeAtomicFile
+} from "./compat-cache";
+import { disposeDngWorker } from "./dng-bridge";
+import { prepareCompatibleImageInput } from "./image-compat-bridge";
 import {
   installSharpRuntime,
   sharp,
   sharpRuntimeStatus
 } from "./sharp-runtime";
-import crypto from "node:crypto";
 
 declare global {
   interface Window {
@@ -36,6 +45,9 @@ const initialHostCompatibility = hostCompatibility(window.ztools);
 const tempRoot = initialHostCompatibility.supported
   ? path.join(getZToolsPath("temp"), "image-batch-studio")
   : "";
+if (tempRoot) {
+  setCompatCacheRoot(tempRoot);
+}
 const dragGrants = createFileDragGrantStore();
 
 function getZToolsPath(name: string): string {
@@ -69,7 +81,7 @@ async function captureScreenToFile(): Promise<{ paths: string[]; bounds?: unknow
   return { paths: await imagePayloadToFile(capture.image), bounds: capture.bounds };
 }
 
-async function resolveLaunchFiles(action: any): Promise<SourceFile[]> {
+async function resolveLaunchFiles(action: any): Promise<DiscoveredFiles> {
   const directPaths = payloadPaths(action?.payload);
   const imagePaths = action?.type === "img" ? await imagePayloadToFile(action?.payload) : [];
   if (directPaths.length > 0 || imagePaths.length > 0) await ensureSharpRuntime();
@@ -83,33 +95,38 @@ async function getPreviewUrl(filePath: string): Promise<string> {
   if (isBrowserRenderableImage(filePath)) {
     return pathToFileURL(filePath).toString();
   }
-  const cached = previewCache.get(filePath);
-  if (cached) return cached;
 
   try {
+    const stat = await fs.stat(filePath);
+    const cacheKey = buildFileCacheKey(filePath, stat);
+    const cached = previewCache.get(cacheKey);
+    if (cached) return cached;
+
     const previewDir = path.join(tempRoot, "previews");
-    await fs.mkdir(previewDir, { recursive: true });
-    const hash = crypto.createHash("md5").update(filePath).digest("hex");
-    const previewFilePath = path.join(previewDir, `${hash}.jpg`);
+    const previewFilePath = path.join(previewDir, `${cacheKey}.jpg`);
 
-    try {
-      await fs.access(previewFilePath);
-    } catch {
+    const resolvedPath = await dedupeInFlight(`preview:${previewFilePath}`, async () => {
+      await ensurePrivateDir(previewDir);
+      if (await fileExistsNonEmpty(previewFilePath)) {
+        return previewFilePath;
+      }
       const { effectivePath } = await prepareCompatibleImageInput(filePath);
-      await sharp(effectivePath)
-        .rotate()
-        .resize({
-          width: 1600,
-          height: 1600,
-          fit: "inside",
-          withoutEnlargement: true
-        })
-        .jpeg({ quality: 80 })
-        .toFile(previewFilePath);
-    }
+      return writeAtomicFile(previewFilePath, async (tmpPath) => {
+        await sharp(effectivePath)
+          .rotate()
+          .resize({
+            width: 1600,
+            height: 1600,
+            fit: "inside",
+            withoutEnlargement: true
+          })
+          .jpeg({ quality: 80 })
+          .toFile(tmpPath);
+      });
+    });
 
-    const url = pathToFileURL(previewFilePath).toString();
-    previewCache.set(filePath, url);
+    const url = pathToFileURL(resolvedPath).toString();
+    previewCache.set(cacheKey, url);
     return url;
   } catch (error) {
     console.error("生成预览图失败:", error);
@@ -117,8 +134,8 @@ async function getPreviewUrl(filePath: string): Promise<string> {
   }
 }
 
-async function attachPreviewUrls(files: SourceFile[]): Promise<SourceFile[]> {
-  return Promise.all(
+async function attachPreviewUrls(files: DiscoveredFiles): Promise<DiscoveredFiles> {
+  const withPreviews = (await Promise.all(
     files.map(async (file) => {
       if (file.type === "image") {
         return {
@@ -128,7 +145,17 @@ async function attachPreviewUrls(files: SourceFile[]): Promise<SourceFile[]> {
       }
       return file;
     })
-  );
+  )) as DiscoveredFiles;
+  if (files.truncated) {
+    Object.defineProperty(withPreviews, "truncated", { value: true, enumerable: false });
+  }
+  if (files.skippedCount && files.skippedCount > 0) {
+    Object.defineProperty(withPreviews, "skippedCount", {
+      value: files.skippedCount,
+      enumerable: false
+    });
+  }
+  return withPreviews;
 }
 
 function dispatchRuntimeProgress(progress: SharpRuntimeProgress) {
@@ -151,7 +178,7 @@ async function ensureSharpRuntime() {
 
 async function notifyEnter(action: any) {
   const files = await resolveLaunchFiles(action);
-  if (files.length > 0) {
+  if (files.length > 0 || (files.skippedCount ?? 0) > 0) {
     window.dispatchEvent(new CustomEvent("image-batch-enter", { detail: { files, action } }));
   }
 }
@@ -215,7 +242,7 @@ const services = {
     const paths = window.ztools.showOpenDialog({
       properties: ["openFile", "multiSelections"],
       filters: [
-        { name: "Images and PDFs", extensions: ["jpg", "jpeg", "png", "webp", "avif", "heif", "heic", "tiff", "gif", "pdf"] }
+        { name: "Images and PDFs", extensions: [...SUPPORTED_IMPORT_EXTENSIONS] }
       ]
     });
     if (!paths?.length) return [];
@@ -248,7 +275,7 @@ const services = {
   async chooseWatermarkImage() {
     const paths = window.ztools.showOpenDialog({
       properties: ["openFile"],
-      filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp", "avif", "heif", "heic", "tiff"] }]
+      filters: [{ name: "Images", extensions: [...WATERMARK_IMAGE_EXTENSIONS] }]
     });
     const imagePath = paths?.[0];
     if (!imagePath) return undefined;
@@ -315,6 +342,8 @@ if (initialHostCompatibility.supported && window.ztools?.onPluginOut) {
   window.ztools.onPluginOut(async (isKill: boolean) => {
     if (!isKill) return;
     dragGrants.clear();
+    previewCache.clear();
+    await disposeDngWorker();
     await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
   });
 }

@@ -1,11 +1,15 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { SourceFile } from "../shared/types";
+import {
+  isBrowserRenderableImageExtension,
+  isDngExtension,
+  isPdfExtension,
+  isSupportedImageExtension
+} from "../shared/formats";
 import { sharp } from "./sharp-runtime";
-import { prepareCompatibleImageInput } from "./heic-bridge";
+import { prepareCompatibleImageInput } from "./image-compat-bridge";
 
-const imageExtensions = new Set([".jpg", ".jpeg", ".png", ".webp", ".avif", ".heif", ".heic", ".tif", ".tiff", ".gif"]);
-const pdfExtensions = new Set([".pdf"]);
 const excludedDirectories = new Set([".git", "node_modules", ".DS_Store"]);
 const defaultMaxFiles = 1000;
 const defaultMaxDepth = 12;
@@ -17,7 +21,10 @@ export interface DiscoveryLimits {
   maxVisitedEntries?: number;
 }
 
-export type DiscoveredFiles = SourceFile[] & { truncated?: boolean };
+export type DiscoveredFiles = SourceFile[] & {
+  truncated?: boolean;
+  skippedCount?: number;
+};
 
 interface DiscoveryState {
   discovered: DiscoveredFiles;
@@ -28,19 +35,19 @@ interface DiscoveryState {
   maxVisitedEntries: number;
   visitedEntries: number;
   truncated: boolean;
+  skippedCount: number;
 }
 
 export function isImagePath(filePath: string): boolean {
-  return imageExtensions.has(path.extname(filePath).toLowerCase());
+  return isSupportedImageExtension(filePath);
 }
 
 export function isBrowserRenderableImage(filePath: string): boolean {
-  const ext = path.extname(filePath).toLowerCase();
-  return ext === ".jpg" || ext === ".jpeg" || ext === ".png" || ext === ".webp" || ext === ".gif";
+  return isBrowserRenderableImageExtension(filePath);
 }
 
 export function isPdfPath(filePath: string): boolean {
-  return pdfExtensions.has(path.extname(filePath).toLowerCase());
+  return isPdfExtension(filePath);
 }
 
 export async function discoverFiles(paths: string[], limits: DiscoveryLimits = {}): Promise<DiscoveredFiles> {
@@ -52,7 +59,8 @@ export async function discoverFiles(paths: string[], limits: DiscoveryLimits = {
     maxDepth: Math.max(0, Math.round(limits.maxDepth ?? defaultMaxDepth)),
     maxVisitedEntries: Math.max(1, Math.round(limits.maxVisitedEntries ?? defaultMaxVisitedEntries)),
     visitedEntries: 0,
-    truncated: false
+    truncated: false,
+    skippedCount: 0
   };
 
   for (const itemPath of paths) {
@@ -70,6 +78,12 @@ export async function discoverFiles(paths: string[], limits: DiscoveryLimits = {
       enumerable: false
     });
   }
+  if (state.skippedCount > 0) {
+    Object.defineProperty(state.discovered, "skippedCount", {
+      value: state.skippedCount,
+      enumerable: false
+    });
+  }
   return state.discovered;
 }
 
@@ -80,11 +94,17 @@ async function walk(targetPath: string, state: DiscoveryState, depth: number): P
   }
   state.visitedEntries += 1;
   const linkStat = await fs.lstat(targetPath).catch(() => null);
-  if (!linkStat) return;
+  if (!linkStat) {
+    if (depth === 0) state.skippedCount += 1;
+    return;
+  }
 
   const realPath = await fs.realpath(targetPath).catch(() => targetPath);
   const stat = linkStat.isSymbolicLink() ? await fs.stat(realPath).catch(() => null) : linkStat;
-  if (!stat) return;
+  if (!stat) {
+    if (depth === 0) state.skippedCount += 1;
+    return;
+  }
 
   if (stat.isDirectory()) {
     if (depth > state.maxDepth) {
@@ -106,7 +126,10 @@ async function walk(targetPath: string, state: DiscoveryState, depth: number): P
   }
 
   if (!stat.isFile()) return;
-  if (!isImagePath(targetPath) && !isPdfPath(targetPath)) return;
+  if (!isImagePath(targetPath) && !isPdfPath(targetPath)) {
+    if (depth === 0) state.skippedCount += 1;
+    return;
+  }
   if (state.seen.has(realPath)) return;
   try {
     const file = await inspectFile(targetPath);
@@ -115,7 +138,9 @@ async function walk(targetPath: string, state: DiscoveryState, depth: number): P
     if (state.discovered.length >= state.maxFiles) {
       state.truncated = true;
     }
-  } catch {
+  } catch (err) {
+    state.skippedCount += 1;
+    console.warn(`跳过无法解析的文件 ${targetPath}:`, err);
     return;
   }
 }
@@ -137,7 +162,10 @@ export async function inspectFile(filePath: string): Promise<SourceFile> {
     try {
       const { effectivePath } = await prepareCompatibleImageInput(filePath, { animated: true });
       metadata = await sharp(effectivePath, { animated: true }).metadata().catch(() => null);
-    } catch {
+    } catch (err) {
+      if (isDngExtension(filePath)) {
+        throw err;
+      }
       metadata = await sharp(filePath, { animated: true }).metadata().catch(() => null);
     }
     const animated = (metadata?.pages ?? 1) > 1;

@@ -43,7 +43,7 @@ ZTools 图片批处理插件，提供面向图片文件、PDF 文件和文件夹
 
 - 文本命令：`图片批处理`、`图片压缩`、`图片转换`、`图片水印`。
 - 图片入口：对单张图片直接进入批处理。
-- 文件入口：支持 jpg、jpeg、png、webp、avif、heif、heic、tiff、gif、pdf。
+- 文件入口：支持 jpg、jpeg、png、webp、avif、heif、heic、tif、tiff、dng、gif、pdf。
 - 文件夹入口：批量读取文件夹内支持的图片和 PDF 文件。
 
 ## 技术实现

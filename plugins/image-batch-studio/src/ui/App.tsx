@@ -260,8 +260,14 @@ function ImageBatchWorkbench() {
       for (const file of nextFiles) byPath.set(file.path, file);
       return Array.from(byPath.values());
     });
-    if ((nextFiles as SourceFile[] & { truncated?: boolean }).truncated) {
+    const meta = nextFiles as SourceFile[] & { truncated?: boolean; skippedCount?: number };
+    const skippedCount = meta.skippedCount ?? 0;
+    if (meta.truncated && skippedCount > 0) {
+      notify(`文件夹内容较多，已按上限导入部分文件，并跳过 ${skippedCount} 个不支持或无法解析的文件`);
+    } else if (meta.truncated) {
       notify("文件夹内容较多，已按上限导入部分文件");
+    } else if (skippedCount > 0) {
+      notify(`已跳过 ${skippedCount} 个不支持或无法解析的文件`);
     }
   }
 

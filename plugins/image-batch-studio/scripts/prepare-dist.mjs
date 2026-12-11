@@ -49,6 +49,10 @@ await fs.copyFile(
   path.join(root, "scripts", "sharp-runtime-targets.json"),
   path.join(preloadDir, "sharp-runtime-targets.json")
 );
+await fs.copyFile(
+  path.join(root, "src", "preload", "libraw-worker.mjs"),
+  path.join(preloadDir, "libraw-worker.mjs")
+);
 await fs.writeFile(path.join(sharedDir, "package.json"), '{"type":"commonjs"}\n');
 
 npmCi(preloadDir);
