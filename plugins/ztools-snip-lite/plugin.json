@@ -1,0 +1,27 @@
+{
+  "name": "ztools-snip-lite",
+  "title": "Z截贴",
+  "description": "轻量截图贴图工具：屏幕区域截图、桌面置顶、拖动、滚轮缩放、旋转和多贴图管理。",
+  "version": "1.0.1",
+  "author": "maxxu",
+  "logo": "logo.png",
+  "main": "index.html",
+  "preload": "preload.js",
+  "platform": [
+    "win32"
+  ],
+  "features": [
+    {
+      "code": "capture",
+      "explain": "调用屏幕截图并框选区域，确认后直接生成桌面置顶贴图，支持拖动、滚轮缩放、旋转和透明度调整。",
+      "mainHide": true,
+      "cmds": [
+        "截图",
+        "截屏",
+        "截图贴图",
+        "区域截图",
+        "snip"
+      ]
+    }
+  ]
+}
