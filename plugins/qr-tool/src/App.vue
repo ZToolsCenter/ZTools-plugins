@@ -8,6 +8,26 @@ import { bridge } from "./bridge/ztools.js";
 import { HistoryStore } from "./core/history.js";
 
 const store = new HistoryStore({ storage: bridge.storage });
+const SETTINGS_KEY = "qr-tool:settings:v1";
+const defaultSettings = { size: 512, level: "M", margin: 16, fg: "#111111", bg: "#ffffff", historyLimit: 50 };
+function readSettings() {
+  try {
+    const saved = bridge.storage.get(SETTINGS_KEY);
+    return { ...defaultSettings, ...(typeof saved === "string" ? JSON.parse(saved) : saved || {}) };
+  } catch { return { ...defaultSettings }; }
+}
+const settings = reactive(readSettings());
+const settingsOpen = ref(false);
+function saveSettings() {
+  settings.historyLimit = Math.max(5, Math.min(200, Number(settings.historyLimit) || 50));
+  store.limit = settings.historyLimit;
+  bridge.storage.set(SETTINGS_KEY, { ...settings });
+  genRecords.value = store.list("gen");
+  decRecords.value = store.list("dec");
+  settingsOpen.value = false;
+  notify("默认配置已保存");
+}
+function resetSettings() { Object.assign(settings, defaultSettings); }
 
 const activeTab = ref("gen");
 const genRecords = ref(store.list("gen"));
@@ -32,12 +52,14 @@ function notify(message) {
 
 function addGen(record) {
   if (!record?.content) return;
+  store.limit = settings.historyLimit;
   store.add("gen", record);
   genRecords.value = store.list("gen");
 }
 
 function addDec(record) {
   if (!record?.results?.length) return;
+  store.limit = settings.historyLimit;
   store.add("dec", record);
   decRecords.value = store.list("dec");
 }
@@ -156,10 +178,11 @@ onBeforeUnmount(() => {
   <div class="app">
     <header class="app-head">
       <TabBar v-model="activeTab" />
+      <button class="btn btn-ghost btn-sm settings-trigger" type="button" @click="settingsOpen = true">⚙ 配置</button>
     </header>
 
     <main class="app-body">
-      <GeneratePanel v-show="activeTab === 'gen'" :preset="genPreset" @record="addGen" @notify="notify" />
+      <GeneratePanel v-show="activeTab === 'gen'" :preset="genPreset" :defaults="settings" @record="addGen" @notify="notify" />
       <DecodePanel
         v-show="activeTab === 'dec'"
         :preset="decPreset"
@@ -175,6 +198,7 @@ onBeforeUnmount(() => {
         :kind="activeTab"
         :gen="genRecords"
         :dec="decRecords"
+        :limit="settings.historyLimit"
         @reuse-gen="reuseGen"
         @remove="removeRecord"
         @clear="clearRecords"
@@ -182,6 +206,20 @@ onBeforeUnmount(() => {
       />
     </section>
 
+    <div v-if="settingsOpen" class="modal-backdrop" @click.self="settingsOpen = false">
+      <section class="settings-modal" role="dialog" aria-modal="true" aria-label="默认配置">
+        <div class="modal-head"><div><h2>配置</h2><p>选择常用参数与记录保留数量</p></div><button class="btn btn-ghost btn-icon" @click="settingsOpen = false">×</button></div>
+        <div class="settings-grid">
+          <label class="field"><span class="field-label">二维码尺寸</span><select v-model.number="settings.size" class="select"><option :value="128">128 × 128</option><option :value="256">256 × 256</option><option :value="348">348 × 348</option><option :value="512">512 × 512</option></select></label>
+          <label class="field"><span class="field-label">容错级别</span><select v-model="settings.level" class="select"><option v-for="v in ['L','M','Q','H']" :key="v">{{ v }}</option></select></label>
+          <label class="field"><span class="field-label">白边（px）</span><input v-model.number="settings.margin" class="input" type="number" min="0" max="64"></label>
+          <label class="field"><span class="field-label">记录保留数量</span><input v-model.number="settings.historyLimit" class="input" type="number" min="5" max="200"><small class="setting-hint">5–200 条，超出后自动淘汰最旧记录</small></label>
+          <label class="field color-setting"><span class="field-label">前景色</span><input v-model="settings.fg" class="color-input" type="color"></label>
+          <label class="field color-setting"><span class="field-label">背景色</span><input v-model="settings.bg" class="color-input" type="color"></label>
+        </div>
+        <div class="modal-actions"><button class="btn" @click="resetSettings">恢复初始值</button><span></span><button class="btn" @click="settingsOpen = false">取消</button><button class="btn btn-primary" @click="saveSettings">保存配置</button></div>
+      </section>
+    </div>
     <footer v-if="status" class="app-foot">
       <span class="status">{{ status }}</span>
     </footer>
@@ -208,6 +246,18 @@ onBeforeUnmount(() => {
   justify-content: flex-end;
   gap: 12px;
 }
+.settings-trigger { flex:0 0 auto; }
+.modal-backdrop { position:fixed; z-index:20; inset:0; display:grid; place-items:center; padding:16px; background:rgba(10,15,25,.42); }
+.settings-modal { width:min(460px,100%); padding:20px; border:1px solid var(--line); border-radius:16px; background:var(--panel); box-shadow:var(--shadow-md); }
+.modal-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:18px; }
+.modal-head h2 { margin:0; font-size:17px; }
+.modal-head p { margin:5px 0 0; color:var(--muted); font-size:12px; }
+.settings-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+.setting-hint { margin-top:5px; color:var(--muted); font-size:10px; }
+.color-setting .color-input { width:100%; height:34px; }
+.modal-actions { display:flex; align-items:center; gap:8px; margin-top:22px; }
+.modal-actions > span { flex:1; }
+@media(max-width:520px) { .app-head { gap:6px; } .settings-grid { grid-template-columns:1fr 1fr; } }
 
 /* 主区域优先占位，但允许被压缩；记录区有最小高度，窗口再矮也看得见。 */
 .app-body {

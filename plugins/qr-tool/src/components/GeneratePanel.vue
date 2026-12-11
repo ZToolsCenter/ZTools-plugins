@@ -7,6 +7,7 @@ import { ERROR_LEVELS, renderToCanvas, toDataUrl } from "../core/qrEncode.js";
 
 const props = defineProps({
   preset: { type: Object, required: true },
+  defaults: { type: Object, required: true },
 });
 
 const emit = defineEmits(["record", "notify"]);
@@ -109,6 +110,19 @@ watch(content, () => {
 watch([size, level, fg, bg, margin], () => schedulePreview(80));
 
 watch(
+  () => [props.defaults.size, props.defaults.level, props.defaults.margin, props.defaults.fg, props.defaults.bg],
+  ([newSize, newLevel, newMargin, newFg, newBg]) => {
+    sizePreset.value = [128, 256, 348, 512].includes(Number(newSize)) ? Number(newSize) : 512;
+    customSize.value = sizePreset.value;
+    level.value = newLevel || "M";
+    margin.value = Number(newMargin ?? 16);
+    fg.value = newFg || "#111111";
+    bg.value = newBg || "#ffffff";
+    schedulePreview(0);
+  },
+);
+
+watch(
   () => props.preset.stamp,
   async () => {
     if (typeof props.preset.content !== "string" || !props.preset.content) return;
@@ -120,6 +134,12 @@ watch(
 );
 
 onMounted(() => {
+  sizePreset.value = [128, 256, 348, 512].includes(Number(props.defaults.size)) ? Number(props.defaults.size) : 512;
+  customSize.value = sizePreset.value;
+  level.value = props.defaults.level || "M";
+  margin.value = Number(props.defaults.margin ?? 16);
+  fg.value = props.defaults.fg || "#111111";
+  bg.value = props.defaults.bg || "#ffffff";
   if (props.preset.content) content.value = props.preset.content;
   refreshPreview();
 });

@@ -1,6 +1,6 @@
 {
   "name": "qr-tool",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "type": "module",
   "description": "ZTools 二维码工具：二维码生成与识别",
