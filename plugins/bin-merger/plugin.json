@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "bin-merger",
+  "title": "BIN Merger",
+  "description": "合并 BIN / HEX 固件文件，支持地址编辑、自动布局、十六进制预览与搜索",
+  "author": "maxxu",
+  "version": "1.0.0",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "merge",
+      "explain": "打开 BIN / HEX 文件合并工具",
+      "icon": "logo.png",
+      "cmds": ["bin merger", "bin合并", "合并bin", "合并固件", "hex合并"]
+    },
+    {
+      "code": "mergeFiles",
+      "explain": "合并选中的 BIN / HEX 文件",
+      "icon": "logo.png",
+      "cmds": [
+        {
+          "type": "files",
+          "label": "用 BIN Merger 合并",
+          "extensions": ["bin", "hex"],
+          "minLength": 2,
+          "maxLength": 50
+        }
+      ]
+    }
+  ]
+}

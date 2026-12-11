@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BIN Merger</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark">BM</div>
+        <div class="brand-text">
+          <h1>BIN Merger</h1>
+          <p>BIN / HEX 固件合并工具</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="addBtn" class="primary">添加文件</button>
+        <button id="autoBtn">自动布局</button>
+        <select id="formatSelect" class="format-select" title="选择合并输出格式">
+          <option value="both">BIN + HEX</option>
+          <option value="bin">仅 BIN</option>
+          <option value="hex">仅 HEX</option>
+        </select>
+        <button id="mergeBtn" class="accent">合并并保存</button>
+        <button id="helpBtn" class="icon-btn" title="帮助">?</button>
+      </div>
+    </header>
+
+    <input id="fileInput" type="file" multiple accept=".bin,.hex" hidden />
+
+    <section id="dropZone" class="drop-zone">
+      <div class="drop-hint">
+        <span class="drop-icon">↓</span>
+        <span>拖入 .bin / .hex 文件，或点击「添加文件」</span>
+      </div>
+      <div class="table-wrap">
+        <table class="file-table">
+          <thead>
+            <tr>
+              <th>文件</th>
+              <th class="col-size">大小</th>
+              <th class="col-addr">起始地址</th>
+              <th class="col-ops">操作</th>
+            </tr>
+          </thead>
+          <tbody id="fileBody"></tbody>
+        </table>
+        <div id="emptyState" class="empty">还没有文件</div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <span id="status">准备就绪</span>
+      <span id="summary">0 个文件</span>
+    </footer>
+  </div>
+
+  <div id="viewerModal" class="modal hidden">
+    <div class="modal-panel viewer-panel">
+      <div class="modal-header">
+        <div>
+          <h2 id="viewerTitle">数据预览</h2>
+          <p id="viewerMeta" class="muted"></p>
+        </div>
+        <button id="viewerClose" class="icon-btn" title="关闭">×</button>
+      </div>
+      <div class="search-bar">
+        <input id="searchInput" type="text" placeholder="搜索 HEX 字节或 ASCII 文本，例如 0x12 0x34 或 boot" />
+        <button id="searchBtn">搜索</button>
+        <span id="searchResult" class="muted"></span>
+      </div>
+      <div id="hexContent" class="hex-content"></div>
+    </div>
+  </div>
+
+  <div id="helpModal" class="modal hidden">
+    <div class="modal-panel help-panel">
+      <div class="modal-header">
+        <h2>使用说明</h2>
+        <button id="helpClose" class="icon-btn" title="关闭">×</button>
+      </div>
+      <ol class="help-list">
+        <li>添加或拖入 <code>.bin</code> / <code>.hex</code> 文件；<code>.hex</code> 会自动读取起始地址。</li>
+        <li>双击地址栏可修改地址，支持十进制、<code>0x</code> 十六进制以及 <code>+ - * / ()</code> 表达式。</li>
+        <li>点击「自动布局」从 <code>0x08000000</code> 开始依次排列，每个文件之间留 <code>0x10</code> 间隔。</li>
+        <li>点击「查看」可预览十六进制数据，并搜索 HEX 字节或 ASCII 文本。</li>
+        <li>合并前可选择输出格式：仅 BIN、仅 HEX 或两者都生成。</li>
+        <li>点击「合并并保存」检查地址重叠，空白区域自动填充 <code>0xFF</code>。</li>
+        <li>生成的 HEX 采用 Intel HEX 格式，起始地址为所有文件中最小的起始地址，超过 64KB 自动插入扩展线性地址记录。</li>
+      </ol>
+      <p class="muted">也可以直接把文件拖到 ZTools 搜索框，选择「用 BIN Merger 合并」。</p>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>
