@@ -5,16 +5,20 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
+import timers from 'node:timers/promises';
 import { createBrotliDecompress } from 'node:zlib';
 import test from 'node:test';
 import {
   addZpxDownloadUrls,
   addZpxDownloadUrlsToPluginsJson,
   buildAssetPlan,
+  buildZipTasks,
   collectReferencedZipAssets,
+  downloadAndConvertAssets,
   normalizePluginForServer,
   packDirectoryAsZpx,
   resolvePlannedAssetPath,
+  runAssetPipeline,
   runWithConcurrency,
   validateDistAssets,
 } from './download-latest-assets.js';
@@ -33,6 +37,113 @@ test('runWithConcurrency limits active tasks and preserves result order', async 
 
   assert.equal(maxActiveTasks, 2);
   assert.deepEqual(results, [2, 4, 6, 8, 10]);
+});
+
+test('downloads continue while both conversion slots are busy', async () => {
+  const items = [1, 2, 3, 4, 5, 6];
+  const downloaded = [];
+  const converted = [];
+  let downloads = 0;
+  let peakDownloads = 0;
+  let conversions = 0;
+  let peakConversions = 0;
+  let firstConversionAfter;
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+
+  const pipelineResult = runAssetPipeline(items, {
+    downloadConcurrency: 3,
+    convertConcurrency: 2,
+    async download(item) {
+      downloads++;
+      peakDownloads = Math.max(peakDownloads, downloads);
+      await Promise.resolve();
+      downloaded.push(item);
+      downloads--;
+    },
+    async convert(item) {
+      assert.ok(downloaded.includes(item));
+      firstConversionAfter ??= downloaded.length;
+      conversions++;
+      peakConversions = Math.max(peakConversions, conversions);
+      await gate;
+      converted.push(item);
+      conversions--;
+    },
+  });
+
+  await timers.setImmediate();
+  try {
+    assert.ok(firstConversionAfter < items.length);
+    assert.deepEqual(downloaded, items);
+    assert.equal(conversions, 2);
+    assert.deepEqual(converted, []);
+  } finally {
+    release();
+  }
+  const timing = await pipelineResult;
+  assert.equal(peakDownloads, 3);
+  assert.equal(peakConversions, 2);
+  assert.deepEqual(converted, items);
+  assert.ok(timing.overlapMs > 0);
+  assert.ok(timing.overlapMs <= Math.min(timing.downloadMs, timing.conversionMs));
+});
+
+test('an empty queue restarts on later downloads and handles removal of all plugins', async () => {
+  const converted = [];
+  const options = {
+    downloadConcurrency: 1,
+    convertConcurrency: 1,
+    async download() { await timers.setImmediate(); },
+    async convert(item) { converted.push(item); },
+  };
+  assert.deepEqual(await runAssetPipeline([], options), { downloadMs: 0, conversionMs: 0, overlapMs: 0 });
+  await runAssetPipeline([1, 2, 3], options);
+  assert.deepEqual(converted, [1, 2, 3]);
+});
+
+test('a conversion failure cancels pending downloads and stops taking new work', async () => {
+  const started = [];
+  const converted = [];
+  let cancelled = false;
+  await assert.rejects(runAssetPipeline([1, 2, 3], {
+    downloadConcurrency: 1,
+    convertConcurrency: 1,
+    async download(item, signal) {
+      started.push(item);
+      if (item === 2) {
+        await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+        cancelled = true;
+        signal.throwIfAborted();
+      }
+    },
+    async convert(item) {
+      converted.push(item);
+      await timers.setImmediate();
+      throw new Error('broken ZIP');
+    },
+  }), /broken ZIP/);
+  assert.equal(cancelled, true);
+  assert.deepEqual(started, [1, 2]);
+  assert.deepEqual(converted, [1]);
+});
+
+test('a failed download waits for active conversion cleanup and discards queued ZIPs', async () => {
+  const events = [];
+  await assert.rejects(runAssetPipeline([1, 2, 3, 4], {
+    downloadConcurrency: 1,
+    convertConcurrency: 1,
+    async download(item) {
+      events.push(`download ${item}`);
+      if (item === 3) throw new Error('download failed');
+    },
+    async convert(item) {
+      events.push(`convert ${item}`);
+      await timers.setImmediate();
+      events.push('cleaned');
+    },
+  }), /download failed/);
+  assert.deepEqual(events, ['download 1', 'convert 1', 'download 2', 'download 3', 'cleaned']);
 });
 
 test('collectReferencedZipAssets groups entries by their ZIP asset', () => {
@@ -54,6 +165,71 @@ test('collectReferencedZipAssets groups entries by their ZIP asset', () => {
 
   assert.equal(assets.size, 1);
   assert.equal(assets.get('demo-1.0.0.zip').length, 2);
+});
+
+test('ZIP tasks put large downloads first without reordering the output manifest', () => {
+  const small = { name: 'small', size: 10, downloadUrl: 'https://example.test/v1/small.zip' };
+  const large = { name: 'large', size: 20, downloadUrl: 'https://example.test/v1/large.zip' };
+  const unknown = { name: 'unknown', downloadUrl: 'https://example.test/v1/unknown.zip' };
+  const plan = buildAssetPlan([unknown, small, large, { ...large, platform: ['linux'] }], []);
+  const tasks = buildZipTasks(plan);
+
+  assert.deepEqual(tasks.map(task => task.zipFileName), ['large.zip', 'small.zip', 'unknown.zip']);
+  assert.equal(tasks[0].references.length, 2);
+  assert.deepEqual(plan.entries.map(plugin => plugin.name), ['unknown', 'small', 'large', 'large']);
+  assert.throws(() => buildZipTasks(buildAssetPlan([
+    small, { ...small, downloadUrl: 'https://example.test/v2/small.zip' },
+  ], [])), /同名 ZIP/);
+  assert.throws(() => buildZipTasks(buildAssetPlan([
+    small, { ...small, downloadUrl: 'https://example.test/v1/small.ZIP' },
+  ], [])), /同一 ZPX/);
+});
+
+// 只包含 plugin.json（demo 1.0.0）的未压缩 ZIP，测试无需联网或调用系统压缩工具。
+const demoZip = Buffer.from(
+  'UEsDBBQAAAAAAAAAIQDx8f1QIQAAACEAAAALAAAAcGx1Z2luLmpzb257Im5hbWUiOiJkZW1vIiwidmVyc2lvbiI6IjEuMC4wIn1QSwECFAMUAAAAAAAAACEA8fH9UCEAAAAhAAAACwAAAAAAAAAAAAAAgAEAAAAAcGx1Z2luLmpzb25QSwUGAAAAAAEAAQA5AAAASgAAAAAA',
+  'base64',
+);
+
+test('a shared ZIP retries EdgeOne then falls back once and produces one valid ZPX', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ztools-pipeline-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const plugin = { name: 'demo', version: '1.0.0', downloadUrl: 'https://example.test/v1/demo.zip' };
+  const previous = buildAssetPlan([plugin], []).entries;
+  const plan = buildAssetPlan([plugin, { ...plugin, platform: ['linux'] }], previous);
+  const urls = [];
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'warn', () => {});
+  t.mock.method(timers, 'setTimeout', async () => {});
+  t.mock.method(globalThis, 'fetch', async url => {
+    urls.push(url);
+    return url === plugin.downloadUrl ? new Response(demoZip) : new Response(null, { status: 503 });
+  });
+
+  const { convertedAssets, stats } = await downloadAndConvertAssets(plan, root);
+  assert.deepEqual(urls, [...Array(5).fill(previous[0].downloadUrl), plugin.downloadUrl]);
+  assert.equal(stats.retries, 4);
+  assert.equal(stats.fallbacks, 1);
+  assert.equal(stats.zipBytes, demoZip.length);
+  assert.equal(stats.zpxBytes, (await readFile(join(root, 'demo.zpx'))).length);
+  assert.equal(convertedAssets.size, 1);
+  assert.equal(convertedAssets.get('demo.zip').pluginConfig.name, 'demo');
+  const manifest = addZpxDownloadUrls(plan.entries, convertedAssets);
+  assert.equal(manifest.length, 2);
+  validateDistAssets(manifest, root);
+});
+
+test('a new ZIP is checked against every reference before publishing the ZPX', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ztools-pipeline-invalid-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const plugin = { name: 'demo', version: '1.0.0', downloadUrl: 'https://example.test/v1/demo.zip' };
+  const plan = buildAssetPlan([plugin, { ...plugin, version: '2.0.0' }], []);
+  t.mock.method(console, 'log', () => {});
+  const mock = t.mock.method(globalThis, 'fetch', async () => new Response(demoZip));
+  await assert.rejects(downloadAndConvertAssets(plan, root), /插件版本不一致/);
+  assert.equal(mock.mock.callCount(), 1);
+  assert.equal(mock.mock.calls[0].arguments[0], plugin.downloadUrl);
+  await assert.rejects(readFile(join(root, 'demo.zpx')), { code: 'ENOENT' });
 });
 
 test('buildAssetPlan reuses unchanged EdgeOne assets by source URL', () => {

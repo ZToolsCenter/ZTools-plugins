@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import timers from 'node:timers/promises';
 import { execSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
@@ -26,11 +27,10 @@ const BASE64_IMAGE_OUTPUT_DIR = join(DIST_DIR, 'images', 'logo');
 const BASE64_IMAGE_PUBLIC_PATH = 'images/logo';
 const DOWNLOAD_MAX_ATTEMPTS = 5;
 const DOWNLOAD_RETRY_DELAY_MS = 2000;
-const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
-const configuredDownloadConcurrency = Number.parseInt(process.env.DOWNLOAD_CONCURRENCY || '', 10);
-const DOWNLOAD_CONCURRENCY = Number.isInteger(configuredDownloadConcurrency) && configuredDownloadConcurrency > 0
-  ? configuredDownloadConcurrency
-  : DEFAULT_DOWNLOAD_CONCURRENCY;
+const DEFAULT_DOWNLOAD_CONCURRENCY = 8;
+const DEFAULT_CONVERT_CONCURRENCY = 2;
+const DOWNLOAD_CONCURRENCY = parseConcurrency(process.env.DOWNLOAD_CONCURRENCY, DEFAULT_DOWNLOAD_CONCURRENCY);
+const CONVERT_CONCURRENCY = parseConcurrency(process.env.CONVERT_CONCURRENCY, DEFAULT_CONVERT_CONCURRENCY);
 const GITHUB_RELEASE_ASSET_URL_PATTERN = /^https:\/\/github\.com\/ZToolsCenter\/ZTools-plugins\/releases\/download\/[^/]+\/([^/?#]+)([?#].*)?$/;
 const BASE64_IMAGE_DATA_URL_PATTERN = /^data:(image\/[a-z0-9.+-]+(?:;[^,]*)*);base64,([\s\S]+)$/i;
 const RELEASE_METADATA_FILES = ['plugins.json'];
@@ -46,14 +46,17 @@ function printUsage() {
   未变更插件只下载上一版 EdgeOne 的 ZIP；所有 ZIP 在本地生成 ZPX，logo 从 main manifest 的 base64 生成 PNG。
   会将 JSON 中的 base64 图片转换为图片文件放入 dist/images/logo，
   并替换为 EdgeOne 静态访问地址。
-  ZIP 下载默认最多并发 4 个任务，可通过 DOWNLOAD_CONCURRENCY 调整。
+  优先下载较大的 ZIP，下载完成后立即排队转换，保留清单原有顺序。
+  DOWNLOAD_CONCURRENCY 控制 ZIP 下载并发数，默认 ${DEFAULT_DOWNLOAD_CONCURRENCY}。
+  CONVERT_CONCURRENCY 控制 ZPX 转换并发数，默认 ${DEFAULT_CONVERT_CONCURRENCY}。
   如果存在 ZTOOLS_SERVER_TOKEN，会在最后把 dist/plugins.json 同步到 ZTools 平台。
   仓库信息优先读取 GITHUB_REPOSITORY=owner/repo，否则从 git remote origin 解析。
 `);
 }
 
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+function parseConcurrency(value, fallback) {
+  const count = Number(value);
+  return Number.isSafeInteger(count) && count > 0 ? count : fallback;
 }
 
 function getRepoInfo() {
@@ -108,8 +111,9 @@ async function fetchJson(url) {
   return response.json();
 }
 
-async function downloadFile(url, destPath) {
+async function downloadFile(url, destPath, signal) {
   const response = await fetch(url, {
+    signal,
     headers: {
       'User-Agent': 'ztools-plugins-assets-downloader',
     },
@@ -123,32 +127,35 @@ async function downloadFile(url, destPath) {
     throw new Error('下载失败: 响应内容为空');
   }
 
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(destPath));
+  const output = createWriteStream(destPath);
+  await pipeline(Readable.fromWeb(response.body), output, { signal });
+  return output.bytesWritten;
 }
 
-async function downloadFileWithRetry(url, destPath, fileName) {
+async function downloadFileWithRetry(url, destPath, fileName, { signal, stats } = {}) {
   let lastError;
 
   for (let attempt = 1; attempt <= DOWNLOAD_MAX_ATTEMPTS; attempt++) {
     try {
       if (attempt > 1) {
+        if (stats) stats.retries++;
         console.log(`  重试 ${attempt}/${DOWNLOAD_MAX_ATTEMPTS}: ${fileName}`);
       }
 
-      await downloadFile(url, destPath);
-      return;
+      return await downloadFile(url, destPath, signal);
     } catch (error) {
       lastError = error;
       await removeFileIfExists(destPath);
+      signal?.throwIfAborted();
 
       if (attempt < DOWNLOAD_MAX_ATTEMPTS) {
         console.warn(`  第 ${attempt}/${DOWNLOAD_MAX_ATTEMPTS} 次下载失败: ${fileName} - ${error.message}，${DOWNLOAD_RETRY_DELAY_MS / 1000} 秒后重试...`);
-        await sleep(DOWNLOAD_RETRY_DELAY_MS);
+        await timers.setTimeout(DOWNLOAD_RETRY_DELAY_MS, undefined, { signal });
       }
     }
   }
 
-  throw new Error(`已重试 ${DOWNLOAD_MAX_ATTEMPTS} 次仍失败: ${lastError.message}`);
+  throw new Error(`${fileName} 下载 ${DOWNLOAD_MAX_ATTEMPTS} 次仍失败: ${lastError.message}`);
 }
 
 /**
@@ -361,15 +368,18 @@ async function validateZpx(zpxPath, workDir, references) {
     createWriteStream(validationAsarPath),
   );
 
-  asar.uncache(validationAsarPath);
-  const files = asar.listPackage(validationAsarPath);
-  if (!files.some(file => file.replace(/^\/+/, '') === 'plugin.json')) {
-    throw new Error(`${basename(zpxPath)} 内缺少 plugin.json`);
-  }
+  try {
+    const files = asar.listPackage(validationAsarPath);
+    if (!files.some(file => file.replace(/^\/+/, '') === 'plugin.json')) {
+      throw new Error(`${basename(zpxPath)} 内缺少 plugin.json`);
+    }
 
-  const pluginConfig = JSON.parse(asar.extractFile(validationAsarPath, 'plugin.json').toString('utf-8'));
-  validatePluginIdentity(pluginConfig, references, basename(zpxPath));
-  return pluginConfig;
+    const pluginConfig = JSON.parse(asar.extractFile(validationAsarPath, 'plugin.json').toString('utf-8'));
+    validatePluginIdentity(pluginConfig, references, basename(zpxPath));
+    return pluginConfig;
+  } finally {
+    asar.uncache(validationAsarPath);
+  }
 }
 
 /**
@@ -422,42 +432,36 @@ export async function packDirectoryAsZpx(sourceDir, outputPath, references = [])
   }
 }
 
-/**
- * 将市场清单引用的 ZIP 逐个转换为 ZPX，原 ZIP 保持不变。
- * @param {unknown} pluginsJson 插件市场清单
- * @param {string} distDir Release 资产目录
- * @returns {Promise<Map<string, {fileName: string, size: number, pluginConfig: Record<string, unknown>}>>} ZIP 文件名到 ZPX 产物的映射
- */
-export async function convertReferencedZipAssets(pluginsJson, distDir = DIST_DIR) {
-  const referencedAssets = collectReferencedZipAssets(pluginsJson);
-  const convertedAssets = new Map();
-
-  console.log(`开始转换 ${referencedAssets.size} 个 ZIP 为 ZPX...`);
-
-  for (const [zipFileName, references] of referencedAssets) {
-    const zipPath = join(distDir, zipFileName);
-    if (!existsSync(zipPath)) {
-      throw new Error(`plugins.json 引用的 ZIP 不存在: ${zipFileName}`);
-    }
-
-    const extractedDir = await mkdtemp(join(tmpdir(), 'ztools-zip-'));
-    const zpxFileName = zipFileName.replace(/\.zip$/i, '.zpx');
-    const zpxPath = join(distDir, zpxFileName);
-
-    try {
-      console.log(`转换: ${zipFileName} → ${zpxFileName}`);
-      await extractZip(zipPath, { dir: resolve(extractedDir) });
-      const result = await packDirectoryAsZpx(extractedDir, zpxPath, references);
-      convertedAssets.set(zipFileName, result);
-      console.log(`✓ 转换完成: ${zpxFileName} (${(result.size / 1024).toFixed(2)} KB)`);
-    } catch (error) {
-      await removeFileIfExists(zpxPath);
-      throw new Error(`${zipFileName} 转换失败: ${error.message}`);
-    } finally {
-      await rm(extractedDir, { recursive: true, force: true });
-    }
+async function convertZipAsset(zipFileName, references, distDir) {
+  const zipPath = join(distDir, zipFileName);
+  if (!existsSync(zipPath)) {
+    throw new Error(`plugins.json 引用的 ZIP 不存在: ${zipFileName}`);
   }
 
+  const extractedDir = await mkdtemp(join(tmpdir(), 'ztools-zip-'));
+  const zpxFileName = zipFileName.replace(/\.zip$/i, '.zpx');
+  const zpxPath = join(distDir, zpxFileName);
+
+  try {
+    console.log(`转换: ${zipFileName} → ${zpxFileName}`);
+    await extractZip(zipPath, { dir: resolve(extractedDir) });
+    const result = await packDirectoryAsZpx(extractedDir, zpxPath, references);
+    console.log(`✓ 转换完成: ${zpxFileName} (${(result.size / 1024).toFixed(2)} KB)`);
+    return result;
+  } catch (error) {
+    await removeFileIfExists(zpxPath);
+    throw new Error(`${zipFileName} 转换失败: ${error.message}`);
+  } finally {
+    await rm(extractedDir, { recursive: true, force: true });
+  }
+}
+
+// 保留从已有 ZIP 目录独立转换的入口。
+export async function convertReferencedZipAssets(pluginsJson, distDir = DIST_DIR) {
+  const convertedAssets = new Map();
+  for (const [zipFileName, references] of collectReferencedZipAssets(pluginsJson)) {
+    convertedAssets.set(zipFileName, await convertZipAsset(zipFileName, references, distDir));
+  }
   return convertedAssets;
 }
 
@@ -755,14 +759,6 @@ export function resolvePlannedAssetPath(url, fallbackFileName, preserveUrlPath =
     : fallbackFileName;
 }
 
-async function downloadPlannedAsset(url, fallbackFileName, preserveUrlPath = true) {
-  const relativePath = resolvePlannedAssetPath(url, fallbackFileName, preserveUrlPath);
-  const destination = join(DIST_DIR, relativePath);
-  await mkdir(dirname(destination), { recursive: true });
-  await downloadFileWithRetry(url, destination, relativePath);
-  return relativePath;
-}
-
 /**
  * 以固定并发数执行独立任务，并保持结果与输入顺序一致。
  * 下载任务使用流式写入，限制并发可以提高吞吐，同时避免触发网络限流。
@@ -794,50 +790,142 @@ export async function runWithConcurrency(items, task, concurrency = DOWNLOAD_CON
   return results;
 }
 
-async function downloadIncrementalAssets(plan) {
-  console.log(`开始并发下载 ZIP，最大并发数: ${DOWNLOAD_CONCURRENCY}`);
-
-  const initialTasks = [
-    ...plan.reusedPlugins.map(item => ({ type: 'reuse', item })),
-    ...plan.changedPlugins.map(item => ({ type: 'changed', item })),
-  ];
-  const initialResults = await runWithConcurrency(initialTasks, async task => {
-    if (task.type === 'changed') {
-      console.log(`下载变更插件: ${task.item.zipFileName}`);
-      // GitHub Release URL 包含 releases/download/<tag>/ 前缀，本地 ZIP 必须落在 dist 根目录。
-      await downloadPlannedAsset(task.item.entry.sourceDownloadUrl, task.item.zipFileName, false);
-      return { type: 'changed', item: task.item };
+// 多个平台条目可能指向同一个包。只调度一次，但转换时仍校验每一条引用。
+export function buildZipTasks(plan) {
+  const reusedUrls = new Map(plan.reusedPlugins.map(item => [item.zipFileName, item.previous.downloadUrl]));
+  const outputs = new Set();
+  const tasks = [];
+  for (const [zipFileName, references] of collectReferencedZipAssets(plan.entries)) {
+    const { sourceDownloadUrl, zpxDownloadUrl } = references[0];
+    if (references.some(entry => entry.sourceDownloadUrl !== sourceDownloadUrl)) {
+      throw new Error(`同名 ZIP 指向不同的 Release 来源: ${zipFileName}`);
     }
+    // 例如 demo.zip 和 demo.ZIP 都会生成 demo.zpx，不能让两个任务并发覆盖。
+    if (outputs.has(zpxDownloadUrl)) {
+      throw new Error(`多个 ZIP 指向同一 ZPX: ${zpxDownloadUrl}`);
+    }
+    outputs.add(zpxDownloadUrl);
+    tasks.push({
+      zipFileName,
+      references,
+      sourceDownloadUrl,
+      previousUrl: reusedUrls.get(zipFileName),
+      size: Math.max(...references.map(entry => normalizeSize(entry.size))),
+    });
+  }
+  return tasks.sort((a, b) => b.size - a.size);
+}
 
+/**
+ * 下载任务只负责把已落盘的 ZIP 交给转换队列，转换耗时不占用下载名额。
+ * 队列暂时为空时消费者退出，下次下载完成时按需补充。
+ */
+export async function runAssetPipeline(tasks, {
+  download,
+  convert,
+  downloadConcurrency = DOWNLOAD_CONCURRENCY,
+  convertConcurrency = CONVERT_CONCURRENCY,
+}) {
+  if (!Number.isSafeInteger(convertConcurrency) || convertConcurrency < 1) {
+    throw new RangeError('转换并发数必须是正整数');
+  }
+  const controller = new AbortController();
+  const { signal } = controller;
+  const ready = [];
+  const workers = [];
+  let active = 0;
+  const startedAt = performance.now();
+  let firstConversionAt;
+  let conversionMs = 0;
+  let busySince;
+  let busyMs = 0;
+
+  async function consumeReady() {
+    const now = performance.now();
+    firstConversionAt ??= now;
+    if (active === 0) busySince = now;
+    active++;
     try {
-      // 旧 EdgeOne 资产只下载 ZIP，ZPX 和 logo 在本地重新生成，减少网络请求。
-      await downloadPlannedAsset(task.item.previous.downloadUrl, task.item.zipFileName, false);
-      console.log(`✓ 下载复用 ZIP: ${task.item.zipFileName}`);
-      return { type: 'reused', item: task.item };
+      while (ready.length && !signal.aborted) {
+        await convert(ready.shift());
+      }
     } catch (error) {
-      console.warn(`下载复用 ZIP ${task.item.zipFileName} 失败，将从 main Release 下载: ${error.message}`);
-      return { type: 'fallback', item: task.item };
+      controller.abort(error);
+    } finally {
+      const finishedAt = performance.now();
+      conversionMs = finishedAt - firstConversionAt;
+      active--;
+      if (active === 0) busyMs += finishedAt - busySince;
     }
+  }
+
+  await runWithConcurrency(tasks, async task => {
+    if (signal.aborted) return;
+    try {
+      await download(task, signal);
+      if (signal.aborted) return;
+      ready.push(task);
+      if (active < convertConcurrency) workers.push(consumeReady());
+    } catch (error) {
+      controller.abort(error);
+    }
+  }, downloadConcurrency);
+
+  // 只累计下载仍在进行且至少有一个转换任务活跃的时间，排除空队列等待。
+  const downloadsFinishedAt = performance.now();
+  const overlapMs = busyMs + (active ? downloadsFinishedAt - busySince : 0);
+  // 失败也要等已经启动的转换执行完 finally，避免退出时留下临时目录。
+  await Promise.all(workers);
+  signal.throwIfAborted();
+
+  return {
+    downloadMs: tasks.length ? downloadsFinishedAt - startedAt : 0,
+    conversionMs,
+    overlapMs,
+  };
+}
+
+async function downloadZip(task, distDir, signal, stats) {
+  const { zipFileName, previousUrl, sourceDownloadUrl } = task;
+  // GitHub Release 的路径包含 tag，ZIP 与 ZPX 都应放在 dist 根目录。
+  const destination = join(distDir, zipFileName);
+  if (previousUrl) {
+    try {
+      const bytes = await downloadFileWithRetry(previousUrl, destination, zipFileName, { signal, stats });
+      console.log(`✓ 下载复用 ZIP: ${zipFileName}`);
+      return bytes;
+    } catch (error) {
+      signal.throwIfAborted();
+      stats.fallbacks++;
+      console.warn(`下载复用 ZIP ${zipFileName} 失败，将从 main Release 下载: ${error.message}`);
+    }
+  }
+
+  console.log(`下载 Release ZIP: ${zipFileName}`);
+  return downloadFileWithRetry(sourceDownloadUrl, destination, zipFileName, { signal, stats });
+}
+
+export async function downloadAndConvertAssets(plan, distDir = DIST_DIR) {
+  const tasks = buildZipTasks(plan);
+  const convertedAssets = new Map();
+  const stats = { zipBytes: 0, zpxBytes: 0, retries: 0, fallbacks: 0 };
+  console.log(`开始处理 ${tasks.length} 个 ZIP，下载并发 ${DOWNLOAD_CONCURRENCY}，转换并发 ${CONVERT_CONCURRENCY}`);
+
+  const timing = await runAssetPipeline(tasks, {
+    async download(task, signal) {
+      const bytes = await downloadZip(task, distDir, signal, stats);
+      stats.zipBytes += bytes;
+    },
+    async convert({ zipFileName, references }) {
+      const result = await convertZipAsset(zipFileName, references, distDir);
+      convertedAssets.set(zipFileName, result);
+      stats.zpxBytes += result.size;
+    },
   });
 
-  const reusedPlugins = initialResults
-    .filter(result => result.type === 'reused')
-    .map(result => result.item);
-  const fallbackPlugins = initialResults
-    .filter(result => result.type === 'fallback')
-    .map(result => result.item);
-  const changedPlugins = [
-    ...plan.changedPlugins,
-    ...fallbackPlugins,
-  ];
-
-  await runWithConcurrency(fallbackPlugins, async item => {
-    console.log(`下载变更插件: ${item.zipFileName}`);
-    // GitHub Release URL 包含 releases/download/<tag>/ 前缀，本地 ZIP 必须落在 dist 根目录。
-    await downloadPlannedAsset(item.entry.sourceDownloadUrl, item.zipFileName, false);
-  });
-
-  return { changedPlugins, reusedPlugins };
+  const reused = tasks.filter(task => task.previousUrl).length - stats.fallbacks;
+  console.log(`ZIP 处理完成: ${tasks.length - reused} 个 main Release ZIP，${reused} 个 EdgeOne ZIP`);
+  return { convertedAssets, stats: { ...stats, ...timing } };
 }
 
 export function validateDistAssets(pluginsJson, distDir = DIST_DIR) {
@@ -1068,6 +1156,28 @@ async function syncPluginsToZToolsServer() {
   console.log(`✓ 已同步 ZTools 平台插件数据: total=${result.total}, created=${result.created}, updated=${result.updated}`);
 }
 
+function printBuildStats(plan, zipCount, stats) {
+  const seconds = ms => `${(ms / 1000).toFixed(2)}s`;
+  const mib = bytes => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
+  console.log(`
+========== 构建性能统计 ==========
+插件总数: ${plan.entries.length}（变更/新增 ${plan.changedPlugins.length}，计划复用 ${plan.reusedPlugins.length}）
+去重后 ZIP 数量: ${zipCount}
+下载并发: ${DOWNLOAD_CONCURRENCY}，转换并发: ${CONVERT_CONCURRENCY}
+ZIP 下载总量: ${mib(stats.zipBytes)}，ZPX 产物总量: ${mib(stats.zpxBytes)}
+清单准备耗时: ${seconds(stats.prepareMs)}
+下载阶段跨度: ${seconds(stats.downloadMs)}
+转换阶段跨度: ${seconds(stats.conversionMs)}
+下载转换重叠: ${seconds(stats.overlapMs)}
+下载及转换总耗时: ${seconds(stats.pipelineMs)}
+图标处理耗时: ${seconds(stats.logoMs)}
+平台同步耗时: ${ZTOOLS_SERVER_TOKEN ? seconds(stats.syncMs) : '已跳过'}
+ZIP 下载重试: ${stats.retries} 次，GitHub 回退: ${stats.fallbacks} 次
+进程峰值内存: ${mib(process.resourceUsage().maxRSS * 1024)}
+总构建耗时: ${seconds(stats.totalMs)}
+==================================`);
+}
+
 async function main() {
   const args = new Set(process.argv.slice(2));
   if (args.has('--help') || args.has('-h')) {
@@ -1075,6 +1185,7 @@ async function main() {
     return;
   }
 
+  const startedAt = performance.now();
   const { owner, repo } = getRepoInfo();
   const latestReleaseUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
 
@@ -1096,20 +1207,30 @@ async function main() {
   const plan = buildAssetPlan(mainPluginsJson, previousPluginsJson);
   console.log(`资产计划: ${plan.changedPlugins.length} 个变更/新增，${plan.reusedPlugins.length} 个复用`);
 
-  const { changedPlugins, reusedPlugins } = await downloadIncrementalAssets(plan);
-  console.log(`ZIP 下载完成: ${changedPlugins.length} 个 main Release ZIP，${reusedPlugins.length} 个 EdgeOne ZIP`);
-
-  // 所有 ZIP 都在本地重建 ZPX，避免再下载旧 ZPX；logo 由 main manifest 中的 Base64 统一生成 PNG。
-  const convertedAssets = await convertReferencedZipAssets(plan.entries);
+  const preparedAt = performance.now();
+  const { convertedAssets, stats } = await downloadAndConvertAssets(plan);
+  const assetsFinishedAt = performance.now();
   const edgePluginsJson = addZpxDownloadUrls(plan.entries, convertedAssets);
 
   const pluginsJsonPath = join(DIST_DIR, PLUGINS_JSON_FILE_NAME);
   await writeFile(pluginsJsonPath, `${JSON.stringify(edgePluginsJson, null, 2)}\n`, 'utf-8');
+  const logoStartedAt = performance.now();
   await updateBase64ImagesInJsonFiles();
+  const logoMs = performance.now() - logoStartedAt;
   const finalPluginsJson = await readPluginsJson();
   validateDistAssets(finalPluginsJson);
+  const validatedAt = performance.now();
   await syncPluginsToZToolsServer();
 
+  const finishedAt = performance.now();
+  printBuildStats(plan, convertedAssets.size, {
+    ...stats,
+    prepareMs: preparedAt - startedAt,
+    pipelineMs: assetsFinishedAt - preparedAt,
+    logoMs,
+    syncMs: finishedAt - validatedAt,
+    totalMs: finishedAt - startedAt,
+  });
   console.log(`\n✓ 增量资产已整理到 ${DIST_DIR}，共 ${extractPluginsList(finalPluginsJson).length} 个插件`);
 }
 
