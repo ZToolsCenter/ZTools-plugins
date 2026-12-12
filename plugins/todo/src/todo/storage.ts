@@ -1,8 +1,10 @@
 import type { TodoItem, TodoSettings, TodoState } from './types'
 
-const STORAGE_KEY = 'todo-plugin-state-v1'
-const MAX_ITEMS = 500
-const MAX_TEXT_LENGTH = 1000
+/** 存储键；与 v1.0.0 保持一致，保证旧数据可迁移。 */
+export const STORAGE_KEY = 'todo-plugin-state-v1'
+const MAX_ITEMS = 1000
+const MAX_TEXT_LENGTH = 4000
+const SAVE_DEBOUNCE_MS = 250
 
 /**
  * 生成默认状态，用于首次加载和数据损坏时的兜底。
@@ -10,11 +12,13 @@ const MAX_TEXT_LENGTH = 1000
  */
 export function createDefaultState(): TodoState {
   return {
-    version: 1,
+    version: 2,
     items: [],
     settings: {
       renderMarkdown: false,
       showCreatedAt: false,
+      showCompletedAt: true,
+      groupDoneByDate: true,
     },
   }
 }
@@ -30,7 +34,7 @@ function toBoolean(raw: unknown, fallback: boolean): boolean {
 }
 
 /**
- * 规范化设置对象，过滤未知字段。
+ * 规范化设置对象，过滤未知字段并为新设置补默认值。
  * @param raw 原始设置。
  * @returns 可用的设置对象。
  */
@@ -41,11 +45,13 @@ function sanitizeSettings(raw: unknown): TodoSettings {
   return {
     renderMarkdown: toBoolean(source.renderMarkdown, defaults.renderMarkdown),
     showCreatedAt: toBoolean(source.showCreatedAt, defaults.showCreatedAt),
+    showCompletedAt: toBoolean(source.showCompletedAt, defaults.showCompletedAt),
+    groupDoneByDate: toBoolean(source.groupDoneByDate, defaults.groupDoneByDate),
   }
 }
 
 /**
- * 规范化单条任务，非法记录直接丢弃。
+ * 规范化单条任务，非法记录直接丢弃；保留原有换行与 id。
  * @param raw 原始记录。
  * @returns 合法任务或 null。
  */
@@ -59,11 +65,16 @@ function sanitizeItem(raw: unknown): TodoItem | null {
     typeof source.createdAt === 'number' && Number.isFinite(source.createdAt)
       ? source.createdAt
       : Date.now()
-  return { id, text, done: source.done === true, createdAt }
+  const done = source.done === true
+  const completedAt =
+    done && typeof source.completedAt === 'number' && Number.isFinite(source.completedAt)
+      ? source.completedAt
+      : null
+  return { id, text, done, createdAt, completedAt }
 }
 
 /**
- * 将任意输入规范化为完整状态，覆盖损坏数据与版本升级场景。
+ * 将任意输入规范化为完整状态；v1 数据只补 completedAt 字段，不丢条目、不改顺序。
  * @param raw 原始状态。
  * @returns 规范化后的状态。
  */
@@ -72,15 +83,17 @@ export function sanitizeState(raw: unknown): TodoState {
   const source = raw as Record<string, unknown>
   const list = Array.isArray(source.items) ? source.items : []
   const items: TodoItem[] = []
+  const seen = new Set<string>()
   for (const entry of list) {
     const item = sanitizeItem(entry)
     if (!item) continue
-    if (items.some((existing) => existing.id === item.id)) continue
+    if (seen.has(item.id)) continue
+    seen.add(item.id)
     items.push(item)
     if (items.length >= MAX_ITEMS) break
   }
   return {
-    version: 1,
+    version: 2,
     items,
     settings: sanitizeSettings(source.settings),
   }
@@ -124,23 +137,57 @@ export function loadState(): TodoState {
 }
 
 /**
- * 持久化待办状态，写入失败时记录警告但不中断交互。
+ * 立即写入存储；写入失败时记录警告但不中断交互。
  * @param state 待保存的状态。
- * @returns 无返回值。
+ * @returns 是否写入成功。
  */
-export function saveState(state: TodoState): void {
+export function saveStateNow(state: TodoState): boolean {
   const payload = sanitizeState(state)
   if (typeof window.ztools !== 'undefined' && window.ztools && window.ztools.dbStorage) {
     try {
       window.ztools.dbStorage.setItem(STORAGE_KEY, payload)
-      return
+      return true
     } catch (error) {
       console.warn('[todo] 写入宿主存储失败，尝试本地回退', error)
     }
   }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload))
+    return true
   } catch (error) {
     console.warn('[todo] 写入本地存储失败', error)
+    return false
   }
+}
+
+let saveTimer: number | null = null
+let pendingState: TodoState | null = null
+
+/**
+ * 冲刷挂起的写入；退出插件或页面卸载时调用。
+ * @returns 无返回值。
+ */
+export function flushSave(): void {
+  if (saveTimer !== null) {
+    window.clearTimeout(saveTimer)
+    saveTimer = null
+  }
+  if (!pendingState) return
+  const snapshot = pendingState
+  pendingState = null
+  saveStateNow(snapshot)
+}
+
+/**
+ * 防抖持久化：连续操作只在静默后写一次，避免同步 IPC 阻塞渲染。
+ * @param state 待保存的状态。
+ * @returns 无返回值。
+ */
+export function scheduleSave(state: TodoState): void {
+  pendingState = state
+  if (saveTimer !== null) return
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null
+    flushSave()
+  }, SAVE_DEBOUNCE_MS)
 }

@@ -1,17 +1,36 @@
-# 依赖与构建产物
-node_modules/
-dist/
+# 白名单式忽略：默认忽略一切，只放行插件发布所需的源码与清单。
+# 目的：无论项目里临时生成什么（备份、日志、导出数据、测试截图），都不会误入发布 PR。
+*
+!.gitignore
+!README.md
+!CHANGELOG.md
+!package.json
+!package-lock.json
+!index.html
+!vite.config.js
+!tsconfig.json
+!playwright.e2e.config.js
+!src/
+!src/**
+!tests/
+!tests/**
+!screenshots/
+!screenshots/**
+!docs/
+!docs/**
+
+# 可安装插件目录：清单、Logo、preload 必须提交
+!src-ztools/
+!src-ztools/**
+# 构建产物不提交：上游 CI 会执行 npm run build 生成 dist 后再打包
 src-ztools/dist/
 
-# 测试产物
+# 依赖、测试产物与本地文件（上面的放行规则不会命中它们，此处显式声明意图）
+node_modules/
 test-results/
 playwright-report/
 coverage/
-
-# 本地打包产物
 src-ztools.zip
-
-# 环境与本地配置
 .env
 .env.*
 *.log

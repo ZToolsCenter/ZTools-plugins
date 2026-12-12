@@ -8,11 +8,8 @@ declare module '*.vue' {
 }
 
 // Preload services 类型声明（对应 src-ztools/preload/services.js）
-interface Services {
-  readFile: (file: string) => string
-  writeTextFile: (text: string) => string
-  writeImageFile: (base64Url: string) => string | undefined
-}
+// 当前 preload 只暴露一个冻结的空对象；新增业务方法时在此同步声明类型。
+type Services = Readonly<Record<string, never>>
 
 declare global {
   interface Window {

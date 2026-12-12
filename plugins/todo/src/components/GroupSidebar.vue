@@ -1,9 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { GroupId } from '../todo/types'
 
-defineProps<{
+const props = defineProps<{
+  /** 当前激活的分组。 */
   active: GroupId
+  /** 两个分组的条目数量。 */
   counts: Record<GroupId, number>
+  /** 近三天已完成数量，用于「已完成」入口的辅助提示。 */
+  recentDoneCount: number
 }>()
 
 const emit = defineEmits<{
@@ -11,10 +16,25 @@ const emit = defineEmits<{
   openSettings: []
 }>()
 
-const groups: { id: GroupId; label: string }[] = [
-  { id: 'pending', label: '待处理' },
-  { id: 'done', label: '已完成' },
-]
+/** 侧边栏分组入口。 */
+interface GroupEntry {
+  /** 分组标识。 */
+  id: GroupId
+  /** 显示名称。 */
+  label: string
+  /** 悬浮提示，包含数量与近三天统计。 */
+  hint: string
+}
+
+/** 分组入口列表；「已完成」提示同时给出总数与近三天数量。 */
+const groups = computed<GroupEntry[]>(() => [
+  { id: 'pending', label: '待处理', hint: `待处理 ${props.counts.pending} 项` },
+  {
+    id: 'done',
+    label: '已完成',
+    hint: `已完成 ${props.counts.done} 项，近三天 ${props.recentDoneCount} 项`,
+  },
+])
 </script>
 
 <template>
@@ -26,8 +46,9 @@ const groups: { id: GroupId; label: string }[] = [
         type="button"
         class="group-item"
         :class="{ active: active === group.id }"
+        :data-group="group.id"
         :aria-current="active === group.id ? 'page' : undefined"
-        :title="group.label"
+        :title="group.hint"
         @click="emit('select', group.id)"
       >
         <svg
@@ -36,7 +57,7 @@ const groups: { id: GroupId; label: string }[] = [
           viewBox="0 0 20 20"
           fill="none"
           stroke="currentColor"
-          stroke-width="1.6"
+          stroke-width="1.7"
           stroke-linecap="round"
           aria-hidden="true"
         >
@@ -51,7 +72,7 @@ const groups: { id: GroupId; label: string }[] = [
           viewBox="0 0 20 20"
           fill="none"
           stroke="currentColor"
-          stroke-width="1.6"
+          stroke-width="1.7"
           stroke-linecap="round"
           stroke-linejoin="round"
           aria-hidden="true"
@@ -66,9 +87,10 @@ const groups: { id: GroupId; label: string }[] = [
     </nav>
 
     <div class="sidebar-footer">
+      <span class="sidebar-hint">Ctrl+Enter 换行</span>
       <button
         type="button"
-        class="settings-button"
+        class="settings-btn"
         title="设置 (?)"
         aria-label="打开设置"
         @click="emit('openSettings')"
@@ -80,6 +102,7 @@ const groups: { id: GroupId; label: string }[] = [
             stroke-linejoin="round"
           />
         </svg>
+        <span class="settings-label">设置</span>
       </button>
     </div>
   </aside>
@@ -87,29 +110,36 @@ const groups: { id: GroupId; label: string }[] = [
 
 <style scoped>
 .sidebar {
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  width: 148px;
+  min-width: 0;
   min-height: 0;
-  padding: 12px 10px;
-  background: var(--plugin-sidebar, #f6f7f9);
+  padding: 10px 8px;
+  background: var(--plugin-surface-alt, #f2f4f7);
 }
 
 .group-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
+  min-width: 0;
 }
 
 .group-item {
+  box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   width: 100%;
-  padding: 8px 10px;
+  min-width: 0;
+  padding: 7px 8px;
   border-radius: 8px;
   font-size: 13px;
+  line-height: 1.2;
   color: var(--plugin-text, #1f2329);
   transition: background 0.15s ease, color 0.15s ease;
 }
@@ -126,8 +156,8 @@ const groups: { id: GroupId; label: string }[] = [
 
 .group-icon {
   flex: none;
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
 }
 
 .group-label {
@@ -141,9 +171,9 @@ const groups: { id: GroupId; label: string }[] = [
 
 .group-count {
   flex: none;
-  min-width: 18px;
+  min-width: 16px;
   text-align: right;
-  font-size: 12px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--plugin-text-muted, #8a919f);
 }
@@ -154,49 +184,104 @@ const groups: { id: GroupId; label: string }[] = [
 
 .sidebar-footer {
   display: flex;
-  justify-content: flex-end;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
 }
 
-.settings-button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
+.sidebar-hint {
+  padding-left: 4px;
+  font-size: 10px;
+  line-height: 1.3;
+  white-space: nowrap;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.settings-btn {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
   border-radius: 8px;
+  font-size: 12px;
   color: var(--plugin-text-muted, #8a919f);
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.settings-button:hover {
+.settings-btn:hover {
   background: color-mix(in srgb, var(--plugin-accent, #2f6bff) 12%, transparent);
   color: var(--plugin-accent, #2f6bff);
 }
 
-.settings-button svg {
-  width: 17px;
-  height: 17px;
+.settings-btn svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.settings-label {
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 720px) {
   .sidebar {
+    width: 60px;
     align-items: center;
-    padding: 10px 6px;
+    padding: 10px 4px;
+  }
+
+  .group-list,
+  .sidebar-footer {
+    width: 100%;
+    align-items: center;
   }
 
   .group-item {
     flex-direction: column;
     gap: 2px;
-    padding: 8px 4px;
+    padding: 7px 2px;
   }
 
-  .group-label {
+  .group-label,
+  .settings-label,
+  .sidebar-hint {
     display: none;
   }
 
   .group-count {
     min-width: 0;
     text-align: center;
-    font-size: 11px;
+    font-size: 10px;
+  }
+
+  .settings-btn {
+    justify-content: center;
+    padding: 6px 2px;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  .sidebar {
+    background: var(--plugin-surface-alt, #35383d);
+  }
+
+  .group-item:hover,
+  .settings-btn:hover {
+    background: var(--plugin-accent-soft, rgba(88, 156, 255, 0.18));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .group-item,
+  .settings-btn {
+    transition: none;
   }
 }
 </style>
