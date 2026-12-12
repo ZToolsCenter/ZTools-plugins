@@ -15,6 +15,8 @@ import {
   buildZipTasks,
   collectReferencedZipAssets,
   downloadAndConvertAssets,
+  formatCpuUsage,
+  getLinuxCpuCapacity,
   normalizePluginForServer,
   packDirectoryAsZpx,
   resolvePlannedAssetPath,
@@ -22,6 +24,51 @@ import {
   runWithConcurrency,
   validateDistAssets,
 } from './download-latest-assets.js';
+
+test('CPU capacity respects cgroup quotas and falls back to available parallelism', () => {
+  const read = files => path => {
+    if (!(path in files)) throw new Error('not mounted');
+    return files[path];
+  };
+  assert.equal(getLinuxCpuCapacity(16, read({ '/sys/fs/cgroup/cpu.max': '400000 100000\n' })), 4);
+  assert.equal(getLinuxCpuCapacity(2, read({ '/sys/fs/cgroup/cpu.max': '800000 100000' })), 2);
+  assert.equal(getLinuxCpuCapacity(8, read({
+    '/sys/fs/cgroup/cpu/cpu.cfs_quota_us': '150000',
+    '/sys/fs/cgroup/cpu/cpu.cfs_period_us': '100000',
+  })), 1.5);
+  assert.equal(getLinuxCpuCapacity(8, read({ '/sys/fs/cgroup/cpu.max': 'max 100000' })), 8);
+  assert.equal(getLinuxCpuCapacity(8, read({})), 8);
+});
+
+test('CPU usage reports average cores and the share of available capacity', () => {
+  assert.equal(formatCpuUsage(2500, 1000, 4), '62.5%（平均占用 2.50 核）');
+  assert.equal(formatCpuUsage(0, 1000, 4), '0.0%（平均占用 0.00 核）');
+  assert.equal(formatCpuUsage(0, 0, 4), '无任务');
+});
+
+test('conversion CPU time counts overlapping workers once and excludes idle gaps', async t => {
+  let user = 0;
+  let system = 0;
+  t.mock.method(process, 'cpuUsage', () => ({ user, system }));
+  const timing = await runAssetPipeline([1, 2, 3], {
+    downloadConcurrency: 1,
+    convertConcurrency: 2,
+    async download(item) {
+      if (item === 3) {
+        await timers.setImmediate();
+        user += 100000; // 前两个转换都已结束，等待第三个 ZIP 时不计入转换。
+      }
+    },
+    async convert(item) {
+      if (item === 1) await timers.setImmediate();
+      user += 2000;
+      system += 1000;
+    },
+  });
+  assert.equal(timing.conversionCpuMs, 9);
+  assert.ok(timing.conversionActiveMs > 0);
+  assert.ok(timing.conversionActiveMs <= timing.conversionMs);
+});
 
 test('runWithConcurrency limits active tasks and preserves result order', async () => {
   let activeTasks = 0;
@@ -97,7 +144,9 @@ test('an empty queue restarts on later downloads and handles removal of all plug
     async download() { await timers.setImmediate(); },
     async convert(item) { converted.push(item); },
   };
-  assert.deepEqual(await runAssetPipeline([], options), { downloadMs: 0, conversionMs: 0, overlapMs: 0 });
+  assert.deepEqual(await runAssetPipeline([], options), {
+    downloadMs: 0, conversionMs: 0, conversionActiveMs: 0, conversionCpuMs: 0, overlapMs: 0,
+  });
   await runAssetPipeline([1, 2, 3], options);
   assert.deepEqual(converted, [1, 2, 3]);
 });

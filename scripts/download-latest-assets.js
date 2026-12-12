@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 import * as asar from '@electron/asar';
 import extractZip from 'extract-zip';
-import { createReadStream, createWriteStream, existsSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -28,7 +28,7 @@ const BASE64_IMAGE_PUBLIC_PATH = 'images/logo';
 const DOWNLOAD_MAX_ATTEMPTS = 5;
 const DOWNLOAD_RETRY_DELAY_MS = 2000;
 const DEFAULT_DOWNLOAD_CONCURRENCY = 8;
-const DEFAULT_CONVERT_CONCURRENCY = 2;
+const DEFAULT_CONVERT_CONCURRENCY = 4;
 const DOWNLOAD_CONCURRENCY = parseConcurrency(process.env.DOWNLOAD_CONCURRENCY, DEFAULT_DOWNLOAD_CONCURRENCY);
 const CONVERT_CONCURRENCY = parseConcurrency(process.env.CONVERT_CONCURRENCY, DEFAULT_CONVERT_CONCURRENCY);
 const GITHUB_RELEASE_ASSET_URL_PATTERN = /^https:\/\/github\.com\/ZToolsCenter\/ZTools-plugins\/releases\/download\/[^/]+\/([^/?#]+)([?#].*)?$/;
@@ -57,6 +57,42 @@ function printUsage() {
 function parseConcurrency(value, fallback) {
   const count = Number(value);
   return Number.isSafeInteger(count) && count > 0 ? count : fallback;
+}
+
+// 构建容器的 CPU 时间配额可能小于进程可见的逻辑核数。
+export function getLinuxCpuCapacity(cores, read = readFileSync) {
+  function readLimit(path) {
+    try {
+      return read(`/sys/fs/cgroup/${path}`, 'utf8').trim();
+    } catch {
+      return '';
+    }
+  }
+
+  let [quota, period] = readLimit('cpu.max').split(/\s+/);
+  if (!quota) {
+    // 兼容使用 cgroup v1 的构建环境。
+    for (const dir of ['cpu', 'cpu,cpuacct']) {
+      quota = readLimit(`${dir}/cpu.cfs_quota_us`);
+      if (quota) {
+        period = readLimit(`${dir}/cpu.cfs_period_us`);
+        break;
+      }
+    }
+  }
+  const limit = Number(quota) / Number(period);
+  return Number.isFinite(limit) && limit > 0 ? Math.min(cores, limit) : cores;
+}
+
+function cpuTimeMs() {
+  const { user, system } = process.cpuUsage();
+  return (user + system) / 1000;
+}
+
+export function formatCpuUsage(cpuMs, elapsedMs, cores) {
+  if (elapsedMs <= 0) return '无任务';
+  const usedCores = cpuMs / elapsedMs;
+  return `${(usedCores / cores * 100).toFixed(1)}%（平均占用 ${usedCores.toFixed(2)} 核）`;
 }
 
 function getRepoInfo() {
@@ -839,11 +875,17 @@ export async function runAssetPipeline(tasks, {
   let conversionMs = 0;
   let busySince;
   let busyMs = 0;
+  let busyCpuSince;
+  let busyCpuMs = 0;
 
   async function consumeReady() {
     const now = performance.now();
     firstConversionAt ??= now;
-    if (active === 0) busySince = now;
+    // CPU 计时覆盖整个进程，只在转换任务数从 0 变为 1 时开始，避免并发重复计数。
+    if (active === 0) {
+      busySince = now;
+      busyCpuSince = cpuTimeMs();
+    }
     active++;
     try {
       while (ready.length && !signal.aborted) {
@@ -855,7 +897,10 @@ export async function runAssetPipeline(tasks, {
       const finishedAt = performance.now();
       conversionMs = finishedAt - firstConversionAt;
       active--;
-      if (active === 0) busyMs += finishedAt - busySince;
+      if (active === 0) {
+        busyMs += finishedAt - busySince;
+        busyCpuMs += cpuTimeMs() - busyCpuSince;
+      }
     }
   }
 
@@ -881,6 +926,8 @@ export async function runAssetPipeline(tasks, {
   return {
     downloadMs: tasks.length ? downloadsFinishedAt - startedAt : 0,
     conversionMs,
+    conversionActiveMs: busyMs,
+    conversionCpuMs: busyCpuMs,
     overlapMs,
   };
 }
@@ -1159,6 +1206,8 @@ async function syncPluginsToZToolsServer() {
 function printBuildStats(plan, zipCount, stats) {
   const seconds = ms => `${(ms / 1000).toFixed(2)}s`;
   const mib = bytes => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
+  const parallelism = availableParallelism();
+  const cores = process.platform === 'linux' ? getLinuxCpuCapacity(parallelism) : parallelism;
   console.log(`
 ========== 构建性能统计 ==========
 插件总数: ${plan.entries.length}（变更/新增 ${plan.changedPlugins.length}，计划复用 ${plan.reusedPlugins.length}）
@@ -1167,12 +1216,15 @@ function printBuildStats(plan, zipCount, stats) {
 ZIP 下载总量: ${mib(stats.zipBytes)}，ZPX 产物总量: ${mib(stats.zpxBytes)}
 清单准备耗时: ${seconds(stats.prepareMs)}
 下载阶段跨度: ${seconds(stats.downloadMs)}
-转换阶段跨度: ${seconds(stats.conversionMs)}
+转换阶段跨度: ${seconds(stats.conversionMs)}（任务活跃 ${seconds(stats.conversionActiveMs)}）
 下载转换重叠: ${seconds(stats.overlapMs)}
 下载及转换总耗时: ${seconds(stats.pipelineMs)}
 图标处理耗时: ${seconds(stats.logoMs)}
 平台同步耗时: ${ZTOOLS_SERVER_TOKEN ? seconds(stats.syncMs) : '已跳过'}
 ZIP 下载重试: ${stats.retries} 次，GitHub 回退: ${stats.fallbacks} 次
+可用 CPU（估算）: ${cores} 核
+构建进程平均 CPU 利用率: ${formatCpuUsage(stats.totalCpuMs, stats.totalMs, cores)}
+转换活跃时进程平均 CPU 利用率（含并行下载）: ${formatCpuUsage(stats.conversionCpuMs, stats.conversionActiveMs, cores)}
 进程峰值内存: ${mib(process.resourceUsage().maxRSS * 1024)}
 总构建耗时: ${seconds(stats.totalMs)}
 ==================================`);
@@ -1186,6 +1238,7 @@ async function main() {
   }
 
   const startedAt = performance.now();
+  const startedCpuMs = cpuTimeMs();
   const { owner, repo } = getRepoInfo();
   const latestReleaseUrl = `https://api.github.com/repos/${owner}/${repo}/releases/latest`;
 
@@ -1230,6 +1283,7 @@ async function main() {
     logoMs,
     syncMs: finishedAt - validatedAt,
     totalMs: finishedAt - startedAt,
+    totalCpuMs: cpuTimeMs() - startedCpuMs,
   });
   console.log(`\n✓ 增量资产已整理到 ${DIST_DIR}，共 ${extractPluginsList(finalPluginsJson).length} 个插件`);
 }
