@@ -5,7 +5,7 @@
   "description": "毫秒级检索备忘与常用片段，回车直接粘贴到当前应用；支持图文混排备忘与 OCR 搜索、拼音搜索、分组标签、占位符、批量管理与导入导出",
   "author": "皮皮虾我们走",
   "homepage": "https://github.com/Particaly/ztools-plugins-monorepo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "index.html",
   "preload": "preload/services.cjs",
   "logo": "logo.png",

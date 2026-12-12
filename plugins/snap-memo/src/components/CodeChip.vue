@@ -53,19 +53,31 @@ function onClick(e: ModifierState): Promise<void> {
   margin: 0 1px;
   border-radius: 5px;
   background: var(--sm-surface-2);
-  border: var(--sm-control-border-w) solid var(--sm-border);
   color: var(--sm-text);
   cursor: copy;
   transition:
-    border-color var(--sm-dur-fast) var(--sm-ease-out),
+    box-shadow var(--sm-dur-fast) var(--sm-ease-out),
     background var(--sm-dur-fast) var(--sm-ease-out);
   word-break: break-all;
+  /*
+   * 描边必须用内嵌环（inset ring）而不是真实 border：inline 盒的 border/padding 不参与
+   * 行盒高度计算，摘要容器（.preview-clip / .preview-clamp）是 overflow:hidden 且顶部无留白，
+   * 首行代码片的上边框会探出行盒顶缘被整条裁掉——左/右/下三边完好、唯独顶边消失
+   * （实测截图里底色顶缘完整可见，被裁的正是底色之外那一圈 border）。
+   * 内嵌环画在底色区域内侧：底色可见之处它必然可见，四个边都不会被行盒/容器裁切
+   * （SecretSpan 的粉框同处首行却四边完整，用的就是同一策略）。
+   * 粗细不随设备像素缩水（至少 1px），代码片落在半像素位置上时顶边也不会被抗锯齿抹没。
+   */
+  box-shadow: inset 0 0 0 max(1px, var(--sm-control-border-w)) var(--sm-border);
 }
 
 .code-chip:hover,
 .code-chip:focus-visible {
-  border-color: var(--sm-accent);
+  /*
+   * 悬停描边同用内嵌环换色（accent）；粗细与常态一致，四条边都实。
+   */
   background: var(--sm-hover);
+  box-shadow: inset 0 0 0 max(1px, var(--sm-control-border-w)) var(--sm-accent);
   outline: none;
 }
 

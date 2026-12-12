@@ -1,6 +1,6 @@
 {
   "name": "snap-memo",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "ZTools 速贴备忘：毫秒级检索备忘与常用片段，回车直接粘贴到当前应用",
   "type": "module",
   "private": true,
