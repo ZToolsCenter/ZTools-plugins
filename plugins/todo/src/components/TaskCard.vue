@@ -1,0 +1,385 @@
+<script setup lang="ts">
+import { computed, nextTick } from 'vue'
+import { formatDateLabel } from '../todo/date'
+import { renderMarkdown } from '../todo/markdown'
+import type { TodoItem } from '../todo/types'
+
+const props = defineProps<{
+  item: TodoItem
+  selected: boolean
+  editing: boolean
+  editingText: string
+  renderMarkdownText: boolean
+  showCreatedAt: boolean
+  showCompletedAt: boolean
+  draggable: boolean
+  dragging: boolean
+  dropBefore: boolean
+  dropAfter: boolean
+  /** 是否渲染拖动手柄（仅待处理分组）。 */
+  showHandle: boolean
+}>()
+
+const emit = defineEmits<{
+  select: []
+  startEdit: []
+  toggle: []
+  remove: []
+  'update:editingText': [value: string]
+  commitEdit: []
+  dragStart: [event: DragEvent]
+  dragOver: [event: DragEvent]
+  drop: [event: DragEvent]
+  dragEnd: []
+  armDrag: []
+  disarmDrag: []
+}>()
+
+/** 渲染后的安全 HTML；关闭 Markdown 时为空。 */
+const renderedHtml = computed(() => (props.renderMarkdownText ? renderMarkdown(props.item.text) : ''))
+
+/** 完成时间文本。 */
+const completedText = computed(() => {
+  if (!props.item.done) return ''
+  const label = formatDateLabel(props.item.completedAt)
+  return label ? `完成于 ${label}` : '完成时间未知'
+})
+
+/** 创建时间文本。 */
+const createdText = computed(() => `创建于 ${formatDateLabel(props.item.createdAt)}`)
+
+/**
+ * 编辑框输入时同步文本。
+ * @param event 输入事件。
+ * @returns 无返回值。
+ */
+function handleInput(event: Event): void {
+  const target = event.target
+  if (target instanceof HTMLTextAreaElement) emit('update:editingText', target.value)
+}
+
+/**
+ * 编辑框按键：Enter 保存；Ctrl/Cmd+Enter 显式插入换行。
+ * @param event 键盘事件。
+ * @returns 无返回值。
+ */
+function handleEditorKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Enter') return
+  const target = event.target
+  if (!(target instanceof HTMLTextAreaElement)) return
+  if (event.ctrlKey || event.metaKey) {
+    event.preventDefault()
+    const start = target.selectionStart ?? target.value.length
+    const end = target.selectionEnd ?? start
+    const next = `${target.value.slice(0, start)}\n${target.value.slice(end)}`
+    emit('update:editingText', next)
+    nextTick(() => {
+      target.selectionStart = start + 1
+      target.selectionEnd = start + 1
+    })
+    return
+  }
+  if (event.shiftKey) return
+  event.preventDefault()
+  emit('commitEdit')
+}
+</script>
+
+<template>
+  <article
+    class="task-card"
+    :class="{
+      selected,
+      editing,
+      done: item.done,
+      dragging,
+      'drop-before': dropBefore,
+      'drop-after': dropAfter,
+    }"
+    :data-id="item.id"
+    :data-done="item.done ? 'true' : 'false'"
+    :draggable="draggable"
+    role="listitem"
+    @click="emit('select')"
+    @dblclick="emit('startEdit')"
+    @dragstart="emit('dragStart', $event)"
+    @dragover="emit('dragOver', $event)"
+    @drop="emit('drop', $event)"
+    @dragend="emit('dragEnd')"
+  >
+    <button
+      v-if="showHandle"
+      type="button"
+      class="drag-handle"
+      title="拖动排序（Alt+↑/↓ 也可移动）"
+      aria-label="拖动排序"
+      @mousedown="emit('armDrag')"
+      @mouseup="emit('disarmDrag')"
+      @click.stop
+    >
+      <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">
+        <circle cx="3" cy="3" r="1.2" />
+        <circle cx="7" cy="3" r="1.2" />
+        <circle cx="3" cy="8" r="1.2" />
+        <circle cx="7" cy="8" r="1.2" />
+        <circle cx="3" cy="13" r="1.2" />
+        <circle cx="7" cy="13" r="1.2" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="check"
+      role="checkbox"
+      :aria-checked="item.done ? 'true' : 'false'"
+      :aria-label="item.done ? '标记为待处理' : '标记为已完成'"
+      @click.stop="emit('toggle')"
+    >
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2.2"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M3.4 8.4 6.6 11.6 12.6 4.8" />
+      </svg>
+    </button>
+
+    <div class="task-body">
+      <textarea
+        v-if="editing"
+        class="edit-input"
+        rows="1"
+        :value="editingText"
+        aria-label="编辑任务"
+        @input="handleInput"
+        @keydown="handleEditorKeydown"
+        @blur="emit('commitEdit')"
+        @click.stop
+      />
+      <template v-else>
+        <div v-if="renderMarkdownText" class="task-text" :class="{ done: item.done }" v-html="renderedHtml" />
+        <div v-else class="task-text" :class="{ done: item.done }">{{ item.text }}</div>
+        <span v-if="item.done && showCompletedAt" class="task-meta">{{ completedText }}</span>
+        <span v-else-if="!item.done && showCreatedAt" class="task-meta">{{ createdText }}</span>
+      </template>
+    </div>
+
+    <button type="button" class="delete-btn" title="删除任务" aria-label="删除任务" @click.stop="emit('remove')">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+        <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+  </article>
+</template>
+
+<style scoped>
+.task-card {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--plugin-border, #e6e8eb);
+  border-radius: var(--plugin-radius, 10px);
+  background: var(--plugin-surface, #fff);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.task-card:hover {
+  border-color: color-mix(in srgb, var(--plugin-accent, #2f6bff) 45%, var(--plugin-border, #e6e8eb));
+}
+
+.task-card.selected {
+  border-color: var(--plugin-accent, #2f6bff);
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+}
+
+.task-card.editing {
+  cursor: text;
+}
+
+.task-card.dragging {
+  opacity: 0.45;
+}
+
+.task-card.drop-before::before,
+.task-card.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--plugin-accent, #2f6bff);
+}
+
+.task-card.drop-before::before {
+  top: -4px;
+}
+
+.task-card.drop-after::after {
+  bottom: -4px;
+}
+
+.drag-handle {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 14px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--plugin-text-muted, #8a919f);
+  opacity: 0;
+  cursor: grab;
+  transition: opacity 0.15s ease;
+}
+
+.task-card:hover .drag-handle,
+.task-card.selected .drag-handle {
+  opacity: 0.75;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle svg {
+  width: 10px;
+  height: 16px;
+}
+
+.check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  margin-top: 1px;
+  border: 1.6px solid var(--plugin-border, #e6e8eb);
+  border-radius: 6px;
+  background: var(--plugin-surface, #fff);
+  color: transparent;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.check:hover {
+  border-color: var(--plugin-accent, #2f6bff);
+}
+
+.check[aria-checked='true'] {
+  border-color: var(--plugin-accent, #2f6bff);
+  background: var(--plugin-accent, #2f6bff);
+  color: #fff;
+}
+
+.check svg {
+  width: 13px;
+  height: 13px;
+}
+
+.task-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-text {
+  font-size: 13.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.task-text.done {
+  color: var(--plugin-text-muted, #8a919f);
+  text-decoration: line-through;
+}
+
+.task-text :deep(code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--plugin-surface-alt, #f2f4f7);
+  font-size: 12px;
+}
+
+.task-text :deep(a) {
+  color: var(--plugin-accent, #2f6bff);
+}
+
+.task-text :deep(.md-code-block) {
+  margin: 6px 0;
+  padding: 8px 10px;
+  overflow-x: auto;
+  border-radius: 8px;
+  background: var(--plugin-surface-alt, #f2f4f7);
+}
+
+.task-text :deep(.md-code-block code) {
+  padding: 0;
+  background: none;
+}
+
+.task-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.edit-input {
+  display: block;
+  width: 100%;
+  min-height: 24px;
+  max-height: 200px;
+  padding: 3px 6px;
+  field-sizing: content;
+  border: 1px solid var(--plugin-accent, #2f6bff);
+  border-radius: 6px;
+  background: var(--plugin-surface, #fff);
+  font-family: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  resize: none;
+  overflow-y: auto;
+  outline: none;
+}
+
+.delete-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--plugin-text-muted, #8a919f);
+  opacity: 0;
+  transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.task-card:hover .delete-btn,
+.task-card.selected .delete-btn,
+.delete-btn:focus-visible {
+  opacity: 1;
+}
+
+.delete-btn:hover {
+  background: var(--plugin-danger-soft, rgba(229, 72, 77, 0.12));
+  color: var(--plugin-danger, #e5484d);
+}
+
+.delete-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+@media (hover: none) {
+  .delete-btn,
+  .drag-handle {
+    opacity: 1;
+  }
+}
+</style>

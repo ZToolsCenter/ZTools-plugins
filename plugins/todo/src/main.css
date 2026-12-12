@@ -7,7 +7,6 @@
   --plugin-accent-soft: color-mix(in srgb, var(--plugin-accent) 14%, transparent);
 
   --plugin-surface: #ffffff;
-  --plugin-sidebar: #f6f7f9;
   --plugin-surface-alt: #f2f4f7;
   --plugin-text: #1f2329;
   --plugin-text-muted: #8a919f;
@@ -21,7 +20,6 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --plugin-surface: #2b2d31;
-    --plugin-sidebar: #232529;
     --plugin-surface-alt: #35383d;
     --plugin-text: #e8eaed;
     --plugin-text-muted: #9aa0a6;
@@ -30,6 +28,13 @@
     --plugin-danger-soft: rgba(229, 72, 77, 0.18);
     --plugin-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   }
+}
+
+/* 统一盒模型：textarea 自适应高度依赖 scrollHeight 包含内边距。 */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
 }
 
 html,
@@ -64,7 +69,8 @@ button:disabled {
   cursor: not-allowed;
 }
 
-input {
+input,
+textarea {
   font: inherit;
   color: inherit;
 }

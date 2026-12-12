@@ -2,8 +2,13 @@
 import type { TodoSettings } from '../todo/types'
 
 const props = defineProps<{
+  /** 当前设置快照。 */
   settings: TodoSettings
-  doneCount: number
+  /** 两个分组的条目数量。 */
+  counts: { pending: number; done: number }
+  /** 全部条目数量，用于数据区统计。 */
+  totalCount: number
+  /** 「清空已完成」是否处于二次确认状态。 */
   clearArmed: boolean
 }>()
 
@@ -13,21 +18,59 @@ const emit = defineEmits<{
   clearCompleted: []
 }>()
 
+/** 单个设置开关的展示信息，说明文案与插件真实行为保持一致。 */
+interface SettingEntry {
+  /** 设置字段名，同时作为 data-setting 的值。 */
+  key: keyof TodoSettings
+  /** 开关标题。 */
+  title: string
+  /** 开关说明。 */
+  hint: string
+}
+
+/** 四个显示类开关，顺序即面板展示顺序。 */
+const settingEntries: SettingEntry[] = [
+  {
+    key: 'renderMarkdown',
+    title: '渲染 Markdown',
+    hint: '按 Markdown 渲染任务文本（粗体、行内代码、删除线、链接、代码块）',
+  },
+  {
+    key: 'showCreatedAt',
+    title: '显示创建时间',
+    hint: '在任务下方显示创建时间',
+  },
+  {
+    key: 'showCompletedAt',
+    title: '显示完成时间',
+    hint: '在已完成任务下方显示完成时间（旧数据无完成时间时不显示）',
+  },
+  {
+    key: 'groupDoneByDate',
+    title: '已完成按时间分区',
+    hint: '已完成列表按「近三天 / 更早」分区',
+  },
+]
+
+/** 快捷键表；只列出插件真实注册的绑定。 */
 const shortcuts: { label: string; keys: string }[] = [
-  { label: '上一个任务', keys: 'k / ↑' },
   { label: '下一个任务', keys: 'j / ↓' },
+  { label: '上一个任务', keys: 'k / ↑' },
   { label: '上一个分组', keys: 'h / ←' },
   { label: '下一个分组', keys: 'l / →' },
-  { label: '完成/取消完成', keys: 'Space' },
-  { label: '编辑任务', keys: 'Enter / i' },
-  { label: '新建任务', keys: 'Tab / Ctrl + N' },
-  { label: '搜索待办', keys: '/' },
-  { label: '删除任务', keys: 'dd / Delete' },
+  { label: '完成 / 取消完成', keys: 'Space' },
+  { label: '编辑任务', keys: 'Enter 或 i' },
+  { label: '进入编辑', keys: '双击' },
+  { label: '新建任务', keys: 'Tab 或 Ctrl+N' },
+  { label: '搜索', keys: '/' },
+  { label: '取消编辑 / 关闭设置 / 失焦', keys: 'Esc' },
+  { label: '删除任务', keys: 'dd 或 Delete' },
   { label: '跳到顶部', keys: 'gg' },
   { label: '跳到底部', keys: 'G' },
   { label: '打开设置', keys: '?' },
-  { label: '关闭设置面板', keys: 'Esc' },
-  { label: '取消编辑', keys: 'Esc' },
+  { label: '上移 / 下移待处理任务', keys: 'Alt+↑ / Alt+↓' },
+  { label: '新建 / 编辑框内换行', keys: 'Ctrl+Enter（或 Cmd+Enter）' },
+  { label: '新建框提交 / 编辑框保存', keys: 'Enter' },
 ]
 
 /**
@@ -41,16 +84,14 @@ function toggle(key: keyof TodoSettings): void {
 </script>
 
 <template>
-  <div class="settings-layer" @click="emit('close')">
-    <section class="settings-panel" aria-label="设置" @click.stop>
+  <div class="settings-layer" @click.self="emit('close')">
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="设置">
       <header class="settings-header">
-        <div>
-          <h2>设置</h2>
-          <p>调整待办和快捷键行为</p>
-        </div>
+        <h2>设置</h2>
+        <p class="settings-subtitle">说明与插件实际行为保持一致</p>
         <button
           type="button"
-          class="icon-button"
+          class="settings-close"
           title="关闭 (Esc)"
           aria-label="关闭设置"
           @click="emit('close')"
@@ -61,65 +102,67 @@ function toggle(key: keyof TodoSettings): void {
         </button>
       </header>
 
-      <section class="settings-section">
-        <h3>显示</h3>
-        <div class="setting-row">
-          <div class="setting-copy">
-            <span class="setting-title">渲染 Markdown</span>
-            <span class="setting-hint">支持 **粗体**、`代码`、~~删除线~~ 和链接</span>
-          </div>
+      <div class="settings-body">
+        <section class="settings-section">
+          <h3>显示</h3>
+          <label
+            v-for="entry in settingEntries"
+            :key="entry.key"
+            class="setting-row"
+          >
+            <span class="setting-copy">
+              <span class="setting-title">{{ entry.title }}</span>
+              <span class="setting-hint">{{ entry.hint }}</span>
+            </span>
+            <button
+              type="button"
+              class="switch"
+              role="switch"
+              :data-setting="entry.key"
+              :aria-checked="settings[entry.key]"
+              :aria-label="entry.title"
+              @click.prevent.stop="toggle(entry.key)"
+            >
+              <span class="switch-thumb" />
+            </button>
+          </label>
+        </section>
+
+        <section class="settings-section">
+          <h3>Vim 快捷键</h3>
+          <dl class="shortcut-list">
+            <div v-for="row in shortcuts" :key="row.label" class="shortcut-row">
+              <dt>{{ row.label }}</dt>
+              <dd>{{ row.keys }}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <section class="settings-section">
+          <h3>数据</h3>
+          <p class="data-summary">
+            待处理 {{ counts.pending }} 项 · 已完成 {{ counts.done }} 项 · 共 {{ totalCount }} 项
+          </p>
+          <p class="data-hint">
+            数据保存在 ZTools 本地存储（键 <code>todo-plugin-state-v1</code>），重装插件不会丢失
+          </p>
+        </section>
+
+        <section class="settings-section">
+          <h3>危险操作</h3>
           <button
             type="button"
-            class="switch"
-            role="switch"
-            :aria-checked="settings.renderMarkdown"
-            aria-label="渲染 Markdown"
-            @click="toggle('renderMarkdown')"
+            class="danger-button"
+            :class="{ armed: clearArmed }"
+            :disabled="counts.done === 0"
+            @click="emit('clearCompleted')"
           >
-            <span class="switch-thumb" />
+            {{ clearArmed ? '再次点击确认清空' : `清空已完成（${counts.done}）` }}
           </button>
-        </div>
-        <div class="setting-row">
-          <div class="setting-copy">
-            <span class="setting-title">显示创建时间</span>
-            <span class="setting-hint">在任务文本下方展示添加时间</span>
-          </div>
-          <button
-            type="button"
-            class="switch"
-            role="switch"
-            :aria-checked="settings.showCreatedAt"
-            aria-label="显示创建时间"
-            @click="toggle('showCreatedAt')"
-          >
-            <span class="switch-thumb" />
-          </button>
-        </div>
-      </section>
-
-      <section class="settings-section">
-        <h3>操作</h3>
-        <button
-          type="button"
-          class="danger-button"
-          :class="{ armed: clearArmed }"
-          :disabled="doneCount === 0"
-          @click="emit('clearCompleted')"
-        >
-          {{ clearArmed ? `再次点击确认清空 ${doneCount} 条` : '清空已完成任务' }}
-        </button>
-        <span v-if="doneCount === 0" class="setting-hint block">暂无已完成任务</span>
-      </section>
-
-      <section class="settings-section">
-        <h3>Vim 快捷键</h3>
-        <dl class="shortcut-list">
-          <div v-for="shortcut in shortcuts" :key="shortcut.label" class="shortcut-row">
-            <dt>{{ shortcut.label }}</dt>
-            <dd>{{ shortcut.keys }}</dd>
-          </div>
-        </dl>
-      </section>
+          <p v-if="counts.done === 0" class="danger-hint">暂无已完成任务</p>
+          <p v-else class="danger-hint">清空后不可恢复，请谨慎操作</p>
+        </section>
+      </div>
     </section>
   </div>
 </template>
@@ -130,21 +173,25 @@ function toggle(key: keyof TodoSettings): void {
   inset: 0;
   z-index: 20;
   display: flex;
-  justify-content: flex-end;
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(3px);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.32);
   animation: layer-fade 0.15s ease;
 }
 
 .settings-panel {
-  width: min(340px, 92vw);
-  height: 100%;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 420px;
+  max-height: 78vh;
   overflow-y: auto;
-  padding: 18px 20px 28px;
+  overscroll-behavior: contain;
+  border: 1px solid var(--plugin-border, #e6e8eb);
+  border-radius: var(--plugin-radius, 10px);
   background: var(--plugin-surface, #fff);
-  border-left: 1px solid var(--plugin-border, #e6e8eb);
   box-shadow: var(--plugin-shadow, 0 8px 24px rgba(15, 23, 42, 0.16));
-  animation: panel-slide 0.18s ease;
+  animation: panel-pop 0.16s ease;
 }
 
 @keyframes layer-fade {
@@ -156,10 +203,10 @@ function toggle(key: keyof TodoSettings): void {
   }
 }
 
-@keyframes panel-slide {
+@keyframes panel-pop {
   from {
-    transform: translateX(18px);
-    opacity: 0.4;
+    transform: translateY(6px) scale(0.98);
+    opacity: 0.5;
   }
   to {
     transform: none;
@@ -168,54 +215,69 @@ function toggle(key: keyof TodoSettings): void {
 }
 
 .settings-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 2px 12px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--plugin-border, #e6e8eb);
+  background: var(--plugin-surface, #fff);
 }
 
 .settings-header h2 {
+  grid-column: 1;
   margin: 0;
-  font-size: 18px;
+  font-size: 16px;
   font-weight: 650;
 }
 
-.settings-header p {
-  margin: 4px 0 0;
+.settings-subtitle {
+  grid-column: 1 / -1;
+  margin: 0;
   font-size: 12px;
+  line-height: 1.4;
   color: var(--plugin-text-muted, #8a919f);
 }
 
-.icon-button {
+.settings-close {
   display: grid;
+  grid-column: 2;
+  grid-row: 1;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
   color: var(--plugin-text-muted, #8a919f);
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.icon-button:hover {
+.settings-close:hover {
   background: var(--plugin-surface-alt, #f2f4f7);
   color: var(--plugin-text, #1f2329);
 }
 
-.icon-button svg {
-  width: 16px;
-  height: 16px;
+.settings-close svg {
+  width: 15px;
+  height: 15px;
+}
+
+.settings-body {
+  padding: 2px 16px 16px;
 }
 
 .settings-section {
-  margin-top: 22px;
+  margin-top: 16px;
 }
 
 .settings-section h3 {
-  margin: 0 0 6px;
-  font-size: 13px;
+  margin: 0 0 4px;
+  font-size: 12px;
   font-weight: 650;
-  letter-spacing: 0.02em;
-  color: var(--plugin-text, #1f2329);
+  letter-spacing: 0.04em;
+  color: var(--plugin-text-muted, #8a919f);
 }
 
 .setting-row {
@@ -223,7 +285,8 @@ function toggle(key: keyof TodoSettings): void {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 8px 0;
+  padding: 7px 0;
+  cursor: pointer;
 }
 
 .setting-copy {
@@ -232,32 +295,32 @@ function toggle(key: keyof TodoSettings): void {
 
 .setting-title {
   display: block;
-  font-size: 14px;
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--plugin-text, #1f2329);
 }
 
 .setting-hint {
   display: block;
-  margin-top: 2px;
-  font-size: 12px;
-  line-height: 1.5;
+  margin-top: 1px;
+  font-size: 11px;
+  line-height: 1.45;
   color: var(--plugin-text-muted, #8a919f);
-}
-
-.setting-hint.block {
-  margin-top: 8px;
 }
 
 .switch {
   position: relative;
   flex: none;
-  width: 40px;
-  height: 22px;
+  width: 34px;
+  height: 19px;
+  border: 1px solid var(--plugin-border, #e6e8eb);
   border-radius: 999px;
-  background: var(--plugin-border, #e6e8eb);
-  transition: background 0.15s ease;
+  background: var(--plugin-surface-alt, #f2f4f7);
+  transition: background 0.15s ease, border-color 0.15s ease;
 }
 
 .switch[aria-checked='true'] {
+  border-color: var(--plugin-accent, #2f6bff);
   background: var(--plugin-accent, #2f6bff);
 }
 
@@ -265,33 +328,89 @@ function toggle(key: keyof TodoSettings): void {
   position: absolute;
   top: 2px;
   left: 2px;
-  width: 18px;
-  height: 18px;
+  width: 13px;
+  height: 13px;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  background: var(--plugin-surface, #fff);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform 0.15s ease;
 }
 
 .switch[aria-checked='true'] .switch-thumb {
-  transform: translateX(18px);
+  transform: translateX(15px);
+}
+
+.shortcut-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+}
+
+.shortcut-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.shortcut-row dt {
+  min-width: 0;
+  color: var(--plugin-text, #1f2329);
+}
+
+.shortcut-row dd {
+  flex: none;
+  max-width: 62%;
+  margin: 0;
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 11px;
+  line-height: 1.5;
+  text-align: right;
+  word-break: break-word;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.data-summary {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--plugin-text, #1f2329);
+}
+
+.data-hint {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.data-hint code {
+  padding: 0 3px;
+  border-radius: 4px;
+  background: var(--plugin-surface-alt, #f2f4f7);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
 }
 
 .danger-button {
+  box-sizing: border-box;
   width: 100%;
   margin-top: 4px;
   padding: 8px 12px;
   border: 1px solid var(--plugin-border, #e6e8eb);
   border-radius: 8px;
   background: transparent;
-  font-size: 13px;
+  font-size: 12px;
   color: var(--plugin-danger, #e5484d);
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .danger-button:hover:not(:disabled) {
-  background: var(--plugin-danger-soft, rgba(229, 72, 77, 0.12));
   border-color: var(--plugin-danger, #e5484d);
+  background: var(--plugin-danger-soft, rgba(229, 72, 77, 0.12));
 }
 
 .danger-button:disabled {
@@ -300,42 +419,35 @@ function toggle(key: keyof TodoSettings): void {
 }
 
 .danger-button.armed {
-  background: var(--plugin-danger, #e5484d);
   border-color: var(--plugin-danger, #e5484d);
+  background: var(--plugin-danger, #e5484d);
   color: #fff;
 }
 
-.shortcut-list {
-  margin: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.shortcut-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  font-size: 13px;
-}
-
-.shortcut-row dt {
-  color: var(--plugin-text, #1f2329);
-}
-
-.shortcut-row dd {
-  margin: 0;
-  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
-  font-size: 12px;
-  white-space: nowrap;
+.danger-hint {
+  margin: 4px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
   color: var(--plugin-text-muted, #8a919f);
 }
 
 @media (prefers-color-scheme: dark) {
   .settings-layer {
-    background: rgba(0, 0, 0, 0.45);
+    background: rgba(0, 0, 0, 0.5);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-layer,
+  .settings-panel {
+    animation: none;
+  }
+
+  .settings-close,
+  .switch,
+  .switch-thumb,
+  .danger-button {
+    transition: none;
   }
 }
 </style>
