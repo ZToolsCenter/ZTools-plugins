@@ -1,0 +1,35 @@
+{
+  "name": "video-batch-studio",
+  "title": "视频批量处理",
+  "description": "本地批量压缩视频、格式转换、时间裁剪、画面裁切、图片水印、视频转 GIF 与封面提取。",
+  "version": "0.1.0",
+  "author": "harris",
+  "main": "index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.svg",
+  "categories": ["media"],
+  "platform": ["darwin", "win32", "linux"],
+  "pluginSetting": { "single": true, "height": 620 },
+  "features": [{
+    "code": "video-batch",
+    "explain": "本地批量压缩、转码、裁剪视频，添加图片水印或导出动图和封面",
+    "cmds": [
+      "视频批量处理", "视频批处理", "视频压缩", "视频转码", "视频裁剪", "视频水印",
+      {
+        "type": "files",
+        "fileType": "file",
+        "label": "批量处理视频",
+        "extensions": ["mp4", "mov", "m4v", "mkv", "webm", "avi", "flv", "wmv", "ts", "mpg", "mpeg"],
+        "maxLength": 100
+      }
+    ]
+  }, {
+    "code": "gif",
+    "explain": "批量从视频导出 GIF 动图",
+    "cmds": ["视频转GIF", "视频转动图"]
+  }, {
+    "code": "cover",
+    "explain": "按时间点批量提取视频封面",
+    "cmds": ["视频封面", "视频取帧"]
+  }]
+}

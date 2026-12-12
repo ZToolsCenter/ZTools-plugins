@@ -1,0 +1,100 @@
+:root {
+  color-scheme: light dark;
+  --panel: light-dark(#fff, #1e2028);
+  --bg: light-dark(#f7f8fc, #181a21);
+  --ink: light-dark(#202337, #f1f2fa);
+  --sub: light-dark(#62687c, #aeb4ce);
+  --line: light-dark(#e3e5ef, #373b49);
+  --accent: light-dark(#6048db, #b8abff);
+  --tint: light-dark(#efecff, #36314a);
+  --error: light-dark(#b23335, #ff9993);
+  --ok: light-dark(#15735a, #6ad3b2);
+  font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--panel);
+  color: var(--ink);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: auto 1fr auto }
+button, input, select {
+  min-width: 0; color: inherit; border: 1px solid transparent; border-radius: 8px;
+  font: inherit; background: none; padding: 6px 10px;
+}
+button, select { cursor: pointer }
+button { font-weight: 500; white-space: nowrap }
+button:disabled, fieldset:disabled { opacity: .55; cursor: default }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+button:not(:disabled):hover { background: var(--tint); color: var(--accent) }
+.quiet { color: var(--sub); padding: 5px 7px }
+.secondary, select, input { background: var(--panel); border-color: var(--line) }
+.accent { color: var(--accent); background: var(--tint) }
+.accent:not(:disabled):hover { border-color: var(--accent) }
+.primary { color: white; background: #6048db; padding: 9px 22px; min-width: 126px }
+.primary:not(:disabled):hover { background: #4931ba; color: white }
+h1, h2, h3, p { margin: 0 }
+h1 { font-size: 16px; font-weight: 650; letter-spacing: .03em }
+h2, legend { font-size: 14px; font-weight: 650; margin-right: auto; padding: 0 }
+h3 { font-size: 13px; font-weight: 500 }
+header, footer, .local, .toolbar, .row, .destination, li { display: flex; align-items: center; gap: 10px }
+header, footer { padding: 13px 20px }
+header { border-bottom: 1px solid var(--line) }
+.local { margin-left: auto; font-size: 12px; gap: 5px; color: var(--sub) }
+.local svg { fill: none; stroke: var(--ok); stroke-width: 1.6; width: 16px; height: 16px }
+main { min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 295px }
+#queue { min-width: 0; min-height: 0; padding: 15px 19px; background: var(--bg); display: flex; flex-direction: column; gap: 13px }
+#count { display: inline-block; font-size: 12px; padding: 0 6px; background: var(--line); border-radius: 6px; color: var(--sub) }
+#empty {
+  flex: 1; min-height: 135px; display: flex; flex-direction: column; justify-content: center; align-items: center;
+  white-space: normal; gap: 4px; background: var(--panel); color: var(--sub);
+  border: 1.5px dashed light-dark(#c8ccdf, #4c5066); border-radius: 13px; font-size: 12px; font-weight: 400;
+}
+#queue.dropping { box-shadow: inset 0 0 0 2px var(--accent); background: var(--tint) }
+#empty:hover { border-color: var(--accent) }
+#empty strong { color: var(--ink); font-size: 15px; margin-bottom: 4px }
+.illustration { color: var(--accent); width: 116px; max-height: 35%; margin-bottom: 12px }
+#summary, p { font-size: 12px; color: var(--sub); overflow-wrap: anywhere }
+#summary.error, li[data-state=error] small { color: var(--error) }
+#list { min-height: 0; flex: 1; overflow-y: auto; margin: 0; padding: 0; list-style: none }
+li { border-radius: 10px; border: 1px solid var(--line); background: var(--panel); padding: 12px; margin-bottom: 8px }
+.type { font: 600 10px ui-monospace, monospace; color: var(--accent); background: var(--tint); padding: 12px 0; text-align: center; width: 42px; border-radius: 8px }
+.detail { flex: 1; min-width: 0 }
+.detail strong, small, #logo, #folder { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.detail strong { font-weight: 550 }
+small { margin-top: 3px; font-size: 12px; color: var(--sub) }
+li[data-state=error] small { white-space: normal; overflow-wrap: anywhere; max-height: 54px; overflow: auto }
+li[data-state=done] small { color: var(--ok) }
+.action { color: var(--accent); font-size: 12px }
+.remove { font-size: 20px; line-height: 1 }
+progress { display: block; height: 6px; width: 100%; margin-top: 4px; accent-color: var(--accent) }
+form { overflow: auto; border-left: 1px solid var(--line) }
+fieldset { margin: 0; min-width: 0; padding: 0 18px 18px; border: 0; display: grid; gap: 14px }
+legend { padding: 20px 0 15px }
+.modes { display: flex; background: var(--bg); border-radius: 9px; padding: 3px; border: 1px solid var(--line) }
+.modes button { flex: 1; color: var(--sub); font-size: 12px }
+.modes button[aria-pressed=true] { background: var(--panel); box-shadow: 0 1px 4px #12133416; color: var(--accent); font-weight: 650 }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px }
+label { display: grid; gap: 5px; color: var(--sub); font-size: 12px }
+input, select { color: var(--ink); width: 100%; font-size: 13px; height: 35px; padding: 4px 7px }
+.mark { border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 9px; grid-template-columns: minmax(0,1fr) }
+.row { justify-content: space-between }
+#clearLogo { padding: 0 3px; font-size: 12px }
+footer { border-top: 1px solid var(--line); gap: 14px; justify-content: space-between }
+.destination { flex: 1; min-width: 0; color: var(--sub); font-size: 12px }
+.destination > span { white-space: nowrap }
+#folder { max-width: 340px; color: var(--ink) }
+@media (max-width: 690px) {
+  body { height: auto; min-height: 100vh }
+  main { display: block }
+  #queue { min-height: 234px }
+  #list { flex: auto; max-height: 290px }
+  .illustration { width: 62px; margin: 0 }
+  header, footer, #queue { padding: 10px 13px }
+  form { border: 0 }
+  fieldset { padding: 0 13px 14px; gap: 11px }
+  legend { padding: 12px 0 }
+  footer { position: sticky; bottom: 0; background: var(--panel); gap: 7px }
+  .primary { min-width: 110px; padding-inline: 12px }
+  .destination { gap: 4px }
+  .destination > span { display: none }
+  li { gap: 5px; padding-inline: 8px }
+}

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>视频批量处理</title>
+  <link rel="stylesheet" href="ui/studio.css">
+  <script defer src="ui/studio.js"></script>
+</head>
+<body>
+<header>
+  <img src="logo.svg" width="30" height="30" alt="">
+  <h1>视频批量处理</h1>
+  <span class="local"><svg viewBox="0 0 20 20"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-5"/></svg>本机处理</span>
+</header>
+<main>
+  <section id="queue" aria-label="视频队列">
+    <div class="toolbar">
+      <h2>处理队列 <span id="count">0</span></h2>
+      <button id="clear" class="quiet" disabled>清空</button>
+      <button id="add" class="accent"><span aria-hidden="true">＋</span> 添加视频</button>
+    </div>
+    <button id="empty">
+      <svg class="illustration" viewBox="0 0 142 108" aria-hidden="true">
+        <ellipse cx="69" cy="98" rx="49" ry="5" opacity=".08" fill="currentColor"/>
+        <g transform="rotate(-12 62 50)" stroke-width="2" stroke="currentColor">
+          <rect x="20" y="16" width="87" height="62" rx="10" fill="var(--panel)" />
+          <rect x="26" y="22" width="75" height="50" rx="6" opacity=".14" fill="currentColor" stroke="none"/>
+        </g>
+        <rect x="35" y="31" width="89" height="60" rx="10" fill="currentColor"/>
+        <path d="M74 50q-3-2-3 2v18q0 4 3 2l16-9q3-2 0-4Z" fill="white"/>
+        <path d="M45 42v39M114 42v39" stroke="white" stroke-width="5" stroke-dasharray="5 6" opacity=".65"/>
+        <path d="M128 12v10m-5-5h10M9 62v8m-4-4h8" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/>
+      </svg>
+      <strong>拖放视频或点击添加</strong>
+      <span>支持 MP4、MOV、MKV、WebM 等格式</span>
+      <span>一次最多添加 100 个文件</span>
+    </button>
+    <ol id="list" hidden></ol>
+    <div id="summary" role="status" aria-live="polite">导出时自动避开同名文件，保留原片。</div>
+  </section>
+  <form id="options">
+    <fieldset id="settings">
+      <legend>导出设置</legend>
+      <div class="modes" role="group" aria-label="导出类型">
+        <button type="button" data-mode="video" aria-pressed="true">视频</button>
+        <button type="button" data-mode="gif" aria-pressed="false">GIF 动图</button>
+        <button type="button" data-mode="jpg" aria-pressed="false">封面</button>
+      </div>
+      <div class="pair" id="videoOptions">
+        <label>输出格式<select id="format">
+          <option value="mp4">MP4</option><option value="mov">MOV</option>
+          <option value="mkv">MKV</option><option value="webm">WebM</option>
+        </select></label>
+        <label>压缩偏好<select id="quality">
+          <option value="balanced">均衡</option><option value="small">小体积</option><option value="clear">高清晰</option>
+        </select></label>
+      </div>
+      <label id="gifOptions" hidden>帧率<select id="fps">
+        <option value="8">8 FPS</option><option selected value="12">12 FPS</option>
+        <option value="16">16 FPS</option><option value="24">24 FPS</option>
+      </select></label>
+      <p id="coverTip" hidden>从指定位置提取一帧，保存为 JPG 图片。</p>
+      <div class="pair">
+        <label>画面比例<select id="crop">
+          <option value="keep">保留原画面</option><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option>
+        </select></label>
+        <label>最大宽度<select id="width">
+          <option value="0">原始宽度</option><option value="1920">1920 px</option><option value="1280">1280 px</option>
+          <option value="720">720 px</option><option value="480">480 px</option><option value="320">320 px</option>
+        </select></label>
+      </div>
+      <div class="pair">
+        <label><span id="startLabel">开始位置（秒）</span><input id="start" type="number" min="0" max="86400" step="0.001" value="0" required></label>
+        <label id="durationField">截取时长（秒）<input id="duration" type="number" min="0.001" max="86400" step="0.001" placeholder="直到结尾"></label>
+      </div>
+      <div class="mark">
+        <div class="row"><h3>图片水印</h3><button type="button" class="quiet" id="clearLogo" hidden>移除</button></div>
+        <button id="logo" type="button" class="secondary">＋ 选择 PNG / JPG 图片</button>
+        <label id="positionField" hidden>水印位置<select id="position">
+          <option value="br">右下角</option><option value="tr">右上角</option>
+          <option value="bl">左下角</option><option value="tl">左上角</option>
+        </select></label>
+      </div>
+    </fieldset>
+  </form>
+</main>
+<footer>
+  <div class="destination">
+    <span>保存至</span>
+    <button id="folder" class="secondary">原视频所在目录</button>
+    <button id="reset" class="quiet" hidden>重置</button>
+  </div>
+  <button id="stop" class="secondary" hidden>停止全部</button>
+  <button id="run" class="primary" disabled>开始处理</button>
+</footer>
+<template id="entry">
+  <li>
+    <span class="type"></span>
+    <div class="detail"><strong></strong><small></small><progress max="100" value="0" hidden></progress></div>
+    <button class="quiet action" hidden></button>
+    <button class="remove quiet" aria-label="移除" title="移除">×</button>
+  </li>
+</template>
+</body>
+</html>
