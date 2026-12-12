@@ -1,11 +1,13 @@
 import * as asar from '@electron/asar';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import timers from 'node:timers/promises';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createBrotliDecompress } from 'node:zlib';
 import test from 'node:test';
 import {
@@ -24,6 +26,37 @@ import {
   runWithConcurrency,
   validateDistAssets,
 } from './download-latest-assets.js';
+
+test('CLI starts the build with the requested libuv pool and concurrency defaults', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ztools-build-env-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  // 在导入构建脚本前记录进程环境，防止仅在脚本内部设置 UV 而未实际重启。
+  const preload = join(root, 'fixtures.mjs');
+  await writeFile(preload, `
+    const initialPoolSize = process.env.UV_THREADPOOL_SIZE;
+    globalThis.fetch = async url => {
+      if (url.endsWith('/releases/latest')) {
+        console.log('initialPoolSize=' + initialPoolSize);
+        return Response.json({ assets: [{ name: 'plugins.json', browser_download_url: 'https://example.test/list' }] });
+      }
+      return Response.json([]);
+    };
+  `);
+  const script = fileURLToPath(new URL('./download-latest-assets.js', import.meta.url));
+  const env = { ...process.env, GITHUB_REPOSITORY: 'test/test', ZTOOLS_SERVER_TOKEN: '' };
+  delete env.DOWNLOAD_CONCURRENCY;
+  delete env.CONVERT_CONCURRENCY;
+  delete env.UV_THREADPOOL_SIZE;
+  const run = overrides => execFileSync(process.execPath, ['--import', pathToFileURL(preload).href, script], {
+    cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const defaults = run({});
+  assert.match(defaults, /initialPoolSize=8\b/);
+  assert.match(defaults, /下载并发 8，转换并发 6，UV 线程池 8/);
+  const overridden = run({ DOWNLOAD_CONCURRENCY: '5', CONVERT_CONCURRENCY: '3', UV_THREADPOOL_SIZE: '4' });
+  assert.match(overridden, /initialPoolSize=4\b/);
+  assert.match(overridden, /下载并发 5，转换并发 3，UV 线程池 4/);
+});
 
 test('CPU capacity respects cgroup quotas and falls back to available parallelism', () => {
   const read = files => path => {
@@ -134,6 +167,9 @@ test('downloads continue while both conversion slots are busy', async () => {
   assert.deepEqual(converted, items);
   assert.ok(timing.overlapMs > 0);
   assert.ok(timing.overlapMs <= Math.min(timing.downloadMs, timing.conversionMs));
+  assert.equal(timing.peakQueueSize, 4);
+  assert.ok(timing.firstConversionWaitMs <= timing.downloadMs);
+  assert.ok(timing.conversionTailMs > 0);
 });
 
 test('an empty queue restarts on later downloads and handles removal of all plugins', async () => {
@@ -146,6 +182,7 @@ test('an empty queue restarts on later downloads and handles removal of all plug
   };
   assert.deepEqual(await runAssetPipeline([], options), {
     downloadMs: 0, conversionMs: 0, conversionActiveMs: 0, conversionCpuMs: 0, overlapMs: 0,
+    firstConversionWaitMs: 0, conversionTailMs: 0, peakQueueSize: 0,
   });
   await runAssetPipeline([1, 2, 3], options);
   assert.deepEqual(converted, [1, 2, 3]);
@@ -214,6 +251,43 @@ test('collectReferencedZipAssets groups entries by their ZIP asset', () => {
 
   assert.equal(assets.size, 1);
   assert.equal(assets.get('demo-1.0.0.zip').length, 2);
+});
+
+function zipEntry(name, sizeMiB) {
+  return { name, size: sizeMiB * 1024 * 1024, downloadUrl: `https://example.test/v1/${name}.zip` };
+}
+
+test('mixed first batch reserves four largest ZIPs and four slow medium ZIPs, then resumes size order', () => {
+  const entries = [
+    zipEntry('small', 0.5), zipEntry('unknown', 1), zipEntry('swap-file', 3.34),
+    zipEntry('domain-helper', 3.14), zipEntry('oss-drive', 3.46), zipEntry('ibox-wallpaper', 2.23),
+    zipEntry('redis-client', 3.88), { name: 'unknown-size', downloadUrl: 'https://example.test/v1/unknown-size.zip' },
+    ...[6, 8, 10, 9, 7, 5].map(size => zipEntry(`big-${size}`, size)),
+  ];
+  const plan = buildAssetPlan([...entries, { ...entries[2], platform: ['linux'] }], []);
+  const original = plan.entries.slice();
+  const tasks = buildZipTasks(plan, 8);
+  assert.deepEqual(tasks.map(task => task.references[0].name), [
+    'big-10', 'big-9', 'big-8', 'big-7', 'oss-drive', 'swap-file', 'ibox-wallpaper', 'domain-helper',
+    'big-6', 'big-5', 'redis-client', 'unknown', 'small', 'unknown-size',
+  ]);
+  assert.equal(tasks[5].references.length, 2);
+  assert.deepEqual(plan.entries, original);
+});
+
+test('mixed order handles odd concurrency, missing history and too few medium ZIPs', () => {
+  const entries = [10, 9, 8, 7, 6, 5, 4, 1, 0.1].map(size => zipEntry(`new-${size}`, size));
+  const order = (plugins, slots) => buildZipTasks(buildAssetPlan(plugins, []), slots)
+    .map(task => task.references[0].name);
+  assert.deepEqual(order(entries, 5), [
+    'new-10', 'new-9', 'new-8', 'new-1', 'new-4', 'new-7', 'new-6', 'new-5', 'new-0.1',
+  ]);
+  assert.deepEqual(order(entries, 8), [
+    'new-10', 'new-9', 'new-8', 'new-7', 'new-1', 'new-4', 'new-6', 'new-5', 'new-0.1',
+  ]);
+  for (const slots of [1, entries.length, 12]) {
+    assert.deepEqual(order(entries, slots), entries.map(entry => entry.name));
+  }
 });
 
 test('ZIP tasks put large downloads first without reordering the output manifest', () => {

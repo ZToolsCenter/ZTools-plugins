@@ -8,7 +8,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import timers from 'node:timers/promises';
-import { execSync } from 'node:child_process';
+import { execSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import {
@@ -28,9 +28,16 @@ const BASE64_IMAGE_PUBLIC_PATH = 'images/logo';
 const DOWNLOAD_MAX_ATTEMPTS = 5;
 const DOWNLOAD_RETRY_DELAY_MS = 2000;
 const DEFAULT_DOWNLOAD_CONCURRENCY = 8;
-const DEFAULT_CONVERT_CONCURRENCY = 4;
+const DEFAULT_CONVERT_CONCURRENCY = 6;
+const DEFAULT_UV_THREADPOOL_SIZE = 8;
 const DOWNLOAD_CONCURRENCY = parseConcurrency(process.env.DOWNLOAD_CONCURRENCY, DEFAULT_DOWNLOAD_CONCURRENCY);
 const CONVERT_CONCURRENCY = parseConcurrency(process.env.CONVERT_CONCURRENCY, DEFAULT_CONVERT_CONCURRENCY);
+const UV_THREADPOOL_SIZE = parseConcurrency(process.env.UV_THREADPOOL_SIZE, DEFAULT_UV_THREADPOOL_SIZE);
+const MIB = 1024 * 1024;
+// 2026-12-12 22:56 EdgeOne 构建中，1–4 MiB 且转换超过 1 秒的插件耗时（毫秒）。
+const CONVERSION_BASELINE = new Map(Object.entries(
+  JSON.parse(readFileSync(new URL('./zip-conversion-baseline.json', import.meta.url), 'utf8')),
+));
 const GITHUB_RELEASE_ASSET_URL_PATTERN = /^https:\/\/github\.com\/ZToolsCenter\/ZTools-plugins\/releases\/download\/[^/]+\/([^/?#]+)([?#].*)?$/;
 const BASE64_IMAGE_DATA_URL_PATTERN = /^data:(image\/[a-z0-9.+-]+(?:;[^,]*)*);base64,([\s\S]+)$/i;
 const RELEASE_METADATA_FILES = ['plugins.json'];
@@ -46,9 +53,10 @@ function printUsage() {
   未变更插件只下载上一版 EdgeOne 的 ZIP；所有 ZIP 在本地生成 ZPX，logo 从 main manifest 的 base64 生成 PNG。
   会将 JSON 中的 base64 图片转换为图片文件放入 dist/images/logo，
   并替换为 EdgeOne 静态访问地址。
-  优先下载较大的 ZIP，下载完成后立即排队转换，保留清单原有顺序。
+  首批同时下载大包和历史转换较慢的中等包，后续按体积降序下载，保留清单原有顺序。
   DOWNLOAD_CONCURRENCY 控制 ZIP 下载并发数，默认 ${DEFAULT_DOWNLOAD_CONCURRENCY}。
   CONVERT_CONCURRENCY 控制 ZPX 转换并发数，默认 ${DEFAULT_CONVERT_CONCURRENCY}。
+  UV_THREADPOOL_SIZE 控制构建进程的 libuv 线程数，默认 ${DEFAULT_UV_THREADPOOL_SIZE}。
   如果存在 ZTOOLS_SERVER_TOKEN，会在最后把 dist/plugins.json 同步到 ZTools 平台。
   仓库信息优先读取 GITHUB_REPOSITORY=owner/repo，否则从 git remote origin 解析。
 `);
@@ -827,7 +835,7 @@ export async function runWithConcurrency(items, task, concurrency = DOWNLOAD_CON
 }
 
 // 多个平台条目可能指向同一个包。只调度一次，但转换时仍校验每一条引用。
-export function buildZipTasks(plan) {
+export function buildZipTasks(plan, downloadConcurrency = DOWNLOAD_CONCURRENCY) {
   const reusedUrls = new Map(plan.reusedPlugins.map(item => [item.zipFileName, item.previous.downloadUrl]));
   const outputs = new Set();
   const tasks = [];
@@ -849,7 +857,20 @@ export function buildZipTasks(plan) {
       size: Math.max(...references.map(entry => normalizeSize(entry.size))),
     });
   }
-  return tasks.sort((a, b) => b.size - a.size);
+  tasks.sort((a, b) => b.size - a.size);
+  if (downloadConcurrency <= 1 || tasks.length <= downloadConcurrency) return tasks;
+
+  // 第一批至少一半的名额留给最大包。中等包先到，转换无需等全部大包下完。
+  const largeCount = Math.ceil(downloadConcurrency / 2);
+  const remaining = tasks.slice(largeCount);
+  const cost = task => CONVERSION_BASELINE.get(task.references[0].name) ?? 0;
+  const early = new Set(remaining
+    .filter(task => task.size >= MIB && task.size <= 4 * MIB)
+    .sort((a, b) => cost(b) - cost(a) || a.size - b.size)
+    .slice(0, downloadConcurrency - largeCount));
+
+  // 候选不足时让后续大包补位，未提前的任务保持原来的大小顺序。
+  return [...tasks.slice(0, largeCount), ...early, ...remaining.filter(task => !early.has(task))];
 }
 
 /**
@@ -870,6 +891,7 @@ export async function runAssetPipeline(tasks, {
   const ready = [];
   const workers = [];
   let active = 0;
+  let peakQueueSize = 0;
   const startedAt = performance.now();
   let firstConversionAt;
   let conversionMs = 0;
@@ -911,6 +933,7 @@ export async function runAssetPipeline(tasks, {
       if (signal.aborted) return;
       ready.push(task);
       if (active < convertConcurrency) workers.push(consumeReady());
+      peakQueueSize = Math.max(peakQueueSize, ready.length);
     } catch (error) {
       controller.abort(error);
     }
@@ -928,6 +951,9 @@ export async function runAssetPipeline(tasks, {
     conversionMs,
     conversionActiveMs: busyMs,
     conversionCpuMs: busyCpuMs,
+    firstConversionWaitMs: firstConversionAt === undefined ? 0 : firstConversionAt - startedAt,
+    conversionTailMs: Math.max(0, (firstConversionAt ?? 0) + conversionMs - downloadsFinishedAt),
+    peakQueueSize,
     overlapMs,
   };
 }
@@ -956,7 +982,10 @@ export async function downloadAndConvertAssets(plan, distDir = DIST_DIR) {
   const tasks = buildZipTasks(plan);
   const convertedAssets = new Map();
   const stats = { zipBytes: 0, zpxBytes: 0, retries: 0, fallbacks: 0 };
-  console.log(`开始处理 ${tasks.length} 个 ZIP，下载并发 ${DOWNLOAD_CONCURRENCY}，转换并发 ${CONVERT_CONCURRENCY}`);
+  console.log(`开始处理 ${tasks.length} 个 ZIP，下载并发 ${DOWNLOAD_CONCURRENCY}，转换并发 ${CONVERT_CONCURRENCY}，UV 线程池 ${UV_THREADPOOL_SIZE}`);
+  if (tasks.length) {
+    console.log(`首批下载: ${tasks.slice(0, DOWNLOAD_CONCURRENCY).map(task => task.zipFileName).join(', ')}`);
+  }
 
   const timing = await runAssetPipeline(tasks, {
     async download(task, signal) {
@@ -1212,11 +1241,13 @@ function printBuildStats(plan, zipCount, stats) {
 ========== 构建性能统计 ==========
 插件总数: ${plan.entries.length}（变更/新增 ${plan.changedPlugins.length}，计划复用 ${plan.reusedPlugins.length}）
 去重后 ZIP 数量: ${zipCount}
-下载并发: ${DOWNLOAD_CONCURRENCY}，转换并发: ${CONVERT_CONCURRENCY}
+下载并发: ${DOWNLOAD_CONCURRENCY}，转换并发: ${CONVERT_CONCURRENCY}，UV 线程池: ${UV_THREADPOOL_SIZE}
 ZIP 下载总量: ${mib(stats.zipBytes)}，ZPX 产物总量: ${mib(stats.zpxBytes)}
 清单准备耗时: ${seconds(stats.prepareMs)}
 下载阶段跨度: ${seconds(stats.downloadMs)}
+首次转换等待时间: ${seconds(stats.firstConversionWaitMs)}
 转换阶段跨度: ${seconds(stats.conversionMs)}（任务活跃 ${seconds(stats.conversionActiveMs)}）
+下载完成后转换耗时: ${seconds(stats.conversionTailMs)}，转换队列最大积压: ${stats.peakQueueSize}
 下载转换重叠: ${seconds(stats.overlapMs)}
 下载及转换总耗时: ${seconds(stats.pipelineMs)}
 图标处理耗时: ${seconds(stats.logoMs)}
@@ -1291,7 +1322,15 @@ async function main() {
 const isMainModule = process.argv[1]
   && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
-if (isMainModule) {
+if (isMainModule && process.env.UV_THREADPOOL_SIZE !== String(UV_THREADPOOL_SIZE)) {
+  // 加载 ES 模块时 libuv 可能已经初始化。用启动环境传值，覆盖两个 npm 命令及直接运行。
+  const child = spawnSync(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
+    env: { ...process.env, UV_THREADPOOL_SIZE: String(UV_THREADPOOL_SIZE) },
+    stdio: 'inherit',
+  });
+  if (child.error) throw child.error;
+  process.exitCode = child.status ?? 1;
+} else if (isMainModule) {
   main().catch(error => {
     console.error('执行失败:', error.message);
     process.exit(1);
