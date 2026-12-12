@@ -1,6 +1,11 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { createInvoiceService } = require('./invoice-service.js')
+const invoiceService = createInvoiceService(async () => {
+  const chosen = await window.ztools?.showOpenDialog?.({ title: '选择保存目录', properties: ['openDirectory', 'createDirectory'] })
+  return normalizePaths(chosen)[0]
+})
 const { PDFDocument } = require('pdf-lib')
 const { createFileDragGrantStore } = require('./file-drag-grants.js')
 
@@ -114,6 +119,7 @@ async function readPdfInfo(filePath) {
   const document = await PDFDocument.load(bytes, { ignoreEncryption: true })
   return {
     path: resolved,
+    invoiceId: invoiceService.grant(resolved),
     name: path.basename(resolved),
     pages: document.getPageCount(),
     size: bytes.length
@@ -219,6 +225,7 @@ async function renameFiles(paths, template) {
 }
 
 const services = {
+  invoices: invoiceService.api,
   chooseFiles,
   chooseSavePath,
   readPdfInfo,
@@ -242,6 +249,10 @@ const services = {
   },
   async handlePluginEnter(action) {
     if (!isSupportedHost().supported) return
+    if (action?.code === 'invoice-batch') {
+      window.dispatchEvent(new CustomEvent('pdf-office-invoices'))
+      return
+    }
     const paths = normalizePaths(action?.payload)
     if (!paths.length) return
     const files = []
