@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'none'">
+  <title>全网热榜</title>
+  <link rel="icon" href="logo.svg">
+  <link rel="stylesheet" href="ui/app.css">
+  <script src="ui/app.js" defer></script>
+</head>
+<body>
+  <header>
+    <img src="logo.svg" width="32" height="32" alt="">
+    <h1>全网热榜</h1>
+    <label>
+      <svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="search" aria-label="筛选当前榜单" placeholder="搜索当前榜单" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+    <button id="refresh" title="刷新当前榜单" aria-label="刷新当前榜单">
+      <svg viewBox="0 0 24 24"><path d="M20 6v5h-5M4 18v-5h5M20 11a8 8 0 0 0-14-4M4 13a8 8 0 0 0 14 4"/></svg>
+    </button>
+  </header>
+  <div class="workspace">
+    <nav aria-label="榜单来源"></nav>
+    <main>
+      <div class="summary"><h2></h2><span id="updated" aria-live="polite"></span></div>
+      <div id="notice" role="status" hidden></div>
+      <ol aria-label="榜单条目"></ol>
+      <div id="empty" role="status"></div>
+    </main>
+  </div>
+  <footer><span>← → 切换榜单　 ↑ ↓ 选中条目</span><span>Enter 打开原文</span></footer>
+</body>
+</html>

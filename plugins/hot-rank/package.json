@@ -1,0 +1,10 @@
+{
+  "name": "ztools-hot-rank",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "smoke:live": "node tests/live.cjs",
+    "build": "node build.cjs"
+  }
+}

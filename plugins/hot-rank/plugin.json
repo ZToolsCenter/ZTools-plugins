@@ -1,0 +1,22 @@
+{
+  "name": "hot-rank",
+  "title": "全网热榜",
+  "version": "1.0.0",
+  "description": "浏览微博、百度、知乎、B 站、抖音和 GitHub Trending，支持榜内搜索、收藏和离线回看。",
+  "author": "harris",
+  "main": "index.html",
+  "preload": "preload/services.cjs",
+  "logo": "logo.svg",
+  "categories": ["network", "productivity"],
+  "platform": ["darwin", "win32", "linux"],
+  "pluginSetting": {"single": true, "height": 620},
+  "features": [
+    { "code": "hot", "explain": "查看与搜索实时热榜", "cmds": ["全网热榜", "热搜排行榜", "热搜", "hot rank"] },
+    { "code": "weibo", "explain": "微博热搜", "cmds": ["微博热搜"] },
+    { "code": "baidu", "explain": "百度热搜", "cmds": ["百度热搜"] },
+    { "code": "zhihu", "explain": "知乎热门问题", "cmds": ["知乎热榜"] },
+    { "code": "bili", "explain": "B 站热搜", "cmds": ["B站热搜", "哔哩哔哩热搜"] },
+    { "code": "douyin", "explain": "抖音热榜", "cmds": ["抖音热榜"] },
+    { "code": "github", "explain": "GitHub 每日热门仓库", "cmds": ["GitHub Trending"] }
+  ]
+}
