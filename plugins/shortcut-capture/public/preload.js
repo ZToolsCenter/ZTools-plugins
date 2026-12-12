@@ -321,12 +321,8 @@ function capture(callback) {
     throw new Error("当前 ZTools 环境不支持 screenCapture");
   }
 
-  // Windows 新宿主在同一次请求中隐藏窗口并取帧。旧宿主及其他平台沿用现有入口。
-  const captureWithHostHide = process.platform === "win32" &&
-    typeof ztools.screenCaptureAndKeepMainWindowHidden === "function";
-  if (!captureWithHostHide) ztools.hideMainWindow();
-  const start = captureWithHostHide ? ztools.screenCaptureAndKeepMainWindowHidden : ztools.screenCapture;
-  start((imgBase64) => {
+  // 将窗口隐藏和取帧交给宿主统一处理，避免提前启动隐藏动画。
+  ztools.screenCapture((imgBase64) => {
     Promise.resolve()
       .then(() => callback(imgBase64))
       .then((shouldKill = true) => {

@@ -648,52 +648,65 @@ function askParent(payload) {
   return false;
 }
 
-function startCapture() {
+/**
+ * 请求宿主隐藏主窗口并截图，确认后创建贴图，取消后恢复主窗口。
+ * @returns {Promise<void>} 截图请求完成后结束的 Promise。
+ */
+async function startCapture() {
   if (capturing) return;
-  capturing = true;
-  try {
-    if (typeof ztools().hideMainWindow === 'function') ztools().hideMainWindow(false);
-  } catch (error) {
-    // ignore
+  const api = ztools();
+  // 校验接口后再锁定会话，避免旧宿主缺少截图能力时留下状态。
+  if (typeof api.screenCapture !== 'function') {
+    console.warn('[zt-snip] 当前 ZTools 版本不支持 screenCapture');
+    endRun();
+    return;
   }
 
-  const finish = function (image, bounds) {
+  capturing = true;
+  // 会话超时后允许重试，旧会话的迟到回调不能影响新会话。
+  let timer = setTimeout(() => {
+    timer = null;
     capturing = false;
-    if (!image) {
-      try {
-        if (typeof ztools().showMainWindow === 'function') ztools().showMainWindow();
-      } catch (error) {
-        // ignore
+    console.warn('[zt-snip] 截图会话超时，已解锁');
+  }, 180000);
+
+  /**
+   * 处理当前截图回调。
+   * @param {string} image 截图数据，取消时为空。
+   * @param {object | undefined} bounds 截图选区。
+   * @returns {void} 无返回值。
+   */
+  const finish = function (image, bounds) {
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    capturing = false;
+    try {
+      if (!image) {
+        // 取消时由插件主动返回主窗口。
+        if (typeof api.showMainWindow === 'function') api.showMainWindow();
+        return;
       }
+      const box = sanitizeBounds(bounds);
+      // 截图确认后直接创建桌面贴图，不进入截图编辑器。
+      openPinWindow(image, box, true);
+    } finally {
       endRun();
-      return;
     }
-    const box = sanitizeBounds(bounds);
-    // 截图确认后直接创建桌面贴图，不进入截图编辑器。
-    openPinWindow(image, box, true);
-    endRun();
   };
 
   try {
-    if (typeof ztools().screenCapture !== 'function') {
-      capturing = false;
-      console.warn('[zt-snip] 当前 ZTools 版本不支持 screenCapture');
-      endRun();
-      return;
-    }
-    ztools().screenCapture(finish);
+    // 将隐藏窗口和截图放进同一次宿主请求。
+    await api.screenCapture(finish);
   } catch (error) {
-    capturing = false;
     console.warn('[zt-snip] 截图失败', error);
+    // 已完成或已超时的请求不能再改变会话状态。
+    if (timer === null) return;
+    clearTimeout(timer);
+    timer = null;
+    capturing = false;
     endRun();
   }
-
-  setTimeout(function () {
-    if (capturing) {
-      capturing = false;
-      console.warn('[zt-snip] 截图会话超时，已解锁');
-    }
-  }, 180000);
 }
 
 function handleChildMessage(senderId, payload) {
