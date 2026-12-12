@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>赛博钓鱼</title>
+  <link rel="stylesheet" href="src/game.css">
+  <script defer src="runtime.js"></script>
+  <script defer src="src/fishery.js"></script>
+  <script defer src="src/landscape.js"></script>
+  <script defer src="src/scene.js"></script>
+  <script defer src="src/atlas.js"></script>
+  <script defer src="src/game.js"></script>
+</head>
+<body>
+  <main>
+    <canvas id="lake" width="400" height="280" aria-label="像素风湖面、小船、灯塔和钓手"></canvas>
+    <header>
+      <button id="waters" aria-label="切换水域" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24"><path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>
+        <span id="location"></span>
+        <svg class="arrow" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+      <button id="sound" aria-label="音效" aria-pressed="false" title="音效">
+        <svg viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3Z"/><path class="muted" d="m16 10 5 5m-5 0 5-5"/><path class="loud" d="M16 8q4 4 0 8m3-11q6 7 0 14"/></svg>
+      </button>
+      <button id="journal" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5q-6-2-10 1v14"/></svg>
+        鱼鉴 <span id="count"></span>
+      </button>
+    </header>
+    <section id="control">
+      <div id="status" role="status"></div>
+      <button id="action" aria-keyshortcuts="Space">
+        <svg viewBox="0 0 24 24"><path d="M16 5v10a6 6 0 1 1-12 0v-3l4 4"/><circle cx="16" cy="4" r="2.5"/></svg>
+        <span id="actionName">抛竿</span><kbd>空格</kbd>
+        <i id="timer"></i>
+      </button>
+    </section>
+    <div id="unsaved" role="alert" hidden>无法写入存档，本次进度仅在当前窗口保留</div>
+    <dialog id="panel" aria-labelledby="heading">
+      <div class="bar">
+        <h1 id="heading"></h1>
+        <button id="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div id="content"></div>
+    </dialog>
+  </main>
+</body>
+</html>
