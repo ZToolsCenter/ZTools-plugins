@@ -1,0 +1,13 @@
+{
+  "name": "ztools-video-batch-studio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test tests/*.test.cjs",
+    "build": "node scripts/build.cjs",
+    "test:ui": "node tests/browser.cjs",
+    "test:encode": "node tests/browser-encode.cjs"
+  },
+  "engines": { "node": ">=20" }
+}
