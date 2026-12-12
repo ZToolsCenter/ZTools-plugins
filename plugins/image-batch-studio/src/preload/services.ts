@@ -8,6 +8,8 @@ import type {
   SharpRuntimeProgress,
   SourceFile
 } from "../shared/types";
+import { renderShareCard } from "./share-card";
+import type { ShareSettings } from "../shared/share-card";
 import { imageDataUrlToBuffer } from "./data-url";
 import { createGif, mergeImages, mergePdfs, processImages } from "./processor";
 import { discoverFiles, type DiscoveredFiles, isBrowserRenderableImage, isImagePath } from "./file-discovery";
@@ -89,6 +91,8 @@ async function resolveLaunchFiles(action: any): Promise<DiscoveredFiles> {
   return attachPreviewUrls(files);
 }
 
+const previewSources = new Set<string>();
+let shareEntry = false;
 const previewCache = new Map<string, string>();
 
 async function getPreviewUrl(filePath: string): Promise<string> {
@@ -138,6 +142,7 @@ async function attachPreviewUrls(files: DiscoveredFiles): Promise<DiscoveredFile
   const withPreviews = (await Promise.all(
     files.map(async (file) => {
       if (file.type === "image") {
+        previewSources.add(file.path);
         return {
           ...file,
           previewUrl: await getPreviewUrl(file.path)
@@ -177,13 +182,25 @@ async function ensureSharpRuntime() {
 }
 
 async function notifyEnter(action: any) {
+  const enteringShare = action?.code === "share-card";
+  shareEntry = enteringShare;
   const files = await resolveLaunchFiles(action);
-  if (files.length > 0 || (files.skippedCount ?? 0) > 0) {
+  if (enteringShare || files.length > 0 || (files.skippedCount ?? 0) > 0) {
     window.dispatchEvent(new CustomEvent("image-batch-enter", { detail: { files, action } }));
   }
 }
 
 const services = {
+  isShareEntry() {
+    return shareEntry;
+  },
+
+  async previewShareCard(filePath: string, settings: ShareSettings) {
+    if (!previewSources.has(filePath)) throw new Error("请先导入要预览的图片");
+    const { png } = await renderShareCard(filePath, settings);
+    return `data:image/png;base64,${png.toString("base64")}`;
+  },
+
   async handlePluginEnter(action: any) {
     if (!initialHostCompatibility.supported) return;
     await notifyEnter(action);
@@ -343,6 +360,7 @@ if (initialHostCompatibility.supported && window.ztools?.onPluginOut) {
     if (!isKill) return;
     dragGrants.clear();
     previewCache.clear();
+    previewSources.clear();
     await disposeDngWorker();
     await fs.rm(tempRoot, { recursive: true, force: true }).catch(() => undefined);
   });
