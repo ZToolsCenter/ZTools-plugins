@@ -22,6 +22,8 @@ _拼音搜索 · 图文混排 · OCR 检索 · 序号快贴 · 占位符 · 富�
   <p><i>深 / 浅两套主题 · 分组徽片与置顶 · 链接、手机号、地址等自动识别为可复制片段</i></p>
   <img src=".github/assets/preview-search.png" alt="拼音搜索" width="49%">
   <p><i>输入 <code>shouhuo</code> 直接命中「收货地址」——全拼、首字母、OCR 文字都能检索</i></p>
+  <video src=".github/assets/preview-tutorial-real.mp4" autoplay muted loop playsinline width="100%"></video>
+  <p><i>完整演示：呼出 → 拼音检索 → 回车即贴 → Alt 序号快贴 → 占位符</i></p>
 </div>
 
 ## 它解决什么问题
