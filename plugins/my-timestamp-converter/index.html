@@ -1,0 +1,910 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>时间戳转换</title>
+  <style>
+    :root {
+      --text: #1d2129;
+      --muted: #86909c;
+      --line: #e5e6eb;
+      --line-soft: #f0f1f3;
+      --primary: #165dff;
+      --primary-soft: #e8f3ff;
+      --ease: cubic-bezier(.22, .8, .24, 1);
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text);
+      background: #f7f8fa;
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+    }
+    .app { padding: 14px 16px 18px; }
+    .head { display: flex; align-items: center; margin-bottom: 10px; }
+    .tag {
+      display: inline-flex; align-items: baseline; gap: 6px;
+      background: #fff; border: 1px solid var(--line); border-radius: 8px;
+      padding: 6px 12px; font-size: 14px; font-weight: 600; letter-spacing: .2px;
+      box-shadow: 0 1px 2px rgba(0,0,0,.02);
+    }
+    .tag small { color: var(--muted); font-weight: 400; font-size: 12px; letter-spacing: .4px; }
+    .panel {
+      background: #fff; border: 1px solid var(--line); border-radius: 10px;
+      padding: 14px 16px 16px; box-shadow: 0 2px 10px rgba(0,0,0,.02);
+    }
+    .toolbar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+
+    /* 分段切换：白色滑块平滑移动 */
+    .seg { position: relative; display: inline-flex; background: #f2f3f5; border-radius: 8px; padding: 3px; flex: 0 0 auto; }
+    .seg::before {
+      content: ''; position: absolute; z-index: 0; top: 3px; bottom: 3px; left: 3px;
+      width: calc((100% - 6px) / 3); background: #fff; border-radius: 6px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.10);
+      transition: transform .26s var(--ease);
+    }
+    .seg[data-index="0"]::before { transform: translateX(0); }
+    .seg[data-index="1"]::before { transform: translateX(100%); }
+    .seg[data-index="2"]::before { transform: translateX(200%); }
+    .seg button {
+      position: relative; z-index: 1; min-width: 58px; padding: 5px 14px;
+      border: 0; background: transparent; color: #4e5969; font-family: inherit;
+      font-size: 13px; border-radius: 6px; cursor: pointer;
+      transition: color .2s var(--ease);
+    }
+    .seg button.active { color: var(--primary); font-weight: 600; }
+
+    select, .picker-input, .ts-input {
+      font-family: inherit; font-size: 13px; color: var(--text);
+      height: 32px; padding: 6px 10px; border: 1px solid #c9cdd4;
+      background: #fff; border-radius: 6px; outline: none;
+      transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+    }
+    select { min-width: 230px; max-width: 100%; cursor: pointer; }
+    select:focus, .picker-input:focus, .picker-input.is-open, .ts-input:focus {
+      border-color: var(--primary); box-shadow: 0 0 0 3px rgba(22,93,255,.10);
+    }
+    .ts-field { position: relative; flex: 1; min-width: 160px; }
+    .ts-input { flex: none; width: 100%; padding: 6px 30px 6px 32px; font-variant-numeric: tabular-nums; }
+    .ts-input::placeholder { color: #a9aeb8; }
+    .ts-icon {
+      position: absolute; left: 9px; top: 50%; transform: translateY(-50%);
+      display: flex; color: #86909c; pointer-events: none;
+    }
+    .ts-icon svg { width: 14px; height: 14px; }
+    .ts-clear {
+      position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+      width: 24px; height: 24px; border: 0; background: transparent; color: #c9cdd4;
+      font-family: inherit; font-size: 15px; line-height: 1; cursor: pointer;
+      border-radius: 5px; display: none; align-items: center; justify-content: center;
+      transition: background .18s var(--ease), color .18s var(--ease);
+    }
+    .ts-field.has-value .ts-clear { display: flex; }
+    .ts-clear:hover { background: #f2f3f5; color: #4e5969; }
+    .hr { height: 1px; background: var(--line-soft); margin: 13px 0; }
+    .head, .toolbar, .section, .note { animation: fadeUp .42s var(--ease) backwards; }
+    .section.picker-active { position: relative; z-index: 200; }
+    .head { animation-delay: 0s; }
+    .toolbar { animation-delay: .04s; }
+    .toolbar.tz-active { position: relative; z-index: 210; }
+
+    /* 时区选择器：搜索 + 限高滚动，替代过长的原生下拉 */
+    .tz-select { position: relative; width: 300px; max-width: 100%; }
+    .tz-trigger {
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      width: 100%; height: 32px; padding: 6px 10px;
+      border: 1px solid #c9cdd4; border-radius: 6px; background: #fff; cursor: pointer;
+      font-family: inherit; font-size: 13px; color: var(--text);
+      transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+    }
+    .tz-trigger:hover { border-color: #a9aeb8; }
+    .tz-select.open .tz-trigger { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(22,93,255,.10); }
+    .tz-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tz-arrow { width: 12px; height: 12px; flex: none; color: var(--muted); transition: transform .2s var(--ease); }
+    .tz-select.open .tz-arrow { transform: rotate(180deg); }
+    .tz-pop {
+      position: absolute; z-index: 60; top: calc(100% + 6px); left: 0; width: 100%;
+      background: #fff; border: 1px solid var(--line); border-radius: 8px;
+      box-shadow: 0 8px 30px rgba(0,0,0,.12); transform-origin: top left;
+      opacity: 0; transform: translateY(-6px) scale(.98); pointer-events: none;
+      transition: opacity .18s var(--ease), transform .22s var(--ease);
+    }
+    .tz-select.open .tz-pop { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .tz-search-wrap { display: flex; align-items: center; gap: 6px; padding: 8px; border-bottom: 1px solid var(--line-soft); }
+    .tz-search {
+      flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid #c9cdd4;
+      border-radius: 5px; outline: none; font-family: inherit; font-size: 12px;
+      color: var(--text); transition: border-color .2s var(--ease), box-shadow .2s var(--ease);
+    }
+    .tz-search::placeholder { color: #a9aeb8; }
+    .tz-search:focus { border-color: var(--primary); box-shadow: 0 0 0 2px rgba(22,93,255,.10); }
+    .tz-search-clear {
+      flex: none; border: 0; background: transparent; color: var(--muted);
+      font-family: inherit; font-size: 12px; cursor: pointer; padding: 5px 6px; border-radius: 5px;
+      transition: background .18s var(--ease), color .18s var(--ease);
+    }
+    .tz-search-clear:hover { background: var(--primary-soft); color: var(--primary); }
+    .tz-list { position: relative; max-height: 224px; overflow-y: auto; padding: 4px; scrollbar-width: thin; scrollbar-color: #c9cdd4 transparent; }
+    .tz-list::-webkit-scrollbar { width: 4px; }
+    .tz-list::-webkit-scrollbar-thumb { background: #c9cdd4; border-radius: 2px; }
+    .tz-item {
+      display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px;
+      padding: 5px 8px; border: 0; background: transparent; border-radius: 5px;
+      font-family: inherit; font-size: 12px; color: var(--text); text-align: left;
+      cursor: pointer; transition: background .16s var(--ease), color .16s var(--ease);
+    }
+    .tz-item:hover { background: var(--primary-soft); color: var(--primary); }
+    .tz-item.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+    .tz-name { flex: 0 0 auto; }
+    .tz-offset { flex: 0 0 auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .tz-item.active .tz-offset { color: var(--primary); }
+    .tz-iana { flex: 1; min-width: 0; text-align: right; color: #a9aeb8; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tz-empty { padding: 18px; text-align: center; color: var(--muted); font-size: 12px; }
+    .tz-foot { padding: 6px 10px; border-top: 1px solid var(--line-soft); font-size: 11px; color: var(--muted); }
+    .panel > .section:nth-child(3) { animation-delay: .08s; }
+    .panel > .section:nth-child(5) { animation-delay: .12s; }
+    .panel > .section:nth-child(7) { animation-delay: .16s; }
+    .note { animation-delay: .20s; }
+    .section-title { font-size: 13px; font-weight: 600; color: var(--text); margin-bottom: 9px; }
+    .row { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+    .row input[type="text"] { flex: 1; min-width: 120px; }
+    .muted { color: #c9cdd4; }
+
+    /* 结果值：点击即复制，悬停有明确的复制暗示 */
+    .result, .live-value {
+      font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+      font-size: 14px; font-weight: 600; color: var(--text);
+      font-variant-numeric: tabular-nums; white-space: nowrap;
+      padding: 4px 6px; border-radius: 6px; cursor: pointer;
+      border-bottom: 1px dashed transparent;
+      transition: background .2s var(--ease), color .2s var(--ease), border-color .2s var(--ease);
+    }
+    .result:hover, .live-value:hover {
+      background: var(--primary-soft); color: var(--primary); border-bottom-color: var(--primary);
+    }
+    .result:empty { min-width: 64px; }
+    .result.error { color: #f53f3f; }
+    .live-value { font-size: 18px; }
+    .flash { animation: flash .7s var(--ease); }
+
+    .copy {
+      flex: 0 0 auto; border: 0; background: transparent; color: var(--primary);
+      font-family: inherit; font-size: 12px; cursor: pointer; padding: 4px 6px; border-radius: 6px;
+      transition: background .18s var(--ease), transform .18s var(--ease);
+    }
+    .copy:hover { background: var(--primary-soft); }
+    .copy:active { transform: scale(.94); }
+    .pause {
+      border: 0; background: transparent; color: #f53f3f; font-family: inherit;
+      font-size: 13px; font-weight: 600; cursor: pointer; padding: 5px 8px;
+      border-radius: 6px; white-space: nowrap; transition: background .18s var(--ease);
+    }
+    .pause:hover { background: #ffece8; }
+    .note { font-size: 12px; color: var(--muted); margin-top: 12px; text-align: center; }
+
+    /* 日期时间选择器 */
+    .picker { position: relative; flex: 1; min-width: 0; }
+    .picker-input { width: 100%; padding-right: 34px; cursor: pointer; font-variant-numeric: tabular-nums; }
+    .cal-btn {
+      position: absolute; right: 4px; top: 50%; transform: translateY(-50%);
+      width: 26px; height: 26px; border: 0; background: transparent; color: var(--muted);
+      display: flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 5px;
+      transition: color .18s var(--ease), background .18s var(--ease);
+    }
+    .cal-btn:hover { color: var(--primary); background: var(--primary-soft); }
+    .cal-btn svg { width: 15px; height: 15px; }
+    .picker-pop {
+      position: absolute; z-index: 50; top: calc(100% + 6px); left: 0;
+      width: min(418px, calc(100vw - 44px));
+      background: #fff; border: 1px solid var(--line); border-radius: 8px;
+      box-shadow: 0 8px 30px rgba(0,0,0,.12); transform-origin: top left;
+      opacity: 0; transform: translateY(-6px) scale(.98); pointer-events: none;
+      transition: opacity .18s var(--ease), transform .22s var(--ease);
+    }
+    .picker-pop.open { opacity: 1; transform: translateY(0) scale(1); pointer-events: auto; }
+    .pop-head { display: flex; align-items: center; height: 40px; padding: 0 10px; border-bottom: 1px solid var(--line-soft); }
+    .nav { display: flex; align-items: center; gap: 2px; }
+    .nav button {
+      width: 24px; height: 24px; border: 0; background: transparent; color: #4e5969;
+      font-family: inherit; font-size: 13px; line-height: 1; cursor: pointer; border-radius: 5px;
+      transition: background .16s var(--ease), color .16s var(--ease);
+    }
+    .nav button:hover { background: var(--primary-soft); color: var(--primary); }
+    .cal-title { min-width: 62px; text-align: center; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .time-head { margin-left: auto; padding-right: 8px; font-size: 13px; font-weight: 600; color: #4e5969; }
+    .pop-body { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); }
+    .cal { padding: 8px 10px 10px; border-right: 1px solid var(--line-soft); }
+    .week-row, .day-grid { display: grid; grid-template-columns: repeat(7, 1fr); }
+    .week-row { height: 28px; align-items: center; }
+    .week-row span { text-align: center; font-size: 12px; color: var(--muted); }
+    .day-cell {
+      position: relative; height: 30px; border: 0; background: transparent;
+      font-family: inherit; font-size: 13px; color: var(--text); cursor: pointer;
+      border-radius: 5px; display: flex; align-items: center; justify-content: center;
+      font-variant-numeric: tabular-nums;
+      transition: background .16s var(--ease), color .16s var(--ease);
+    }
+    .day-cell:hover { background: var(--primary-soft); color: var(--primary); }
+    .day-cell.out { color: #c9cdd4; }
+    .day-cell.sel { color: var(--primary); font-weight: 600; }
+    .day-cell.sel::after {
+      content: ''; position: absolute; bottom: 2px; left: 50%; transform: translateX(-50%);
+      width: 4px; height: 4px; border-radius: 50%; background: var(--primary);
+    }
+    .times { padding: 8px 10px 10px; }
+    .time-cols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+    .time-col {
+      position: relative; height: 186px; overflow-y: auto; scrollbar-width: thin;
+      scrollbar-color: #c9cdd4 transparent;
+    }
+    .time-col::-webkit-scrollbar { width: 4px; }
+    .time-col::-webkit-scrollbar-thumb { background: #c9cdd4; border-radius: 2px; }
+    .time-item {
+      display: block; width: 100%; height: 30px; line-height: 30px;
+      border: 0; background: transparent; color: #4e5969; font-family: inherit;
+      font-size: 13px; cursor: pointer; border-radius: 5px; font-variant-numeric: tabular-nums;
+      transition: background .16s var(--ease), color .16s var(--ease);
+    }
+    .time-item:hover { background: var(--primary-soft); color: var(--primary); }
+    .time-item.on { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+    .pop-foot {
+      display: flex; align-items: center; justify-content: space-between;
+      height: 48px; padding: 0 10px; border-top: 1px solid var(--line-soft);
+    }
+    .now-btn {
+      border: 0; background: transparent; color: var(--primary); font-family: inherit;
+      font-size: 13px; cursor: pointer; padding: 6px 8px; border-radius: 5px;
+      transition: background .18s var(--ease);
+    }
+    .now-btn:hover { background: var(--primary-soft); }
+    .ok-btn {
+      border: 0; background: #8892f5; color: #fff; font-family: inherit; font-size: 13px;
+      font-weight: 600; cursor: pointer; padding: 7px 16px; border-radius: 5px;
+      box-shadow: 0 1px 2px rgba(136,146,245,.35);
+      transition: background .2s var(--ease), transform .18s var(--ease), box-shadow .2s var(--ease);
+    }
+    .ok-btn:hover { background: #6f7bec; box-shadow: 0 3px 8px rgba(111,123,236,.35); }
+    .ok-btn:active { transform: scale(.96); }
+
+    .float-tip {
+      position: fixed; z-index: 9999; pointer-events: none; background: rgba(29,33,41,.92);
+      color: #fff; font-size: 12px; font-family: inherit; padding: 4px 8px; border-radius: 5px;
+      box-shadow: 0 2px 8px rgba(0,0,0,.18); animation: tipUp .9s var(--ease) forwards;
+    }
+    @keyframes fadeUp { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+    @keyframes flash { from { background: rgba(22,93,255,.16); } to { background: transparent; } }
+    @keyframes tipUp {
+      0%   { opacity: 0; transform: translate(-50%, -80%) scale(.9); }
+      20%  { opacity: 1; transform: translate(-50%, -100%) scale(1); }
+      75%  { opacity: 1; transform: translate(-50%, -112%); }
+      100% { opacity: 0; transform: translate(-50%, -130%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="head">
+      <span class="tag">时间戳转换 <small>timeStamp</small></span>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <div class="seg" id="unitSeg" data-index="2">
+          <button type="button" data-unit="ns">纳秒</button>
+          <button type="button" data-unit="ms">毫秒</button>
+          <button type="button" data-unit="s" class="active">秒</button>
+        </div>
+        <div class="tz-select" id="tzSelect">
+          <button class="tz-trigger" type="button" id="tzTrigger" title="选择时区">
+            <span class="tz-label" id="tzLabel">伦敦 · UTC+00:00</span>
+            <svg class="tz-arrow" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <path d="M2.5 4.5 6 8l3.5-3.5" />
+            </svg>
+          </button>
+          <div class="tz-pop" id="tzPop">
+            <div class="tz-search-wrap">
+              <input class="tz-search" id="tzSearch" type="text" placeholder="搜索城市或时区" spellcheck="false" />
+              <button class="tz-search-clear" type="button" id="tzSearchClear">清空</button>
+            </div>
+            <div class="tz-list" id="tzList"></div>
+            <div class="tz-foot" id="tzFoot"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="section">
+        <div class="section-title" id="dateTitle">日期（伦敦） → 时间戳：</div>
+        <div class="row">
+          <div class="picker" id="datePicker">
+            <input class="picker-input" id="dateInput" type="text" readonly placeholder="请选择日期" spellcheck="false" />
+            <button class="cal-btn" type="button" id="calBtn" title="选择日期">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+                <rect x="1.7" y="3.2" width="12.6" height="11.1" rx="1.8" />
+                <path d="M1.7 6.6h12.6M5 1.9v2.6M11 1.9v2.6" />
+              </svg>
+            </button>
+            <div class="picker-pop" id="pickerPop">
+              <div class="pop-head">
+                <div class="nav">
+                  <button type="button" data-nav="pprev" title="上一年">«</button>
+                  <button type="button" data-nav="prev" title="上个月">‹</button>
+                  <span class="cal-title" id="calTitle">2026-12</span>
+                  <button type="button" data-nav="next" title="下个月">›</button>
+                  <button type="button" data-nav="nnext" title="下一年">»</button>
+                </div>
+                <div class="time-head">选择时间</div>
+              </div>
+              <div class="pop-body">
+                <div class="cal">
+                  <div class="week-row"><span>日</span><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span></div>
+                  <div class="day-grid" id="dayGrid"></div>
+                </div>
+                <div class="times">
+                  <div class="time-cols" id="timeCols">
+                    <div class="time-col" data-part="h"></div>
+                    <div class="time-col" data-part="mi"></div>
+                    <div class="time-col" data-part="s"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="pop-foot">
+                <button class="now-btn" type="button" id="nowBtn">此刻</button>
+                <button class="ok-btn" type="button" id="okBtn">确定</button>
+              </div>
+            </div>
+          </div>
+          <span class="muted">-</span>
+          <span class="result" id="dateResult" data-copy="dateResult" title="点击复制时间戳"></span>
+          <button class="copy" type="button" data-copy="dateResult">复制</button>
+        </div>
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="section">
+        <div class="section-title" id="tsTitle">时间戳 → （伦敦 UTC+00:00）日期</div>
+        <div class="row">
+          <div class="ts-field" id="tsField">
+            <span class="ts-icon" aria-hidden="true">
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3">
+                <circle cx="8" cy="8" r="6.2" />
+                <path d="M8 4.6V8l2.4 1.6" />
+              </svg>
+            </span>
+            <input type="text" id="tsInput" class="ts-input" placeholder="请输入时间戳" spellcheck="false" />
+            <button class="ts-clear" type="button" id="tsClear" title="清空">×</button>
+          </div>
+          <span class="result" id="tsResult" data-copy="tsResult" title="点击复制日期"></span>
+          <button class="copy" type="button" data-copy="tsResult">复制</button>
+        </div>
+      </div>
+
+      <div class="hr"></div>
+
+      <div class="section">
+        <div class="section-title">当前时间戳（<span id="liveUnit">秒</span>）：</div>
+        <div class="live-row">
+          <span class="live-value" id="liveValue" data-copy="liveValue" title="点击复制当前时间戳">—</span>
+          <button class="pause" type="button" id="pauseBtn">⏸ 暂停</button>
+          <button class="copy" type="button" data-copy="liveValue">复制</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="note">点击任意结果值即可复制 · 从 ZTools 搜索框输入日期或时间戳也能自动转换</div>
+  </div>
+
+  <script>
+    (function () {
+      var $ = function (id) { return document.getElementById(id); };
+
+      var ZONES = [
+        { name: '协调世界时', tz: 'UTC' },
+        { name: '雷克雅未克', tz: 'Atlantic/Reykjavik' },
+        { name: '伦敦', tz: 'Europe/London' },
+        { name: '都柏林', tz: 'Europe/Dublin' },
+        { name: '里斯本', tz: 'Europe/Lisbon' },
+        { name: '马德里', tz: 'Europe/Madrid' },
+        { name: '巴黎', tz: 'Europe/Paris' },
+        { name: '柏林', tz: 'Europe/Berlin' },
+        { name: '阿姆斯特丹', tz: 'Europe/Amsterdam' },
+        { name: '布鲁塞尔', tz: 'Europe/Brussels' },
+        { name: '苏黎世', tz: 'Europe/Zurich' },
+        { name: '维也纳', tz: 'Europe/Vienna' },
+        { name: '罗马', tz: 'Europe/Rome' },
+        { name: '斯德哥尔摩', tz: 'Europe/Stockholm' },
+        { name: '奥斯陆', tz: 'Europe/Oslo' },
+        { name: '赫尔辛基', tz: 'Europe/Helsinki' },
+        { name: '华沙', tz: 'Europe/Warsaw' },
+        { name: '布拉格', tz: 'Europe/Prague' },
+        { name: '布达佩斯', tz: 'Europe/Budapest' },
+        { name: '雅典', tz: 'Europe/Athens' },
+        { name: '伊斯坦布尔', tz: 'Europe/Istanbul' },
+        { name: '莫斯科', tz: 'Europe/Moscow' },
+        { name: '开罗', tz: 'Africa/Cairo' },
+        { name: '约翰内斯堡', tz: 'Africa/Johannesburg' },
+        { name: '内罗毕', tz: 'Africa/Nairobi' },
+        { name: '拉各斯', tz: 'Africa/Lagos' },
+        { name: '卡萨布兰卡', tz: 'Africa/Casablanca' },
+        { name: '迪拜', tz: 'Asia/Dubai' },
+        { name: '利雅得', tz: 'Asia/Riyadh' },
+        { name: '德黑兰', tz: 'Asia/Tehran' },
+        { name: '卡拉奇', tz: 'Asia/Karachi' },
+        { name: '新德里', tz: 'Asia/Kolkata' },
+        { name: '加德满都', tz: 'Asia/Kathmandu' },
+        { name: '达卡', tz: 'Asia/Dhaka' },
+        { name: '仰光', tz: 'Asia/Yangon' },
+        { name: '曼谷', tz: 'Asia/Bangkok' },
+        { name: '雅加达', tz: 'Asia/Jakarta' },
+        { name: '新加坡', tz: 'Asia/Singapore' },
+        { name: '吉隆坡', tz: 'Asia/Kuala_Lumpur' },
+        { name: '北京/上海', tz: 'Asia/Shanghai' },
+        { name: '中国香港', tz: 'Asia/Hong_Kong' },
+        { name: '中国澳门', tz: 'Asia/Macau' },
+        { name: '台北', tz: 'Asia/Taipei' },
+        { name: '首尔', tz: 'Asia/Seoul' },
+        { name: '东京', tz: 'Asia/Tokyo' },
+        { name: '悉尼', tz: 'Australia/Sydney' },
+        { name: '墨尔本', tz: 'Australia/Melbourne' },
+        { name: '奥克兰', tz: 'Pacific/Auckland' },
+        { name: '查塔姆群岛', tz: 'Pacific/Chatham' },
+        { name: '斐济', tz: 'Pacific/Fiji' },
+        { name: '檀香山', tz: 'Pacific/Honolulu' },
+        { name: '安克雷奇', tz: 'America/Anchorage' },
+        { name: '温哥华', tz: 'America/Vancouver' },
+        { name: '洛杉矶', tz: 'America/Los_Angeles' },
+        { name: '丹佛', tz: 'America/Denver' },
+        { name: '芝加哥', tz: 'America/Chicago' },
+        { name: '纽约', tz: 'America/New_York' },
+        { name: '多伦多', tz: 'America/Toronto' },
+        { name: '圣保罗', tz: 'America/Sao_Paulo' },
+        { name: '布宜诺斯艾利斯', tz: 'America/Argentina/Buenos_Aires' }
+      ];
+      var UNIT_LABEL = { ns: '纳秒', ms: '毫秒', s: '秒' };
+      var unit = 's';
+      var paused = false;
+      var tz = 'Europe/London';
+      var pick = { y: 0, m: 0, d: 0, h: 0, mi: 0, s: 0 };
+      var view = { y: 0, m: 0 };
+
+      function pad(n) { return String(n).padStart(2, '0'); }
+
+      function zonedParts(date, timeZone) {
+        var fmt = new Intl.DateTimeFormat('en-US', {
+          timeZone: timeZone, hourCycle: 'h23',
+          year: 'numeric', month: '2-digit', day: '2-digit',
+          hour: '2-digit', minute: '2-digit', second: '2-digit'
+        });
+        var parts = {};
+        fmt.formatToParts(date).forEach(function (p) { parts[p.type] = p.value; });
+        return {
+          y: Number(parts.year), m: Number(parts.month), d: Number(parts.day),
+          h: Number(parts.hour), mi: Number(parts.minute), s: Number(parts.second)
+        };
+      }
+
+      function zoneOffsetMs(date, timeZone) {
+        var p = zonedParts(date, timeZone);
+        return Date.UTC(p.y, p.m - 1, p.d, p.h, p.mi, p.s) - Math.floor(date.getTime() / 1000) * 1000;
+      }
+
+      function offsetLabel(date, timeZone) {
+        var minutes = Math.round(zoneOffsetMs(date, timeZone) / 60000);
+        var abs = Math.abs(minutes);
+        return 'UTC' + (minutes >= 0 ? '+' : '-') + pad(Math.floor(abs / 60)) + ':' + pad(abs % 60);
+      }
+
+      function sortedZones(now) {
+        return ZONES.slice().sort(function (a, b) {
+          var delta = zoneOffsetMs(now, a.tz) - zoneOffsetMs(now, b.tz);
+          return delta || a.name.localeCompare(b.name, 'zh-CN');
+        });
+      }
+
+      function renderTzList() {
+        var now = new Date();
+        var zones = sortedZones(now);
+        var kw = ($('tzSearch').value || '').trim().toLowerCase();
+        var shown = zones.filter(function (z) {
+          return !kw || z.name.toLowerCase().indexOf(kw) >= 0 ||
+            z.tz.toLowerCase().indexOf(kw) >= 0 || offsetLabel(now, z.tz).toLowerCase().indexOf(kw) >= 0;
+        });
+        var list = $('tzList');
+        list.innerHTML = '';
+        if (!shown.length) {
+          var empty = document.createElement('div');
+          empty.className = 'tz-empty';
+          empty.textContent = '没有匹配的时区';
+          list.appendChild(empty);
+        } else {
+          shown.forEach(function (zone) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'tz-item' + (zone.tz === tz ? ' active' : '');
+            btn.setAttribute('data-tz', zone.tz);
+            var name = document.createElement('span');
+            name.className = 'tz-name';
+            name.textContent = zone.name;
+            var off = document.createElement('span');
+            off.className = 'tz-offset';
+            off.textContent = offsetLabel(now, zone.tz);
+            var iana = document.createElement('span');
+            iana.className = 'tz-iana';
+            iana.textContent = zone.tz;
+            btn.appendChild(name);
+            btn.appendChild(off);
+            btn.appendChild(iana);
+            list.appendChild(btn);
+          });
+        }
+        $('tzFoot').textContent = '共 ' + zones.length + ' 个时区 · 显示 ' + shown.length + ' 项';
+      }
+
+      function renderZones() {
+        var now = new Date();
+        var current = ZONES.filter(function (z) { return z.tz === tz; })[0] || ZONES[0];
+        $('tzLabel').textContent = current.name + ' · ' + offsetLabel(now, tz);
+        $('dateTitle').textContent = '日期（' + current.name + '） → 时间戳：';
+        $('tsTitle').textContent = '时间戳 → （' + current.name + ' ' + offsetLabel(now, tz) + '）日期';
+        renderTzList();
+      }
+
+      function openTz() {
+        $('tzSelect').classList.add('open');
+        $('tzTrigger').closest('.toolbar').classList.add('tz-active');
+        $('tzSearch').value = '';
+        renderTzList();
+        var active = $('tzList').querySelector('.tz-item.active');
+        if (active) {
+          var list = $('tzList');
+          var itemH = active.offsetHeight || 32;
+          var target = active.offsetTop - (list.clientHeight - itemH) / 2;
+          list.scrollTop = Math.max(0, Math.round(target / itemH) * itemH);
+        }
+        setTimeout(function () { $('tzSearch').focus(); }, 50);
+      }
+
+      function closeTz() {
+        $('tzSelect').classList.remove('open');
+        $('tzTrigger').closest('.toolbar').classList.remove('tz-active');
+      }
+
+      function pickText() {
+        return pick.y + '-' + pad(pick.m) + '-' + pad(pick.d) + ' ' + pad(pick.h) + ':' + pad(pick.mi) + ':' + pad(pick.s);
+      }
+
+      function dateToTimestamp(value) {
+        var m = String(value || '').match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+        if (!m) return null;
+        var wall = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +(m[6] || 0));
+        var ts = wall - zoneOffsetMs(new Date(wall), tz);
+        ts = wall - zoneOffsetMs(new Date(ts), tz);
+        if (unit === 's') return String(Math.floor(ts / 1000));
+        if (unit === 'ms') return String(Math.floor(ts));
+        return String(BigInt(Math.floor(ts)) * 1000000n);
+      }
+
+      function timestampToDate(input) {
+        var text = String(input || '').trim().replace(/,/g, '');
+        if (!/^\d+$/.test(text)) return null;
+        var ms;
+        if (unit === 's') ms = BigInt(text) * 1000n;
+        else if (unit === 'ms') ms = BigInt(text);
+        else ms = BigInt(text) / 1000000n;
+        var d = new Date(Number(ms));
+        if (isNaN(d.getTime())) return null;
+        var p = zonedParts(d, tz);
+        return p.y + '-' + pad(p.m) + '-' + pad(p.d) + ' ' + pad(p.h) + ':' + pad(p.mi) + ':' + pad(p.s);
+      }
+
+      function nowTimestamp() {
+        var ms = Date.now();
+        if (unit === 's') return String(Math.floor(ms / 1000));
+        if (unit === 'ms') return String(ms);
+        return String(BigInt(ms) * 1000000n);
+      }
+
+      function flash(el) {
+        el.classList.remove('flash');
+        void el.offsetWidth;
+        el.classList.add('flash');
+      }
+
+      function convertDate(animate) {
+        var result = dateToTimestamp($('dateInput').value);
+        $('dateResult').textContent = result || '';
+        $('dateResult').className = 'result' + (!result && $('dateInput').value ? ' error' : '');
+        if (result && animate) flash($('dateResult'));
+      }
+
+      function convertTimestamp() {
+        var result = timestampToDate($('tsInput').value);
+        $('tsResult').textContent = result || '';
+        $('tsResult').className = 'result' + (!result && $('tsInput').value ? ' error' : '');
+        $('tsField').classList.toggle('has-value', !!$('tsInput').value);
+      }
+
+      function tick() {
+        if (!paused) $('liveValue').textContent = nowTimestamp();
+      }
+
+      function setUnit(next) {
+        unit = next;
+        $('unitSeg').setAttribute('data-index', ['ns', 'ms', 's'].indexOf(unit));
+        Array.prototype.forEach.call($('unitSeg').children, function (btn) {
+          btn.classList.toggle('active', btn.getAttribute('data-unit') === unit);
+        });
+        $('liveUnit').textContent = UNIT_LABEL[unit];
+        convertDate();
+        convertTimestamp();
+        tick();
+      }
+
+      function copyText(text) {
+        if (!text) return;
+        var done = false;
+        if (window.ztools && typeof window.ztools.copyText === 'function') {
+          try { window.ztools.copyText(text); done = true; } catch (e) {}
+        }
+        if (!done && navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(function () { done = true; }, function () {});
+        }
+        if (!done) {
+          var ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+        if (window.ztools && typeof window.ztools.showToast === 'function') {
+          window.ztools.showToast('已复制：' + text);
+        }
+      }
+
+      function floatTip(el, text) {
+        var rect = el.getBoundingClientRect();
+        var tip = document.createElement('div');
+        tip.className = 'float-tip';
+        tip.textContent = text;
+        tip.style.left = (rect.left + rect.width / 2) + 'px';
+        tip.style.top = rect.top + 'px';
+        document.body.appendChild(tip);
+        setTimeout(function () { if (tip.parentNode) tip.parentNode.removeChild(tip); }, 950);
+      }
+
+      function copyValue(el) {
+        var text = String(el.textContent || '').trim();
+        if (!text) return;
+        copyText(text);
+        floatTip(el, '已复制');
+        flash(el);
+      }
+
+      /* ---------- 日期时间选择器 ---------- */
+      function renderCalendar() {
+        $('calTitle').textContent = view.y + '-' + pad(view.m);
+        var grid = $('dayGrid');
+        grid.innerHTML = '';
+        var firstDay = new Date(view.y, view.m - 1, 1).getDay();
+        for (var i = 0; i < 42; i++) {
+          var d = new Date(view.y, view.m - 1, i - firstDay + 1);
+          var btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'day-cell';
+          btn.textContent = d.getDate();
+          btn.setAttribute('data-day', d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate());
+          if (d.getMonth() + 1 !== view.m) btn.classList.add('out');
+          if (d.getFullYear() === pick.y && d.getMonth() + 1 === pick.m && d.getDate() === pick.d) btn.classList.add('sel');
+          grid.appendChild(btn);
+        }
+      }
+
+      function renderTimes() {
+        Array.prototype.forEach.call($('timeCols').children, function (col) {
+          var part = col.getAttribute('data-part');
+          var max = part === 'h' ? 24 : 60;
+          col.innerHTML = '';
+          for (var i = 0; i < max; i++) {
+            var btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'time-item';
+            btn.textContent = pad(i);
+            btn.setAttribute('data-time', part + ':' + i);
+            if (pick[part] === i) btn.classList.add('on');
+            col.appendChild(btn);
+          }
+          var active = col.querySelector('.on');
+          if (active) col.scrollTop = Math.max(0, active.offsetTop - col.clientHeight / 2 + active.offsetHeight / 2);
+        });
+      }
+
+      function openPicker() {
+        view.y = pick.y; view.m = pick.m;
+        renderCalendar();
+        renderTimes();
+        $('datePicker').closest('.section').classList.add('picker-active');
+        $('pickerPop').classList.add('open');
+        $('dateInput').classList.add('is-open');
+      }
+
+      function closePicker() {
+        $('pickerPop').classList.remove('open');
+        $('dateInput').classList.remove('is-open');
+        $('datePicker').closest('.section').classList.remove('picker-active');
+      }
+
+      function applyPick() {
+        $('dateInput').value = pickText();
+        closePicker();
+        convertDate(true);
+      }
+
+      function setNow() {
+        var p = zonedParts(new Date(), tz);
+        pick = { y: p.y, m: p.m, d: p.d, h: p.h, mi: p.mi, s: p.s };
+        view = { y: p.y, m: p.m };
+        renderCalendar();
+        renderTimes();
+        applyPick();
+      }
+
+      function navMonth(delta, byYear) {
+        if (byYear) view.y += delta;
+        else {
+          view.m += delta;
+          if (view.m < 1) { view.m = 12; view.y--; }
+          if (view.m > 12) { view.m = 1; view.y++; }
+        }
+        renderCalendar();
+      }
+
+      /* ---------- 事件 ---------- */
+      $('unitSeg').addEventListener('click', function (e) {
+        var btn = e.target.closest('button[data-unit]');
+        if (btn) setUnit(btn.getAttribute('data-unit'));
+      });
+
+      $('tzTrigger').addEventListener('click', function (e) {
+        e.stopPropagation();
+        if ($('tzSelect').classList.contains('open')) closeTz();
+        else openTz();
+      });
+
+      $('tzSearch').addEventListener('input', renderTzList);
+      var lastTzClear = 0;
+      function clearTzSearch(e) {
+        var now = Date.now();
+        if (now - lastTzClear < 400) return;
+        lastTzClear = now;
+        if (e && e.preventDefault) e.preventDefault();
+        var btn = $('tzSearchClear');
+        $('tzSearch').value = '';
+        renderTzList();
+        $('tzList').scrollTop = 0;
+        btn.classList.remove('flash');
+        void btn.offsetWidth;
+        btn.classList.add('flash');
+        floatTip(btn, '已清空筛选');
+        $('tzSearch').focus();
+      }
+      $('tzSearchClear').addEventListener('mousedown', clearTzSearch);
+      $('tzSearchClear').addEventListener('click', clearTzSearch);
+      $('tzSearch').addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeTz();
+      });
+
+      $('dateInput').addEventListener('click', openPicker);
+      $('calBtn').addEventListener('click', function (e) { e.stopPropagation(); openPicker(); });
+
+      $('nowBtn').addEventListener('click', setNow);
+      $('okBtn').addEventListener('click', applyPick);
+
+      document.addEventListener('click', function (e) {
+        var tzItem = e.target.closest('[data-tz]');
+        if (tzItem) {
+          tz = tzItem.getAttribute('data-tz');
+          closeTz();
+          renderZones();
+          convertDate();
+          convertTimestamp();
+          return;
+        }
+
+        var nav = e.target.closest('[data-nav]');
+        if (nav) {
+          var action = nav.getAttribute('data-nav');
+          navMonth(action === 'prev' || action === 'pprev' ? -1 : 1, action === 'pprev' || action === 'nnext');
+          return;
+        }
+
+        var day = e.target.closest('[data-day]');
+        if (day) {
+          var parts = day.getAttribute('data-day').split('-').map(Number);
+          pick.y = parts[0]; pick.m = parts[1]; pick.d = parts[2];
+          if (parts[1] !== view.m) { view.m = parts[1]; view.y = parts[0]; }
+          renderCalendar();
+          return;
+        }
+
+        var time = e.target.closest('[data-time]');
+        if (time) {
+          var pair = time.getAttribute('data-time').split(':');
+          pick[pair[0]] = Number(pair[1]);
+          // 只更新被点击列的选中态，其他列保持不变
+          var col = time.parentNode;
+          Array.prototype.forEach.call(col.children, function (item) {
+            item.classList.toggle('on', item === time);
+          });
+          return;
+        }
+
+        var copy = e.target.closest('[data-copy]');
+        if (copy) {
+          copyValue($(copy.getAttribute('data-copy')));
+          return;
+        }
+
+        if (!e.target.closest('#datePicker')) closePicker();
+        if (!e.target.closest('#tzSelect')) closeTz();
+      });
+
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') { closePicker(); closeTz(); }
+      });
+
+      $('tsInput').addEventListener('input', convertTimestamp);
+      $('tsClear').addEventListener('click', function () {
+        $('tsInput').value = '';
+        convertTimestamp();
+        $('tsInput').focus();
+      });
+
+      $('pauseBtn').addEventListener('click', function () {
+        paused = !paused;
+        $('pauseBtn').textContent = paused ? '▶ 继续' : '⏸ 暂停';
+        tick();
+      });
+
+      if (window.ztools && typeof window.ztools.onPluginEnter === 'function') {
+        window.ztools.onPluginEnter(function (param) {
+          var text = typeof param && typeof param.payload === 'string' ? param.payload.trim() : '';
+          var m = text.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?$/);
+          if (m) {
+            pick = {
+              y: +m[1], m: +m[2], d: +m[3], h: +m[4], mi: +m[5], s: +(m[6] || 0)
+            };
+            $('dateInput').value = pickText();
+            convertDate(true);
+          } else if (/^\d{5,}$/.test(text)) {
+            $('tsInput').value = text;
+            convertTimestamp();
+          }
+        });
+      }
+
+      if (window.ztools && typeof window.ztools.setExpendHeight === 'function') {
+        window.ztools.setExpendHeight(640);
+      }
+
+      setNow();
+      renderZones();
+      setUnit('s');
+      closePicker();
+      setInterval(tick, 250);
+    })();
+  </script>
+</body>
+</html>
