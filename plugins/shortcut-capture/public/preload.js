@@ -310,12 +310,23 @@ async function createEditorWindow(dataUrl, callback) {
   return win;
 }
 
+/**
+ * 进入宿主的原生截图会话并处理截图结果。
+ * @param {Function} callback 处理截图的回调，返回 false 时保留插件。
+ * @returns {void} 无返回值。
+ * @throws 当前宿主缺少截图接口时抛出错误。
+ */
 function capture(callback) {
   if (typeof ztools.screenCapture !== "function") {
     throw new Error("当前 ZTools 环境不支持 screenCapture");
   }
-  ztools.hideMainWindow();
-  ztools.screenCapture((imgBase64) => {
+
+  // Windows 新宿主在同一次请求中隐藏窗口并取帧。旧宿主及其他平台沿用现有入口。
+  const captureWithHostHide = process.platform === "win32" &&
+    typeof ztools.screenCaptureAndKeepMainWindowHidden === "function";
+  if (!captureWithHostHide) ztools.hideMainWindow();
+  const start = captureWithHostHide ? ztools.screenCaptureAndKeepMainWindowHidden : ztools.screenCapture;
+  start((imgBase64) => {
     Promise.resolve()
       .then(() => callback(imgBase64))
       .then((shouldKill = true) => {
