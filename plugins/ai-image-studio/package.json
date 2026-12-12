@@ -1,0 +1,16 @@
+{
+  "name": "ztools-ai-image-studio",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local image segmentation, patch repair, super-resolution and canvas extension for ZTools",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "build": "node scripts/build.mjs",
+    "test:ui": "node tests/preview.mjs"
+  },
+  "devDependencies": {
+    "@rollup/wasm-node": "4.59.0",
+    "onnxruntime-web": "1.17.3",
+    "playwright-core": "1.58.2"
+  }
+}
