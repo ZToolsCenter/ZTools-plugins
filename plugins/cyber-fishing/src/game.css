@@ -1,0 +1,107 @@
+* { box-sizing: border-box }
+:root {
+  color-scheme: dark;
+  font: 15px/1.45 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #fff4df;
+  background: #18172e;
+  --gold: #ffda82;
+  --edge: #fff5d925;
+  --subtle: #c7c4d8;
+}
+body, main { margin: 0; width: 100%; height: 100dvh; overflow: hidden }
+main { position: relative; isolation: isolate; user-select: none }
+canvas { image-rendering: pixelated; display: block }
+#lake { position: absolute; width: 100%; height: 100%; z-index: -2; inset: 0 }
+main::before {
+  content: ""; position: absolute; inset: 0; z-index: -1;
+  background: linear-gradient(#110d2a56, transparent 23%, transparent 70%, #130d2d90);
+}
+header { display: flex; gap: 10px; align-items: center; padding: clamp(12px, 3.5vh, 24px) clamp(14px, 3vw, 28px) }
+button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  appearance: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer;
+  background: #211c3ace; border: 1px solid var(--edge); border-radius: 11px;
+  padding: 0 14px; height: 41px; box-shadow: 0 3px 0 #140f283d;
+}
+button:not(:disabled):hover { filter: brightness(1.2); border-color: #ffe8be7a }
+button:not(:disabled):active { transform: translateY(2px); box-shadow: none }
+button:disabled { opacity: .68; cursor: default }
+button:focus-visible { outline: 3px solid #ffda82; outline-offset: 3px }
+svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
+header svg:not(.arrow), #count { color: var(--gold) }
+.arrow { width: 14px }
+#sound, #close { padding: 0; width: 41px }
+#sound { margin-left: auto }
+#sound[aria-pressed=true] .muted, #sound[aria-pressed=false] .loud { display: none }
+#count { font-size: 13px; font-variant-numeric: tabular-nums }
+#control {
+  position: absolute; bottom: clamp(18px, 5.3vh, 48px); left: 50%; transform: translateX(-50%);
+  display: grid; gap: clamp(8px, 1.8vh, 14px); justify-items: center; width: max-content; max-width: 100%;
+}
+#status { font-size: 14px; color: #fff6dc; font-weight: 600; text-shadow: 0 2px 4px #17142e, 0 0 12px #15102a }
+#action, .primary {
+  position: relative; overflow: hidden; background: linear-gradient(#ffe89a, #ffc463); color: #352139;
+  border: 2px solid #fff1bb; box-shadow: 0 4px 0 #b4663c, 0 7px 0 #241c36, 0 8px 18px #1a122e66;
+}
+#action { height: 54px; min-width: 184px; gap: 12px; padding: 0 22px; font-size: 19px; border-radius: 14px }
+#actionName { letter-spacing: .1em; font-weight: 800 }
+#action svg { width: 23px; height: 23px }
+kbd { font: 500 11px/18px inherit; font-family: inherit; font-size: 11px; line-height: 18px; letter-spacing: 0; padding: 0 5px; border-radius: 5px; border: 1px solid #82512e66; border-bottom-width: 2px }
+#action[data-state=waiting], #action[data-state=casting] { color: #fff1df; background: #322649; box-shadow: 0 4px 0 #17142e; border-color: #a998b5 }
+#action[data-state=waiting] kbd { border-color: #a998b5 }
+#action[data-state=bite] { background: #ff7454; color: #291727; border-color: #ffcea0 }
+#timer { position: absolute; left: 0; bottom: 0; width: 100%; height: 5px; background: #fff4a7; transform-origin: left; opacity: 0 }
+#action[data-state=bite] #timer { opacity: 1 }
+#unsaved { position: absolute; bottom: 2px; text-align: center; width: 100%; color: #ffd0ba; font-size: 12px }
+dialog {
+  border: 1px solid #f7e3c366; border-radius: 20px; margin: auto; padding: 20px;
+  background: #27223d; color: inherit; width: min(500px, 94vw); max-height: 94dvh;
+  box-shadow: 0 15px 60px #0e0a24b3;
+}
+dialog::backdrop { background: #120f2a83; backdrop-filter: blur(4px) }
+.bar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px }
+h1 { font-size: 19px; margin: 0 }
+#close { height: 32px; width: 32px; box-shadow: none; border-radius: 50% }
+#content { display: grid; gap: 10px }
+.place { height: auto; padding: 8px; text-align: left; gap: 12px; background: #332f4c; justify-content: flex-start }
+.place canvas { width: 24%; border-radius: 6px; aspect-ratio: 1.7; object-fit: cover }
+.place[aria-current=true] { border-color: var(--gold) }
+.place strong { flex: 1 }
+.place small, .stat, .detail { display: block; font-size: 13px; color: var(--subtle); font-weight: 400 }
+.place small { margin-top: 4px }
+.place b { font-size: 13px; color: var(--gold); margin-right: 4px }
+#panel[data-kind=journal] { width: min(620px, 95vw) }
+.group { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px }
+.group button { display: grid; gap: 0; justify-items: center; height: auto; font-size: 13px; padding: 5px 1px; background: #352f4d }
+.group canvas { width: min(86px, 17vw); margin: auto; }
+.group small { color: var(--subtle); font-size: 11px }
+.group button:disabled canvas { filter: brightness(0) invert(.55) }
+.stat { margin: 0; display: flex; justify-content: space-between }
+#panel[data-kind=catch] { width: min(364px, 94vw) }
+.portrait { border-radius: 12px; background: radial-gradient(ellipse, #5b4a68, #352f4e 80%); padding: 8px; text-align: center }
+.portrait canvas { width: min(190px, 38vh); margin: auto; filter: drop-shadow(0 5px 0 #201d37aa) }
+.portrait strong { font-size: 20px; color: var(--gold) }
+.detail { text-align: center; margin-bottom: 4px }
+.actions { display: flex; gap: 10px; margin-bottom: 5px }
+.actions button { flex: 1; font-size: 14px; padding: 0 6px }
+#copy { background: #433954 }
+input { width: 100%; background: #191629; color: #fff3de; border: 1px solid var(--edge); border-radius: 6px; padding: 7px; user-select: all }
+@media(max-height: 490px) {
+  #control { bottom: 18px; gap: 6px }
+  #action { height: 45px }
+  .bar { margin-bottom: 8px }
+  dialog { padding: 14px }
+  #content { gap: 7px }
+  .group canvas { width: 66px }
+  .place canvas { width: 20% }
+}
+@media(max-width: 510px) {
+  header { gap: 6px; padding-inline: 9px }
+  header button { padding: 0 8px; font-size: 13px; gap: 5px }
+  .place { gap: 8px }
+  .place small { font-size: 11px }
+  dialog { padding: 12px }
+  .group { gap: 4px }
+  .group button { font-size: 12px }
+  .group small { font-size: 10px }
+}
