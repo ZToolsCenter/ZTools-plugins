@@ -1,4 +1,4 @@
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed } from 'vue'
 import { formatTime } from '@/utils/format'
 import { PAGE_SIZE } from '@/constants'
 
@@ -78,7 +78,6 @@ export function useClipboardData(activeTab, searchText, favorites) {
   const total = ref(0)
   const currentPage = ref(1)
   const hasMore = ref(true)
-  const needsExpand = ref({})
   const expandedItems = ref(new Set())
 
   // 根据当前tab筛选数据
@@ -88,20 +87,6 @@ export function useClipboardData(activeTab, searchText, favorites) {
     }
     return clipboardData.value.filter(item => item.type === activeTab.value)
   })
-
-  // 检查文本是否溢出需要展开按钮
-  const checkTextOverflow = () => {
-    nextTick(() => {
-      filteredData.value.forEach(item => {
-        if (item.type === 'text') {
-          const element = document.querySelector(`[data-text-id="${item.id}"]`)
-          if (element) {
-            needsExpand.value[item.id] = element.scrollHeight > element.clientHeight
-          }
-        }
-      })
-    })
-  }
 
   // 切换展开/收起
   const toggleExpand = (id) => {
@@ -130,7 +115,6 @@ export function useClipboardData(activeTab, searchText, favorites) {
         clipboardData.value = favorites.value
         total.value = favorites.value.length
         hasMore.value = false
-        checkTextOverflow()
         return
       }
 
@@ -150,7 +134,6 @@ export function useClipboardData(activeTab, searchText, favorites) {
 
       total.value = result.total
       hasMore.value = clipboardData.value.length < result.total
-      checkTextOverflow()
     } catch (error) {
       console.error('获取剪贴板历史失败:', error)
       if (!append) {
@@ -186,14 +169,12 @@ export function useClipboardData(activeTab, searchText, favorites) {
     loadingMore,
     total,
     hasMore,
-    needsExpand,
     expandedItems,
     filteredData,
     toggleExpand,
     isExpanded,
     fetchClipboardHistory,
     loadMore,
-    reload,
-    checkTextOverflow
+    reload
   }
 }

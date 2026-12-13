@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useTextOverflow } from '@/composables/useTextOverflow'
 import TextItem from './items/TextItem.vue'
 import ImageItem from './items/ImageItem.vue'
 import FileItem from './items/FileItem.vue'
@@ -12,8 +13,7 @@ const props = defineProps({
   activeIndex: { type: Number, default: -1 },
   selectedItems: { type: Set, default: () => new Set() },
   activeTab: { type: String, required: true },
-  expandedItems: { type: Set, default: () => new Set() },
-  needsExpand: { type: Object, default: () => ({}) }
+  expandedItems: { type: Set, default: () => new Set() }
 })
 
 const emit = defineEmits([
@@ -28,6 +28,18 @@ const emit = defineEmits([
 ])
 
 const listRef = ref(null)
+const textOverflow = useTextOverflow(listRef, props)
+
+/**
+ * 双击记录正文时执行动作，行内按钮和复选框保留自己的行为。
+ * @param {MouseEvent} event 列表项内的双击事件。
+ * @param {number} index 记录在当前列表中的位置。
+ * @returns {void} 无返回值。
+ */
+function handleRecordDoubleClick(event, index) {
+  if (event.target?.closest?.('button, input')) return
+  emit('dblclick', index)
+}
 const draggedIndex = ref(null)
 const dropTargetIndex = ref(null)
 const dropPosition = ref(null)
@@ -211,7 +223,7 @@ onBeforeUnmount(resetDragState)
       role="option"
       :aria-selected="selectedItems.has(item)"
       @click="emit('select', $event, index)"
-      @dblclick="emit('dblclick', index)"
+      @dblclick="handleRecordDoubleClick($event, index)"
       @contextmenu="emit('contextmenu', $event, item, index)"
       @dragover="handleDragOver($event, index)"
       @drop="handleDrop"
@@ -251,8 +263,9 @@ onBeforeUnmount(resetDragState)
       <TextItem
         v-if="item.type === 'text'"
         :item="item"
+        :list-index="index"
         :is-expanded="expandedItems.has(item.id)"
-        :needs-expand="!!needsExpand[item.id]"
+        :needs-expand="textOverflow.get(item) === true"
         :is-favorite-tab="activeTab === 'favorite'"
         @toggle-expand="emit('toggle-expand', item.id)"
         @delete-favorite="emit('delete-favorite', index)"

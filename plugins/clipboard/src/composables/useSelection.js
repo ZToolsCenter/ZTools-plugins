@@ -6,13 +6,16 @@ import {
 } from '../utils/nativeCopy.js'
 
 /**
+ * 管理列表选区，并按当前偏好执行双击和回车动作。
  * @param {import('vue').ComputedRef<Array>} filteredData
  * @param {import('vue').ComputedRef<Array>} tabs
  * @param {import('vue').Ref<string>} activeTab
  * @param {Function} writeItems - (items, shouldPaste) => Promise
  * @param {Function} [onDeleteItems] - (items) => void
+ * @param {import('vue').Ref<{doubleClick: string, enter: string} | null>} [actionPreferences] 当前操作偏好，缺省时执行粘贴。
+ * @returns {object} 选区状态与列表操作。
  */
-export function useSelection(filteredData, tabs, activeTab, writeItems, onDeleteItems) {
+export function useSelection(filteredData, tabs, activeTab, writeItems, onDeleteItems, actionPreferences) {
   const activeItem = ref(null)
   const selectionAnchor = ref(null)
   const selectedItemSet = ref(new Set())
@@ -192,6 +195,11 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     }
   }
 
+  /**
+   * 选中双击的记录，并执行已配置的双击动作。
+   * @param {number} index 被双击的记录位置。
+   * @returns {Promise<void>} 记录动作完成后结束的 Promise。
+   */
   const handleDoubleClick = async (index) => {
     const item = filteredData.value[index]
     if (!item) return
@@ -199,9 +207,14 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     if (!selectedItemSet.value.has(item)) {
       selectSingle(index)
     }
-    await executeSelected(true)
+    await executeSelected(actionPreferences?.value?.doubleClick !== 'copy')
   }
 
+  /**
+   * 将列表键盘事件派发给选择、复制粘贴和删除动作。
+   * @param {KeyboardEvent} event 插件收到的键盘事件。
+   * @returns {void} 无返回值。
+   */
   const handleKeydown = (event) => {
     if (
       (event.metaKey || event.ctrlKey) &&
@@ -264,8 +277,10 @@ export function useSelection(filteredData, tabs, activeTab, writeItems, onDelete
     }
 
     if (event.key === 'Enter') {
+      // 按钮和表单控件上的 Enter 应触发原生操作。
+      if (event.target?.closest?.('button, select, input[type="checkbox"]')) return
       event.preventDefault()
-      executeSelected(true)
+      executeSelected(actionPreferences?.value?.enter !== 'copy')
       return
     }
 

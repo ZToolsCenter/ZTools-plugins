@@ -1,5 +1,8 @@
 const electron = require("electron");
 const fs = require("fs/promises");
+const { createActionPreferences } = require("./action-preferences.js");
+
+window.clipboardActionPreferences = createActionPreferences(window.ztools.dbStorage);
 
 async function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));

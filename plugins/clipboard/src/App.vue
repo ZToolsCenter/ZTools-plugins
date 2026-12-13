@@ -14,10 +14,14 @@ import SideBar from '@/components/SideBar.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
 import FavoriteDialog from '@/components/FavoriteDialog.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import SettingsDialog from '@/components/SettingsDialog.vue'
 
 // ---- 状态 ----
 const activeTab = ref('all')
 const searchText = ref('')
+const actionPreferences = ref(null)
+const showSettings = ref(false)
+const settingsError = ref('')
 
 const getCurrentAppVersion = () => {
   try {
@@ -55,9 +59,8 @@ const {
 } = useFavorites()
 
 const {
-  clipboardData, loading, loadingMore, hasMore, needsExpand, expandedItems,
-  filteredData, toggleExpand, isExpanded,
-  fetchClipboardHistory, loadMore, reload, checkTextOverflow
+  loading, loadingMore, hasMore, expandedItems, filteredData,
+  toggleExpand, fetchClipboardHistory, loadMore, reload
 } = useClipboardData(activeTab, searchText, favorites)
 
 // tabs 计算属性（带收藏数量）
@@ -112,7 +115,7 @@ const {
   activeIndex, selectedItemSet, selectedCount, clipboardListRef, resetSelection,
   handleItemClick, handleContextSelection, handleDoubleClick,
   handleKeydown, handleToggleClick, copySelected, pasteSelected
-} = useSelection(filteredData, tabs, activeTab, writeClipboardItems, handleDeleteSelected)
+} = useSelection(filteredData, tabs, activeTab, writeClipboardItems, handleDeleteSelected, actionPreferences)
 
 watch(selectedCount, (count, previousCount = 0) => {
   if (count > 1 && previousCount <= 1 && !supportsMultiSelect.value) {
@@ -178,9 +181,13 @@ const handleDeleteFavorite = async (index) => {
   }
 }
 
+/**
+ * 保存收藏排序，尺寸检测随列表重排更新。
+ * @param {{ fromIndex: number, toIndex: number }} indices 收藏的原位置和目标位置。
+ * @returns {Promise<void>} 收藏排序处理完成后结束的 Promise。
+ */
 const handleReorderFavorite = async ({ fromIndex, toIndex }) => {
   await moveFavorite(fromIndex, toIndex)
-  checkTextOverflow()
 }
 
 const deleteConfirmTitle = computed(() =>
@@ -230,6 +237,61 @@ const handleClearCancel = () => {
   showClearConfirm.value = false
 }
 
+/**
+ * 从插件存储同步设置，读取失败时保留上一次可用的设置。
+ * @returns {void} 无返回值。
+ */
+const loadActionPreferences = () => {
+  try {
+    actionPreferences.value = window.clipboardActionPreferences.read()
+  } catch (error) {
+    console.error('读取剪贴板设置失败:', error)
+    settingsError.value = '无法读取剪贴板设置。'
+  }
+}
+
+/**
+ * 打开设置前读取最新偏好，兼容从其他插件窗口修改设置。
+ * @returns {void} 无返回值。
+ */
+const openSettings = () => {
+  settingsError.value = ''
+  loadActionPreferences()
+  showSettings.value = true
+}
+
+/**
+ * 保存并立即应用单个触发方式的偏好。
+ * @param {'doubleClick' | 'enter'} trigger 设置的触发方式。
+ * @param {'copy' | 'paste'} action 选择的动作。
+ * @returns {void} 无返回值。
+ */
+const saveActionPreference = (trigger, action) => {
+  settingsError.value = ''
+  try {
+    actionPreferences.value = window.clipboardActionPreferences.save(trigger, action)
+  } catch (error) {
+    console.error('保存剪贴板设置失败:', error)
+    settingsError.value = '设置保存失败，请重试。'
+  }
+}
+
+/**
+ * 跳转宿主的全局快捷键编辑器，并预选剪贴板指令。
+ * @returns {void} 无返回值。
+ */
+const openHotkeySetting = () => {
+  try {
+    if (window.ztools.redirectHotKeySetting?.('clipboard/剪贴板')) {
+      showSettings.value = false
+      return
+    }
+  } catch (error) {
+    console.error('打开全局快捷键设置失败:', error)
+  }
+  settingsError.value = '无法直接打开。请在 ZTools 设置的「快捷键」中选择剪贴板。'
+}
+
 const doReload = () => {
   resetSelection()
   reload(clipboardListRef)
@@ -243,6 +305,15 @@ const focusSearchInput = () => {
       console.error('聚焦搜索框失败:', error)
     }
   })
+}
+
+/**
+ * 关闭设置后把键盘交回剪贴板搜索框。
+ * @returns {void} 无返回值。
+ */
+const closeSettings = () => {
+  showSettings.value = false
+  focusSearchInput()
 }
 
 const resetSearchAndFocus = async () => {
@@ -261,7 +332,7 @@ watch(activeTab, doReload)
 
 // 当对话框打开时，阻止全局键盘快捷键（如 Enter 粘贴）
 const isAnyModalOpen = computed(() =>
-  showDeleteConfirm.value || showClearConfirm.value || favoriteDialog.value.show
+  showSettings.value || showDeleteConfirm.value || showClearConfirm.value || favoriteDialog.value.show
 )
 
 const handleGlobalKeydown = (event) => {
@@ -285,6 +356,8 @@ onMounted(async () => {
   window.addEventListener('keydown', handleGlobalKeydown)
   window.addEventListener('click', hideContextMenu)
 
+  // 优先加载动作偏好，使首条记录出现时双击和回车已按用户设置运行。
+  loadActionPreferences()
   await loadFavorites()
   fetchClipboardHistory()
 
@@ -295,7 +368,11 @@ onMounted(async () => {
 
   window.ztools.clipboard.onChange(() => doReload())
   window.ztools.onPluginEnter(() => {
+    loadActionPreferences()
     resetSearchAndFocus()
+  })
+  window.ztools.onPluginOut(() => {
+    showSettings.value = false
   })
   focusSearchInput()
 })
@@ -324,7 +401,6 @@ onUnmounted(() => {
         :selected-items="selectedItemSet"
         :active-tab="activeTab"
         :expanded-items="expandedItems"
-        :needs-expand="needsExpand"
         @select="handleItemClick"
         @toggle-selection="handleToggleClick"
         @dblclick="handleDoubleClick"
@@ -340,7 +416,17 @@ onUnmounted(() => {
       :selected-count="selectedCount"
       @copy="copySelected"
       @paste="pasteSelected"
+      @settings="openSettings"
       @clear="handleClearClick"
+    />
+
+    <SettingsDialog
+      :show="showSettings"
+      :preferences="actionPreferences"
+      :error="settingsError"
+      @close="closeSettings"
+      @save-action="saveActionPreference"
+      @open-hotkey="openHotkeySetting"
     />
 
     <ContextMenu

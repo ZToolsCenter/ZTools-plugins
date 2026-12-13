@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { computed, nextTick, ref } from 'vue'
 import { useSelection } from '../src/composables/useSelection.js'
 
-const createSelection = (items) => {
+const createSelection = (items, actionPreferences) => {
   const data = ref(items)
   const activeTab = ref('all')
   const writes = []
@@ -11,7 +11,9 @@ const createSelection = (items) => {
     computed(() => data.value),
     computed(() => [{ key: 'all' }]),
     activeTab,
-    async (selectedItems, shouldPaste) => writes.push({ selectedItems, shouldPaste })
+    async (selectedItems, shouldPaste) => writes.push({ selectedItems, shouldPaste }),
+    undefined,
+    actionPreferences
   )
   return { data, selection, writes }
 }
@@ -21,6 +23,34 @@ const clickEvent = (overrides = {}) => ({
   metaKey: false,
   ctrlKey: false,
   ...overrides
+})
+
+test('double-click and Enter use independent actions and default to paste', async () => {
+  const item = { type: 'text', content: 'text' }
+  const preferences = ref(null)
+  const { selection, writes } = createSelection([item], preferences)
+  const pressEnter = () => selection.handleKeydown({ key: 'Enter', preventDefault() {} })
+
+  await selection.handleDoubleClick(0)
+  pressEnter()
+  preferences.value = { doubleClick: 'copy', enter: 'paste' }
+  await selection.handleDoubleClick(0)
+  pressEnter()
+  preferences.value = { doubleClick: 'paste', enter: 'copy' }
+  await selection.handleDoubleClick(0)
+  pressEnter()
+
+  assert.deepEqual(writes.map(write => write.shouldPaste), [true, true, false, true, true, false])
+})
+
+test('Enter on a focused button keeps its native action', () => {
+  const { selection, writes } = createSelection([{ type: 'text', content: 'text' }])
+  selection.handleKeydown({
+    key: 'Enter',
+    target: { closest: () => ({ tagName: 'BUTTON' }) },
+    preventDefault: () => assert.fail('native Enter was intercepted')
+  })
+  assert.deepEqual(writes, [])
 })
 
 const withSelection = (selection, callback) => {

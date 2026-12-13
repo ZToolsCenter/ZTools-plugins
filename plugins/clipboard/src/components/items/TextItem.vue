@@ -1,12 +1,17 @@
 <script setup>
-defineProps({
+import { computed } from 'vue'
+import { createTextPreview } from '@/utils/textPreview'
+
+const props = defineProps({
   item: { type: Object, required: true },
+  listIndex: { type: Number, required: true },
   isExpanded: { type: Boolean, default: false },
   needsExpand: { type: Boolean, default: false },
   isFavoriteTab: { type: Boolean, default: false }
 })
 
 const emit = defineEmits(['toggle-expand', 'delete-favorite'])
+const preview = computed(() => createTextPreview(props.item.content ?? ''))
 </script>
 
 <template>
@@ -14,19 +19,20 @@ const emit = defineEmits(['toggle-expand', 'delete-favorite'])
     <div
       class="content-text"
       :data-text-id="item.id"
+      :data-overflow-index="!isExpanded && !preview.truncated ? listIndex : null"
       :class="{
         'text-collapsed': !isExpanded,
         'text-expanded': isExpanded
       }"
     >
-      {{ item.content }}
+      {{ isExpanded ? item.content : preview.text }}
     </div>
     <div class="item-meta">
       <span class="meta-time">{{ item.time }}</span>
       <span v-if="item.remark" class="meta-remark" :title="item.remark">{{ item.remark }}</span>
       <span v-if="item.appName" class="meta-app">{{ item.appName }}</span>
       <button
-        v-if="needsExpand"
+        v-if="isExpanded || preview.truncated || needsExpand"
         class="expand-btn"
         @click.stop="emit('toggle-expand')"
       >
@@ -60,7 +66,7 @@ const emit = defineEmits(['toggle-expand', 'delete-favorite'])
 }
 
 .text-collapsed {
-  max-height: 120px;
+  max-height: 8lh;
   overflow: hidden;
   position: relative;
 }

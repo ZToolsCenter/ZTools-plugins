@@ -9,7 +9,10 @@ lerna-debug.log*
 
 node_modules
 .DS_Store
-dist
+# 兼容迁移前可能留在本地的构建目录。
+/dist/
+/src-ztools/dist/
+/test-results/
 dist-ssr
 coverage
 *.local

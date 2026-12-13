@@ -3,7 +3,7 @@ defineProps({
   selectedCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['copy', 'paste', 'clear'])
+const emit = defineEmits(['copy', 'paste', 'settings', 'clear'])
 </script>
 
 <template>
@@ -39,6 +39,20 @@ const emit = defineEmits(['copy', 'paste', 'clear'])
     </div>
 
     <div class="sidebar-bottom">
+      <button
+        type="button"
+        class="sidebar-btn settings-btn"
+        aria-label="剪贴板设置"
+        aria-haspopup="dialog"
+        data-tooltip="设置"
+        @click="emit('settings')"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M9.7 3h4.6l.5 2.2 1.7 1 2.2-.7 2.3 4-1.7 1.5v2l1.7 1.5-2.3 4-2.2-.7-1.7 1-.5 2.2H9.7l-.5-2.2-1.7-1-2.2.7-2.3-4 1.7-1.5v-2L3 9.5l2.3-4 2.2.7 1.7-1z" />
+        </svg>
+      </button>
       <!-- 清空按钮 -->
       <button class="sidebar-btn clear-btn" @click="emit('clear')" data-tooltip="清空">
         <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
@@ -81,6 +95,9 @@ const emit = defineEmits(['copy', 'paste', 'clear'])
 
 .sidebar-bottom {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .sidebar-btn {

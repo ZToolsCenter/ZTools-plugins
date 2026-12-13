@@ -10,15 +10,16 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test"
+    "test": "node --test tests/*.test.js",
+    "test:e2e": "npm run build && playwright test --config=playwright.e2e.config.js"
   },
   "dependencies": {
     "vue": "^3.5.22"
   },
   "devDependencies": {
+    "@playwright/test": "1.62.1",
     "@vitejs/plugin-vue": "^6.0.1",
     "vite": "^7.1.11",
-    "vite-plugin-static-copy": "^3.1.4",
     "vite-plugin-vue-devtools": "^8.0.3"
   }
 }
