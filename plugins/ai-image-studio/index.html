@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; connect-src blob:">
+  <title>AI 图片处理</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./engine.js"></script>
+  <script defer src="./studio.js"></script>
+</head>
+<body>
+<header>
+  <img src="logo.svg" width="32" height="32" alt="">
+  <h1>AI 图片处理</h1>
+  <div class="spacer"></div>
+  <button id="open"><svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h9v3M3 19h16l3-8H6Z"/></svg>打开图片</button>
+  <button id="copy" disabled><svg viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2"/></svg>复制</button>
+  <button id="export" class="solid" disabled><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>导出 PNG</button>
+  <input type="file" id="file" accept="image/png,image/jpeg,image/webp" hidden>
+</header>
+<main>
+  <section class="stage" aria-label="图片工作区">
+    <div id="viewport">
+      <section id="empty">
+        <svg viewBox="0 0 250 172" width="232" height="160" aria-hidden="true">
+          <defs>
+            <linearGradient id="sky" x2=".6" y2="1"><stop stop-color="#deeddb"/><stop offset="1" stop-color="#a7d7cd"/></linearGradient>
+            <pattern id="squares" width="16" height="16" patternUnits="userSpaceOnUse">
+              <path fill="#f8fbf9" d="M0 0H16V16H0Z"/><path fill="#d4e7dd" d="M0 0H8V8H0ZM8 8H16V16H8Z"/>
+            </pattern>
+            <clipPath id="frame"><rect x="39" y="19" width="172" height="130" rx="13"/></clipPath>
+          </defs>
+          <rect x="34" y="17" width="177" height="136" rx="15" fill="#99b7ac" opacity=".32" transform="rotate(-8 124 86)"/>
+          <g clip-path="url(#frame)">
+            <rect x="39" y="19" width="172" height="130" fill="url(#sky)"/>
+            <path fill="url(#squares)" d="M125 19h86v130h-86z"/>
+            <circle cx="82" cy="55" r="18" fill="#ffb961"/>
+            <path fill="#69ad95" d="M22 135 76 64l12 13 34-42 65 83 22-28 35 62H22Z"/>
+            <path fill="#277a68" d="M29 135 76 64l-3 32 20-15 29-46-22 72 43-28 28 43 20-19 21 10v46H21Z"/>
+            <path fill="#11493e" d="m28 98 47 20 38-16 23 16 44-51 41 57v37H28Z"/>
+            <path fill="#d7efd9" d="m90 74 32-39 21 27-15-4-7 9-10-8Z"/>
+            <path fill="#8dd8a5" d="m75 149 45-21 34-2-21 8 42 15Z"/>
+          </g>
+          <path d="M125 9v149" stroke="white" stroke-width="2"/>
+          <circle cx="125" cy="91" r="11" fill="white"/>
+          <path d="m122 88-3 3 3 3m6-6 3 3-3 3" stroke="#1a5843" fill="none" stroke-width="1.5"/>
+          <path fill="#f5ac4e" d="M199 5q2 15 17 17-15 2-17 17-2-15-17-17 15-2 17-17m26 29q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8"/>
+        </svg>
+        <h2>拖入图片，开始编辑</h2>
+        <p>支持 PNG、JPG 和 WebP，单张不超过 32 MB</p>
+        <button id="choose" class="solid">选择图片</button>
+        <span>也可按 <kbd id="pasteKey">Ctrl + V</kbd> 粘贴</span>
+      </section>
+      <div id="artboard" hidden>
+        <canvas id="photo"></canvas><canvas id="mask" aria-label="涂抹需要修补的区域"></canvas>
+        <div id="tip" hidden></div>
+      </div>
+      <div id="busy" hidden>
+        <strong id="status"></strong>
+        <progress id="progress" max="1"></progress>
+        <button id="cancel">取消处理</button>
+      </div>
+    </div>
+    <footer><span id="info">尚未导入图片</span><div class="spacer"></div>
+      <button id="undo" disabled>撤销</button><button id="compare" disabled>按住对比</button>
+    </footer>
+  </section>
+  <aside>
+    <h2>编辑工具</h2>
+    <div id="modes" role="group" aria-label="处理方式">
+      <button data-mode="cutout" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 8V4h4m10 0h4v4M3 16v4h4m10 0h4v-4M6 15l4-6 3 4 2-2 3 4Z"/><circle cx="16.5" cy="7.5" r="1"/></svg>AI 抠图</button>
+      <button data-mode="upscale" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M12 4H4v16h16v-8M12 12 21 3h-6m6 0v6M8 12v4h4"/></svg>AI 超分</button>
+      <button data-mode="repair" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m3 14 11-11 7 7-10 10H9zm4-4 7 7m-4 3h11"/></svg>局部擦除</button>
+      <button data-mode="extend" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/><rect x="8" y="8" width="8" height="8" rx="1"/></svg>扩展画布</button>
+    </div>
+    <div id="options">
+      <section data-panel="cutout">
+        <p>自动识别主要对象并移除背景。适合主体清晰的人像和商品图。</p>
+        <label for="strength">边缘保留 <output id="strengthText">标准</output></label>
+        <input id="strength" type="range" min="-20" max="20" step="1" value="0">
+        <div class="ends"><span>收紧</span><span>保留更多</span></div>
+      </section>
+      <section data-panel="upscale" hidden>
+        <p>用 ESPCN 模型重建亮度细节，宽高各放大 3 倍。适合小尺寸图片。</p>
+        <label>输出尺寸</label>
+        <div id="dimensions">请先选择图片</div>
+      </section>
+      <section data-panel="repair" hidden>
+        <p>涂抹要移除的部分，用边缘颜色向内修补。适合纯色背景上的小瑕疵。</p>
+        <label for="size">画笔直径 <output id="sizeText">30 px</output></label>
+        <input id="size" type="range" min="4" max="160" value="30">
+        <button id="clear" disabled>清空选区</button>
+      </section>
+      <section data-panel="extend" hidden>
+        <p>向四边等量扩展画布，保留中央原图。采用本地填充，不生成新内容。</p>
+        <label for="margin">每边扩展 <output id="marginText">15%</output></label>
+        <input id="margin" type="range" min="1" max="50" value="15">
+        <label for="fill">填充方式</label>
+        <select id="fill"><option value="mirror">镜像延展</option><option value="blur">柔焦背景</option><option value="white">纯白</option><option value="transparent">透明</option></select>
+      </section>
+    </div>
+    <div class="spacer"></div>
+    <div class="privacy"><svg viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>本机离线处理 · 图片不上传</div>
+    <button id="process" class="solid" disabled>移除背景</button>
+  </aside>
+</main>
+<div role="status" aria-live="polite" id="notice" hidden></div>
+</body>
+</html>

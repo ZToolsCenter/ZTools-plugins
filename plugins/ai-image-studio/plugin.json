@@ -1,0 +1,27 @@
+{
+  "name": "ai-image-studio",
+  "title": "AI 图片处理",
+  "version": "0.1.0",
+  "description": "本地 AI 抠图与三倍超分辨率，支持画笔修补、扩展画布和透明 PNG 导出。模型随包提供，图片不上传。",
+  "author": "harris",
+  "main": "index.html",
+  "preload": "preload/services.cjs",
+  "logo": "logo.svg",
+  "platform": ["darwin", "win32", "linux"],
+  "categories": ["media"],
+  "pluginSetting": { "single": true, "height": 660 },
+  "features": [
+    {
+      "code": "cutout",
+      "explain": "在本地处理图片",
+      "cmds": [
+        "AI 图片处理", "AI 抠图", "智能抠图", "去背景",
+        { "type": "img", "label": "AI 图片处理" },
+        { "type": "files", "fileType": "file", "label": "AI 图片处理", "extensions": ["jpg", "jpeg", "png", "webp"], "maxLength": 1 }
+      ]
+    },
+    { "code": "upscale", "explain": "三倍超分辨率", "cmds": ["AI 超分", "图片超分放大"] },
+    { "code": "repair", "explain": "画笔修补局部图像", "cmds": ["局部擦除", "图片修补"] },
+    { "code": "extend", "explain": "扩展画布边缘", "cmds": ["扩图", "扩展画布"] }
+  ]
+}
