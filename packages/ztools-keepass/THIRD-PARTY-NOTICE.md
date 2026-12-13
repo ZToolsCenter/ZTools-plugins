@@ -31,6 +31,7 @@ SOFTWARE.
 
 ## 说明
 
-- `keeweb-bundle.js` 与 `keeweb.css` 提取自 KeeWeb 官方 web 单文件发行版，未做逻辑修改（仅修正发行版提取时的文件封装问题，并禁用与 NAS WebDAV 兼容性相关的 Last-Modified 校验开关）。
+- 本仓库**不含**任何编译产物：`keeweb-bundle.js` 与 `keeweb.css` 由 `build-plugin.sh` 在构建时从 KeeWeb 官方 release 下载（pinned `v1.18.7`，资产 `KeeWeb-1.18.7.html.zip`），再由 `scripts/extract-keeweb.js` 按字节精确提取并应用 WebDAV 兼容补丁后输出到 `dist/`，整个过程可复现。
+- WebDAV 兼容补丁：将 KeeWeb 设置开关 `webdavStatReload` 钉为 true（极空间等 NAS 的 WebDAV 服务不返回 `Last-Modified` 头），共 4 处替换，补丁逻辑源码化于 `scripts/extract-keeweb.js`。
 - KeeWeb 发行版内含 kdbxweb（MIT）等依赖，其许可随 KeeWeb 发行版一并适用。
-- 本插件的包装层代码（`index.js`、`preload.js`）按 ZTools 插件中心仓库声明的开源协议发布。
+- 本插件的包装层代码（`index.js`、`preload.js`、`scripts/`、`build-plugin.sh`）按 ZTools 插件中心仓库声明的开源协议发布。
