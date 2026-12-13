@@ -53,6 +53,7 @@
       .status.error { color: var(--danger); }
       @media (max-width: 860px) { body { min-width: 0; } main { padding: 16px; } .layout { grid-template-columns: 1fr; } }
     </style>
+    <link rel="stylesheet" href="./src/invoices.css" />
   </head>
   <body>
     <main>
@@ -62,10 +63,49 @@
           <h1>PDF 办公工坊</h1>
           <p>在本机完成合并、拆分、批量重命名和票据字段整理。</p>
         </div>
-        <button id="choose">选择 PDF 文件</button>
+        <div class="actions" id="header-actions">
+          <button id="batch-show" class="primary">发票整理</button>
+          <button id="choose">选择 PDF 文件</button>
+        </div>
       </header>
 
-      <div class="layout">
+      <section class="card" id="invoices" hidden>
+        <div class="toolbar">
+          <div class="actions">
+            <button id="batch-back">← PDF 工具</button>
+            <h2>发票整理</h2>
+          </div>
+          <div class="actions">
+            <button id="batch-choose">添加 PDF</button>
+            <button id="scan" class="primary" disabled>识别队列</button>
+          </div>
+        </div>
+        <div class="report">
+          <div><strong>可导出金额</strong><div id="batch-count" class="muted"></div></div>
+          <strong id="batch-total"></strong>
+        </div>
+        <div id="batch-empty" class="empty"></div>
+        <div id="batch-scroll" role="region" aria-label="复核发票信息" tabindex="0" hidden>
+          <table><thead><tr>
+            <th>源文件</th><th>状态</th><th>发票号码</th><th>发票代码</th><th>开票日期</th>
+            <th>价税合计</th><th>税额</th><th>购买方</th>
+          </tr></thead><tbody id="ledger"></tbody></table>
+        </div>
+        <div class="actions">
+          <p id="batch-status" class="status" role="status"></p>
+          <button id="batch-open" hidden>查看输出</button>
+        </div>
+        <fieldset id="batch-actions" disabled>
+          <button class="primary" data-export="excel">导出 Excel</button>
+          <button data-export="archive">按月归档副本</button>
+          <select id="per-page" aria-label="每张 A4 纸的页数">
+            <option value="1">每张 1 页</option><option value="2" selected>每张 2 页</option><option value="4">每张 4 页</option>
+          </select>
+          <button data-export="print">生成 A4 拼版</button>
+        </fieldset>
+      </section>
+
+      <div class="layout" id="tools">
         <section class="card">
           <div class="card-head">
             <div>
@@ -120,6 +160,7 @@
     </main>
 
     <script type="module">
+      import { mountInvoices } from './src/invoices.mjs';
       import { extractInvoiceFields } from './src/core/index.mjs';
 
       const services = window.services;
@@ -160,7 +201,11 @@
         return entries.map((entry) => entry?.path).filter((entry) => typeof entry === 'string' && entry.length > 0);
       }
 
+      const batch = mountInvoices({ services, files: () => state.files, onChoose: () => $('#choose').click() });
+      window.addEventListener('pdf-office-invoices', batch.show);
+
       function render() {
+        batch.reset();
         const files = $('#files');
         $('#summary').textContent = state.files.length
           ? `${state.files.length} 份 · ${state.files.reduce((sum, file) => sum + file.pages, 0)} 页 · ${formatBytes(state.files.reduce((sum, file) => sum + file.size, 0))}`
@@ -173,12 +218,24 @@
           files.innerHTML = '<div class="empty">选择或从超级面板传入 PDF 文件</div>';
           return;
         }
-        files.innerHTML = state.files.map((file, index) => `
-          <div class="file-row">
-            <span class="file-name" title="${file.path.replaceAll('"', '&quot;')}">${index + 1}. ${file.name}</span>
-            <span class="file-meta">${file.pages} 页 · ${formatBytes(file.size)}</span>
-            <button class="danger" data-remove="${index}">移除</button>
-          </div>`).join('');
+        files.replaceChildren();
+        state.files.forEach((file, index) => {
+          const row = document.createElement('div');
+          row.className = 'file-row';
+          const name = document.createElement('span');
+          name.className = 'file-name';
+          name.title = file.path;
+          name.textContent = `${index + 1}. ${file.name}`;
+          const meta = document.createElement('span');
+          meta.className = 'file-meta';
+          meta.textContent = `${file.pages} 页 · ${formatBytes(file.size)}`;
+          const remove = document.createElement('button');
+          remove.className = 'danger';
+          remove.dataset.remove = String(index);
+          remove.textContent = '移除';
+          row.append(name, meta, remove);
+          files.append(row);
+        });
         files.querySelectorAll('[data-remove]').forEach(button => {
           button.addEventListener('click', () => {
             state.files.splice(Number(button.dataset.remove), 1);
@@ -189,7 +246,9 @@
 
       async function addFiles(files) {
         const existing = new Set(state.files.map(file => file.path));
-        state.files.push(...files.filter(file => !existing.has(file.path)));
+        const additions = files.filter(file => !existing.has(file.path));
+        if (!additions.length) return;
+        state.files.push(...additions);
         render();
       }
 

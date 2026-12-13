@@ -1,0 +1,31 @@
+[hidden] { display: none !important; }
+#invoices { display: grid; gap: 16px; }
+#invoices .toolbar, #batch-actions, #invoices .report { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+#invoices .toolbar { justify-content: space-between; }
+#batch-actions { border: 0; padding: 0; margin: 0; min-width: 0; }
+#batch-actions select { background: var(--paper); color: var(--ink); font: inherit; padding: 8px; border: 1px solid var(--line); border-radius: 8px; }
+#invoices .report { justify-content: space-between; background: var(--primary-soft); padding: 15px 18px; border-radius: 12px; }
+#batch-total { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--primary); }
+#batch-scroll { max-height: 45vh; overflow: auto; border: 1px solid var(--line); border-radius: 10px; }
+#invoices table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+#invoices th { position: sticky; top: 0; background: var(--canvas); text-align: left; color: var(--muted); z-index: 1; }
+#invoices td, #invoices th { padding: 9px 8px; white-space: nowrap; border-bottom: 1px solid var(--line); }
+#ledger td:first-child { max-width: 175px; min-width: 135px; }
+#ledger td span { display:inline-block; max-width: 120px; overflow:hidden; text-overflow:ellipsis; vertical-align:middle; }
+#ledger input { width: 100px; padding: 6px; border-color: transparent; font-variant-numeric: tabular-nums; }
+#ledger input:hover, #ledger input:placeholder-shown { border-color: var(--line); }
+#ledger td:nth-child(3) input { width: 172px; }
+#ledger td:last-child input { width: 170px; }
+#ledger input[type=checkbox] { width: auto; margin:0 8px 0 0; vertical-align: middle; accent-color: var(--primary); }
+#ledger output { color:#167058; }
+#ledger .pending output { color: #a04a0b; }
+#batch-status { margin:0; overflow-wrap:anywhere; }
+#invoices .actions { align-items: center; }
+@media (max-width: 680px) {
+  header { flex-wrap: wrap; }
+  #invoices { padding: 12px; }
+  .layout > * { min-width:0; }
+  #header-actions { width:100%; }
+  .file-row {grid-template-columns:minmax(0,1fr) auto;}
+  .file-row .file-meta {display:none;}
+}

@@ -1,9 +1,10 @@
 {
   "name": "pdf-office-workbench",
   "title": "PDF 办公工坊",
-  "description": "本地 PDF 和票据处理工作台：真实合并拆分、批量重命名、票据字段提取和批次汇总。",
+  "description": "本地 PDF 和票据处理工作台：合并拆分、发票识别查重、Excel 台账、A4 拼版与按月归档。",
   "author": "harris",
-  "version": "0.2.1",
+  "version": "0.3.0",
+  "platform": ["darwin", "win32", "linux"],
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.svg",
@@ -13,6 +14,11 @@
     "height": 720
   },
   "features": [
+    {
+      "code": "invoice-batch",
+      "explain": "批量识别和整理 PDF 发票",
+      "cmds": ["发票整理", "发票查重", "发票归档", "发票拼版"]
+    },
     {
       "code": "pdf-office-workbench",
       "explain": "PDF 办公工坊",

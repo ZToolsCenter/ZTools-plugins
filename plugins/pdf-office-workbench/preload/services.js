@@ -1,6 +1,11 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { createInvoiceService } = require('./invoice-service.js')
+const invoiceService = createInvoiceService(async () => {
+  const chosen = await window.ztools?.showOpenDialog?.({ title: '选择保存目录', properties: ['openDirectory', 'createDirectory'] })
+  return normalizePaths(chosen)[0]
+})
 const { PDFDocument } = require('pdf-lib')
 const { createFileDragGrantStore } = require('./file-drag-grants.js')
 
@@ -82,6 +87,11 @@ function sanitizeFileName(value) {
     .replace(/[. ]+$/g, '') || '未命名'
 }
 
+// NTFS 与默认 APFS 都不区分大小写：按字节比较会把 Report.pdf 和 report.pdf 当成两个文件，
+// 判重漏掉后第二次 renameSync 直接覆盖前一个；反过来，纯改大小写的重命名又会被
+// existsSync 误判成"目标已存在"。Linux ext4 区分大小写，不能一律小写。
+const pathKey = (value) => (process.platform === 'linux' ? value : value.toLowerCase())
+
 function parsePageRanges(expression) {
   const ranges = String(expression ?? '')
     .split(',')
@@ -114,6 +124,7 @@ async function readPdfInfo(filePath) {
   const document = await PDFDocument.load(bytes, { ignoreEncryption: true })
   return {
     path: resolved,
+    invoiceId: invoiceService.grant(resolved),
     name: path.basename(resolved),
     pages: document.getPageCount(),
     size: bytes.length
@@ -149,7 +160,7 @@ async function mergePdfs(paths, outputPath) {
   if (sources.length < 2) throw new Error('至少选择两个 PDF 文件才能合并')
   const output = path.resolve(String(outputPath || ''))
   if (!output.toLowerCase().endsWith('.pdf')) throw new Error('合并输出文件必须是 .pdf')
-  if (sources.includes(output)) throw new Error('输出文件不能覆盖输入文件')
+  if (sources.some(source => pathKey(source) === pathKey(output))) throw new Error('输出文件不能覆盖输入文件')
 
   const merged = await PDFDocument.create()
   let totalPages = 0
@@ -203,11 +214,14 @@ async function renameFiles(paths, template) {
       .replace(/\{index\}/g, String(index + 1)))
     return { source, target: path.join(path.dirname(source), `${targetName}.pdf`) }
   })
+  const sourceKeys = new Set(sources.map(pathKey))
   const targets = new Set()
   for (const operation of operations) {
-    if (targets.has(operation.target)) throw new Error(`重命名目标重复：${operation.target}`)
-    targets.add(operation.target)
-    if (operation.target !== operation.source && fs.existsSync(operation.target) && !sources.includes(operation.target)) {
+    const targetKey = pathKey(operation.target)
+    if (targets.has(targetKey)) throw new Error(`重命名目标重复：${operation.target}`)
+    targets.add(targetKey)
+    // 纯改大小写时 targetKey 与源相同，existsSync 命中的是它自己的源文件，不能当成冲突。
+    if (targetKey !== pathKey(operation.source) && fs.existsSync(operation.target) && !sourceKeys.has(targetKey)) {
       throw new Error(`目标文件已存在：${operation.target}`)
     }
   }
@@ -219,6 +233,7 @@ async function renameFiles(paths, template) {
 }
 
 const services = {
+  invoices: invoiceService.api,
   chooseFiles,
   chooseSavePath,
   readPdfInfo,
@@ -242,6 +257,10 @@ const services = {
   },
   async handlePluginEnter(action) {
     if (!isSupportedHost().supported) return
+    if (action?.code === 'invoice-batch') {
+      window.dispatchEvent(new CustomEvent('pdf-office-invoices'))
+      return
+    }
     const paths = normalizePaths(action?.payload)
     if (!paths.length) return
     const files = []
