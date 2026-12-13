@@ -94,7 +94,7 @@ function refresh() {
   $('run').disabled = !all.length;
   $('run').textContent = !all.length ? '开始处理' : remaining ? '开始处理 (' + remaining + ')' : '重新导出全部';
   $('clear').disabled = busy || !all.length;
-  for (const key of ['folder', 'settings', 'reset', 'add', 'empty']) $(key).disabled = busy;
+  for (const key of ['folder', 'settings', 'reset', 'add', 'empty', 'openSettings']) $(key).disabled = busy;
   for (const item of all) updateRow(item);
 }
 
@@ -222,7 +222,7 @@ $('stop').onclick = () => {
 };
 window.addEventListener('dragover', event => {
   event.preventDefault();
-  if (!busy) $('queue').classList.add('dropping');
+  if (!busy && !$('engineSettings').open) $('queue').classList.add('dropping');
 });
 window.addEventListener('dragleave', event => {
   if (!event.relatedTarget) $('queue').classList.remove('dropping');
@@ -230,7 +230,7 @@ window.addEventListener('dragleave', event => {
 window.addEventListener('drop', safe(async event => {
   event.preventDefault();
   $('queue').classList.remove('dropping');
-  if (!busy) addFiles(await api.drop(event.dataTransfer.files));
+  if (!busy && !$('engineSettings').open) addFiles(await api.drop(event.dataTransfer.files));
 }));
 
 if (api) api.onImport(addFiles);

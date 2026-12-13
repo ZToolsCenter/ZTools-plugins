@@ -2,7 +2,7 @@
   "name": "video-batch-studio",
   "title": "视频批量处理",
   "description": "本地批量压缩视频、格式转换、时间裁剪、画面裁切、图片水印、视频转 GIF 与封面提取。",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "harris",
   "main": "index.html",
   "preload": "preload/services.js",

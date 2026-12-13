@@ -16,7 +16,17 @@ async function main() {
       let stop;
       let fail = true;
       window.calls = [];
+      const auto = { custom: false, path: 'ZTools 内置引擎' };
+      let engine = auto;
       window.videoStudio = {
+        getFFmpeg: () => engine,
+        chooseFFmpeg: async () => {
+          if (window.pick === 'cancel') return;
+          if (window.pick === 'fail') throw Error('无法运行 FFmpeg');
+          engine = { custom: true, path: '/Users/test/' + 'long path/'.repeat(10) + 'ffmpeg', version: '7.1' };
+          return engine;
+        },
+        resetFFmpeg: async () => (engine = auto),
         onImport: cb => { window.addBatch = cb; },
         choose: async () => ({ added: [a, b], skipped: 1 }),
         chooseDirectory: () => '/Volumes/a/very/long/folder/with/long/path/and/names/for/video',
@@ -43,6 +53,25 @@ async function main() {
       if (process.env.SCREENSHOT_DIR) await page.screenshot({ path: path.join(process.env.SCREENSHOT_DIR, name + '.png') });
     };
     await capture('empty');
+    await click('#openSettings');
+    await wait('#engineSettings[open]');
+    assert.equal(await page.locator('#resetEngine').isDisabled(), true);
+    assert.equal(await page.textContent('#enginePath'), 'ZTools 内置引擎');
+    await click('#chooseEngine');
+    assert.match(await page.textContent('#engineStatus'), /7.1/);
+    await capture('settings');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.locator('dialog').isVisible(), false);
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'openSettings');
+    await click('#openSettings');
+    await page.evaluate(() => { window.pick = 'fail'; });
+    await click('#chooseEngine');
+    assert.match(await page.textContent('#engineStatus'), /无法运行/);
+    assert.equal(await page.textContent('#engineMode'), '自定义');
+    await page.evaluate(() => { window.pick = 'cancel'; });
+    await click('#chooseEngine');
+    assert.match(await page.textContent('#engineStatus'), /7.1/);
+    await click('#closeSettings');
     assert.equal(await page.locator('#run').isDisabled(), true);
     await page.locator('#empty').press('Enter');
     await wait('li[data-state=queued]');
@@ -68,6 +97,7 @@ async function main() {
     await click('[data-mode=jpg]');
     await click('#run');
     await wait('li[data-state=running]');
+    assert.equal(await page.locator('#openSettings').isDisabled(), true);
     await capture('running');
     await click('#stop');
     await wait('li[data-state=canceled]');
@@ -79,12 +109,20 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal overflow ' + width);
       await page.emulateMedia({ colorScheme: width === 800 ? 'dark' : 'light' });
       if (width === 375 || width === 800) await capture('queue-' + width);
+      await click('#openSettings');
+      assert.ok(await page.locator('dialog').evaluate(el => el.scrollWidth <= el.clientWidth), 'dialog overflow ' + width);
+      if (width === 375 || width === 800) await capture('settings-' + width);
+      await click('#closeSettings');
     }
+    await click('#openSettings');
+    await click('#resetEngine');
+    assert.equal(await page.textContent('#engineMode'), '自动检测');
+    await click('#closeSettings');
     await click('#reset');
     await click('#clear');
     await wait('#empty');
     assert.deepEqual(exceptions, []);
-    console.log('UI passed: input, validation, retry, cancel, reveal, dark mode and six widths');
+    console.log('UI passed: FFmpeg selection, failure, cancel, reset, input, validation, retry, cancel, reveal, dark mode and six widths');
   } finally { await browser.close(); }
 }
 

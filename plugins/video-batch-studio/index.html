@@ -6,14 +6,39 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>视频批量处理</title>
   <link rel="stylesheet" href="ui/studio.css">
+  <link rel="stylesheet" href="ui/engine-settings.css">
   <script defer src="ui/studio.js"></script>
+  <script defer src="ui/engine-settings.js"></script>
 </head>
 <body>
 <header>
   <img src="logo.svg" width="30" height="30" alt="">
   <h1>视频批量处理</h1>
   <span class="local"><svg viewBox="0 0 20 20"><path d="M10 2 3 5v4q0 6 7 9 7-3 7-9V5zM7 10l2 2 4-5"/></svg>本机处理</span>
+  <button id="openSettings" class="quiet" aria-haspopup="dialog" aria-controls="engineSettings">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+      <path d="M3 6h5m4 0h9M3 12h11m4 0h3M3 18h3m4 0h11"/>
+      <circle cx="10" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/>
+    </svg>设置
+  </button>
 </header>
+<dialog id="engineSettings" aria-labelledby="settingsTitle">
+  <div class="row">
+    <h2 id="settingsTitle">设置</h2>
+    <button id="closeSettings" class="quiet" aria-label="关闭设置" autofocus>×</button>
+  </div>
+  <div class="row">
+    <h3>FFmpeg 引擎</h3>
+    <span id="engineMode"></span>
+  </div>
+  <div id="enginePath" dir="auto"></div>
+  <p id="engineStatus" role="status"></p>
+  <p>请选择可信的 ffmpeg 或 ffmpeg.exe 文件。插件会运行 <code>-version</code> 检测版本，通过后自动保存并生效。</p>
+  <div class="row actions">
+    <button id="resetEngine" class="quiet">恢复自动检测</button>
+    <button id="chooseEngine" class="primary">选择 FFmpeg</button>
+  </div>
+</dialog>
 <main>
   <section id="queue" aria-label="视频队列">
     <div class="toolbar">
