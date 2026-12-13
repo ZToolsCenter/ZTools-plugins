@@ -5,13 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { execFile } = require('node:child_process')
-const { promisify } = require('node:util')
-const run = promisify(execFile)
-const { binaryFilename, createSidecarClient } = require('../preload/sidecarClient')
-
-const binaryPath = path.join(__dirname, '..', 'preload', 'bin', binaryFilename())
-const sidecar = createSidecarClient({ binaryPath, timeoutMs: 10000 })
+const { sidecar, resolveSqliteTool } = require('./sqliteTool.cjs')
 
 const provider = {
   name: 'Integration Provider',
@@ -81,13 +75,49 @@ test('Rust sidecar owns and reverses the Codex unified-history TOML route', { sk
 })
 
 test('Rust sidecar transactionally migrates Codex state SQLite with a consistent backup', { skip: !sidecar.isAvailable() }, async (t) => {
-  try { await run('sqlite3', ['-version']) } catch { t.skip('sqlite3 CLI unavailable for fixture creation'); return }
+  const sqlite = await resolveSqliteTool()
+  if (!sqlite) { t.skip('没有可用 SQLite 引擎：sidecar 未构建且系统没有 sqlite3'); return }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ztools-sidecar-state-')); t.after(() => fs.rm(root, { recursive: true, force: true }))
   const db = path.join(root, 'state_5.sqlite'); const backup = path.join(root, 'backup')
-  await run('sqlite3', [db, "CREATE TABLE threads(id TEXT PRIMARY KEY, model_provider TEXT); INSERT INTO threads VALUES('a','openai'),('b','openai');"])
+  await sqlite.exec(db, "CREATE TABLE threads(id TEXT PRIMARY KEY, model_provider TEXT); INSERT INTO threads VALUES('a','openai'),('b','openai');")
   const result = await sidecar.updateCodexStateProviders({ dbPaths: [db], sourceProvider: 'openai', targetProvider: 'ztools_cc_switch', threadIds: ['a'], filterThreadIds: true, backupDir: backup })
   assert.equal(result.changedRows, 1); assert.deepEqual(result.threadIds, ['a'])
-  assert.equal((await run('sqlite3', [db, "SELECT model_provider FROM threads WHERE id='a';"])).stdout.trim(), 'ztools_cc_switch')
-  assert.equal((await run('sqlite3', [db, "SELECT model_provider FROM threads WHERE id='b';"])).stdout.trim(), 'openai')
+  assert.equal((await sidecar.querySqlite(db, "SELECT model_provider AS p FROM threads WHERE id='a';"))[0].p, 'ztools_cc_switch')
+  assert.equal((await sidecar.querySqlite(db, "SELECT model_provider AS p FROM threads WHERE id='b';"))[0].p, 'openai')
   assert.ok((await fs.readdir(backup)).some((name) => name.endsWith('state_5.sqlite')))
+})
+
+test('Rust sidecar 读写 SQLite：批处理报告改动行数，类型与 BLOB 如实映射', { skip: !sidecar.isAvailable() }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ztools-sidecar-sqlite-')); t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const db = path.join(root, 'test.db')
+  await sidecar.executeSqliteBatch(db, 'CREATE TABLE rows_test(id INTEGER, payload BLOB); CREATE TABLE types_test(t TEXT, i INTEGER, r REAL, n TEXT);')
+  assert.equal((await sidecar.executeSqliteBatch(db, "INSERT INTO rows_test(id, payload) VALUES(1, x'00ff'),(2, x'0a');")).lastChanges, 2)
+  // BLOB 必须能被调用方一眼认出是二进制，静默转成 null 或乱码文本才是难查的坑。
+  assert.deepEqual(await sidecar.querySqlite(db, 'SELECT id, payload FROM rows_test ORDER BY id;'), [{ id: 1, payload: "x'00ff'" }, { id: 2, payload: "x'0a'" }])
+  await sidecar.executeSqliteBatch(db, "INSERT INTO types_test VALUES('txt', 42, 1.5, NULL);")
+  assert.deepEqual(await sidecar.querySqlite(db, 'SELECT t, i, r, n FROM types_test;'), [{ t: 'txt', i: 42, r: 1.5, n: null }])
+  await assert.rejects(sidecar.querySqlite(db, 'SELECT id FROM rows_test;', { maxRows: 1 }), /超过 1 行上限/)
+  await assert.rejects(sidecar.querySqlite('relative.db', 'SELECT 1;'), /绝对路径/)
+  assert.deepEqual(await sidecar.querySqlite(path.join(root, 'missing.db'), 'SELECT 1;'), [])
+})
+
+test('Rust sidecar VACUUM INTO 产出可独立读取的备份并拒绝覆盖已有目标', { skip: !sidecar.isAvailable() }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ztools-sidecar-vacuum-')); t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const db = path.join(root, 'src.db'); const backup = path.join(root, 'backup.db')
+  await sidecar.executeSqliteBatch(db, 'CREATE TABLE t(id INTEGER); INSERT INTO t VALUES(7);')
+  assert.equal((await sidecar.vacuumSqliteInto(db, backup)).backupPath, backup)
+  assert.deepEqual(await sidecar.querySqlite(backup, 'SELECT id FROM t;'), [{ id: 7 }])
+  await assert.rejects(sidecar.vacuumSqliteInto(db, backup), /备份目标已存在/)
+})
+
+test('Rust sidecar 能读取 WAL 模式的库，备份同样保留数据', { skip: !sidecar.isAvailable() }, async (t) => {
+  // OpenCode / Hermes 这类上游库通常是 WAL 模式。只读连接打开它不能失败，
+  // 否则 Windows 用户会看到"这个工具没有会话"，而真相是"读不了"。
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'ztools-sidecar-wal-')); t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const db = path.join(root, 'wal.db'); const backup = path.join(root, 'wal-backup.db')
+  await sidecar.executeSqliteBatch(db, "CREATE TABLE t(id INTEGER, note TEXT); PRAGMA journal_mode=WAL; INSERT INTO t VALUES(1,'committed');")
+  assert.equal((await sidecar.querySqlite(db, 'PRAGMA journal_mode;'))[0].journal_mode, 'wal')
+  assert.deepEqual(await sidecar.querySqlite(db, 'SELECT id, note FROM t;'), [{ id: 1, note: 'committed' }])
+  await sidecar.vacuumSqliteInto(db, backup)
+  assert.deepEqual(await sidecar.querySqlite(backup, 'SELECT id, note FROM t;'), [{ id: 1, note: 'committed' }])
 })

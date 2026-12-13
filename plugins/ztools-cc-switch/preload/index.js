@@ -144,11 +144,11 @@ const s3Sync = createS3SyncManager({ backupManager, storage: ztoolsStorage, secr
 authManager = createAuthManager({ storage: ztoolsStorage, secretCodec, fetchImpl: outboundFetch })
 const balanceManager = createBalanceManager({ fetchImpl: outboundFetch, resolveAuth: async (provider) => provider.authProvider ? authManager.getValidToken(provider.authProvider, provider.authAccountId) : ({ token: provider.apiKey }) })
 const subscriptionManager = createSubscriptionManager({ homeDir: configManager.getHomeDir(), authManager, fetchImpl: outboundFetch })
-const sessionManager = createSessionManager({ homeDir: configManager.getHomeDir(), dataDir })
+const sessionManager = createSessionManager({ homeDir: configManager.getHomeDir(), dataDir, sidecar })
 const codexHistoryManager = createCodexHistoryManager({ homeDir: configManager.getHomeDir(), dataDir, sidecar })
 const workspaceManager = createWorkspaceManager({ homeDir: configManager.getHomeDir(), dataDir })
 const envManager = createEnvManager({ homeDir: configManager.getHomeDir(), dataDir })
-const usageImportManager = createUsageImportManager({ homeDir: configManager.getHomeDir(), dataDir, activityStore })
+const usageImportManager = createUsageImportManager({ homeDir: configManager.getHomeDir(), dataDir, activityStore, sidecar })
 routerManager = createRouterManager({
   dataDir,
   activityStore,
@@ -545,7 +545,7 @@ window.ccSwitch = Object.freeze({
     if (!provider || !provider.clients.includes(clientId)) throw new Error('Provider 不存在或不适用于该客户端')
     return providerTerminalManager.launch(clientId, provider, cwd || configManager.getHomeDir())
   },
-  listSessions: () => sessionManager.listSessions(),
+  listSessions: (withDiagnostics) => sessionManager.listSessions(withDiagnostics === true),
   getSessionMessages: (providerId, sourcePath) => sessionManager.getSessionMessages(String(providerId || ''), String(sourcePath || '')),
   deleteSession: (providerId, sessionId, sourcePath) => sessionManager.deleteSession(String(providerId || ''), String(sessionId || ''), String(sourcePath || '')),
   deleteSessions: (items) => sessionManager.deleteSessions(items || []),

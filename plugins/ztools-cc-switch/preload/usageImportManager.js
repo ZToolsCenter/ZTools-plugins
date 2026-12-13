@@ -3,6 +3,7 @@
 const fs = require('node:fs')
 const fsp = require('node:fs/promises')
 const path = require('node:path')
+const { resolveSqliteBackend } = require('./sqliteBackend')
 const readline = require('node:readline')
 const crypto = require('node:crypto')
 const { execFile: execFileCallback } = require('node:child_process')
@@ -185,6 +186,20 @@ function createUsageImportManager(options = {}) {
   }
   async function signature(file) { const stat = await fsp.lstat(file); if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('用量来源不是普通文件'); return `${stat.size}:${stat.mtimeMs}` }
 
+  // A writer can keep the database file unchanged across many commits.
+  // Track the WAL separately, including replacement and checkpoint removal.
+  async function sqliteSignature(file) {
+    const main = await signature(file)
+    try {
+      const wal = await fsp.lstat(file + '-wal', { bigint: true })
+      if (!wal.isFile()) throw new Error('SQLite WAL 不是普通文件')
+      return [main, wal.ino, wal.size, wal.mtimeNs, wal.ctimeNs].join(':')
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+      return main
+    }
+  }
+
   async function sourceFiles() {
     const claude = await collectFiles(roots.claude, (_file, name) => name.endsWith('.jsonl') && !name.startsWith('agent-'))
     const codex = []
@@ -207,18 +222,44 @@ function createUsageImportManager(options = {}) {
     return parsed ? [parsed] : []
   }
 
+  // Keep only one raw page in memory. The final, one-row lookahead
+  // distinguishes an exactly full table from a genuinely oversized one.
+  async function* readOpenCodeMessagePages() {
+    const orderBy = ' ORDER BY time_created, id'
+    const backend = resolveSqliteBackend(options)
+    if (!backend) {
+      const { stdout } = await run('sqlite3', ['-readonly', '-json', roots.opencodeDb, `SELECT id,session_id,data FROM message${orderBy};`], { timeout: 15000, maxBuffer: 64 * 1024 * 1024 })
+      const rows = JSON.parse(stdout || '[]')
+      if (!Array.isArray(rows)) throw new Error('OpenCode 消息列表格式无效')
+      yield rows
+      return
+    }
+    const pageSize = 2000
+    const maxRows = 200000
+    for (let offset = 0; offset <= maxRows; offset += pageSize) {
+      const limit = Math.min(pageSize, maxRows - offset + 1)
+      const columns = offset === maxRows ? '1' : 'id,session_id,data'
+      const sql = `SELECT ${columns} FROM message${orderBy} LIMIT ${limit} OFFSET ${offset};`
+      const batch = await backend.querySqlite(roots.opencodeDb, sql, { maxRows: limit, maxOutputBytes: 32 * 1024 * 1024, timeoutMs: 20000 })
+      if (!Array.isArray(batch) || batch.length > limit) throw new Error('OpenCode 消息分页格式无效')
+      if (offset + batch.length > maxRows) throw new Error(`OpenCode 消息表超过 ${maxRows} 行，已停止读取以免无界占用内存`)
+      yield batch
+      if (batch.length < limit) return
+    }
+  }
+
   async function parseOpenCodeDb(force, state, nextState) {
     if (!fs.existsSync(roots.opencodeDb)) return { entries: [], scanned: 0, changed: 0 }
-    const key = `sqlite:${roots.opencodeDb}`; const value = await signature(roots.opencodeDb)
+    const key = `sqlite:${roots.opencodeDb}`; const value = await sqliteSignature(roots.opencodeDb)
     if (!force && state.files[key] === value) return { entries: [], scanned: 1, changed: 0 }
-    const sql = "SELECT id,session_id,data FROM message ORDER BY time_created;"
-    const { stdout } = await run('sqlite3', ['-readonly', '-json', roots.opencodeDb, sql], { timeout: 15000, maxBuffer: 64 * 1024 * 1024 })
-    const rows = JSON.parse(stdout || '[]'); const entries = []
-    for (const row of rows) {
-      let data
-      try { data = JSON.parse(row.data) } catch { continue }
-      const parsed = parseOpenCodeMessage(data, row.id, row.session_id)
-      if (parsed) entries.push(parsed)
+    const entries = []
+    for await (const rows of readOpenCodeMessagePages()) {
+      for (const row of rows) {
+        let data
+        try { data = JSON.parse(row.data) } catch { continue }
+        const parsed = parseOpenCodeMessage(data, row.id, row.session_id)
+        if (parsed) entries.push(parsed)
+      }
     }
     nextState.files[key] = value
     return { entries, scanned: 1, changed: 1 }
@@ -236,7 +277,13 @@ function createUsageImportManager(options = {}) {
       } catch (error) { errors.push(`${item.kind}: ${path.basename(item.file)}: ${error.message}`) }
     }
     let sqlite = { entries: [], scanned: 0, changed: 0 }
-    try { sqlite = await parseOpenCodeDb(force, state, nextState); entries.push(...sqlite.entries); changed += sqlite.changed } catch (error) { errors.push(`opencode-sqlite: ${error.message}`) }
+    try {
+      sqlite = await parseOpenCodeDb(force, state, nextState)
+      for (const entry of sqlite.entries) entries.push(entry)
+      changed += sqlite.changed
+    } catch (error) {
+      errors.push(`opencode-sqlite: ${error.message}`)
+    }
     const result = await activityStore.importMany(entries)
     await saveState(nextState)
     return { ...result, filesScanned: files.length + sqlite.scanned, filesChanged: changed, recordsParsed: entries.length, errors }

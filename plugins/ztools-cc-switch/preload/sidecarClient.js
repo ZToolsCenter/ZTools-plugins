@@ -92,10 +92,12 @@ function createSidecarClient(options = {}) {
     }
   }
 
-  function request(method, params = {}) {
+  function request(method, params = {}, overrides = {}) {
     if (!isAvailable()) {
       return Promise.reject(new Error(`Rust sidecar 不可用：${availabilityError || executablePath || '当前平台没有构建产物'}`))
     }
+    const requestTimeoutMs = Number(overrides.timeoutMs) || timeoutMs
+    const requestMaxOutputBytes = Number(overrides.maxOutputBytes) || maxOutputBytes
     return new Promise((resolve, reject) => {
       const id = crypto.randomUUID()
       const child = spawn(executablePath, [], {
@@ -115,21 +117,21 @@ function createSidecarClient(options = {}) {
       }
       const timer = setTimeout(() => {
         child.kill('SIGKILL')
-        finish(new Error(`Rust sidecar 请求超时（${timeoutMs} ms）`))
-      }, timeoutMs)
+        finish(new Error(`Rust sidecar 请求超时（${requestTimeoutMs} ms）`))
+      }, requestTimeoutMs)
 
       child.stdout.setEncoding('utf8')
       child.stderr.setEncoding('utf8')
       child.stdout.on('data', (chunk) => {
         stdout += chunk
-        if (Buffer.byteLength(stdout) > maxOutputBytes) {
+        if (Buffer.byteLength(stdout) > requestMaxOutputBytes) {
           child.kill('SIGKILL')
           finish(new Error('Rust sidecar 输出超过安全限制'))
         }
       })
       child.stderr.on('data', (chunk) => {
         stderr += chunk
-        if (Buffer.byteLength(stderr) > maxOutputBytes) stderr = stderr.slice(-maxOutputBytes)
+        if (Buffer.byteLength(stderr) > requestMaxOutputBytes) stderr = stderr.slice(-requestMaxOutputBytes)
       })
       child.on('error', (error) => finish(new Error(`无法启动 Rust sidecar：${error.message}`)))
       child.on('close', (code) => {
@@ -163,6 +165,9 @@ function createSidecarClient(options = {}) {
     extractCodexCommonConfig: (configToml) => request('extractCodexCommonConfig', { configToml }),
     updateCodexHistoryToml: (configToml, enabled, bucket = 'ztools_cc_switch') => request('updateCodexHistoryToml', { configToml, enabled, bucket }),
     updateCodexStateProviders: (params) => request('updateCodexStateProviders', params),
+    querySqlite: (dbPath, sql, opts = {}) => request('querySqliteJson', { dbPath, sql, maxRows: Number(opts.maxRows) || 5000 }, { timeoutMs: Number(opts.timeoutMs) || 8000, maxOutputBytes: Number(opts.maxOutputBytes) || 16 * 1024 * 1024 }),
+    vacuumSqliteInto: (dbPath, destPath) => request('vacuumSqliteInto', { dbPath, destPath }, { timeoutMs: 20000 }),
+    executeSqliteBatch: (dbPath, sql) => request('executeSqliteBatch', { dbPath, sql }, { timeoutMs: 15000 }),
     async getStatus() {
       if (!isAvailable()) return { available: false, binaryPath: executablePath, error: availabilityError || '当前平台 sidecar 未构建' }
       try {

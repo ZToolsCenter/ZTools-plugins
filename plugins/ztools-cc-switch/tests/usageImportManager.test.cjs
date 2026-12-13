@@ -5,11 +5,9 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { execFile: execFileCallback } = require('node:child_process')
-const { promisify } = require('node:util')
-const execFile = promisify(execFileCallback)
 const { createActivityStore } = require('../preload/activityStore')
 const { createUsageImportManager, parseClaude, parseCodex, parseGemini, parseOpenCodeMessage } = require('../preload/usageImportManager')
+const { resolveSqliteTool } = require('./sqliteTool.cjs')
 
 test('四类上游会话格式转换为统一用量记录', () => {
   const claude = parseClaude([
@@ -58,13 +56,13 @@ test('同步临时 Home 中四类来源，增量重复运行不重复计数', as
 })
 
 test('OpenCode SQLite 完成态 assistant 用量可导入', async (t) => {
-  try { await execFile('sqlite3', ['-version']) } catch { t.skip('系统没有 sqlite3'); return }
+  const sqlite = await resolveSqliteTool(); if (!sqlite) { t.skip('没有可用 SQLite 引擎：sidecar 未构建且系统没有 sqlite3'); return }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'cc-switch-usage-sqlite-')); t.after(() => fs.rm(root, { recursive: true, force: true }))
   const db = path.join(root, 'opencode.db')
-  await execFile('sqlite3', [db, "CREATE TABLE message(id TEXT,session_id TEXT,time_created INTEGER,data TEXT); INSERT INTO message VALUES('m1','s1',1,'{\"role\":\"assistant\",\"modelID\":\"gpt\",\"time\":{\"created\":1000,\"completed\":2000},\"tokens\":{\"input\":5,\"output\":2}}');"])
+  await sqlite.exec(db, "CREATE TABLE message(id TEXT,session_id TEXT,time_created INTEGER,data TEXT); INSERT INTO message VALUES('m1','s1',1,'{\"role\":\"assistant\",\"modelID\":\"gpt\",\"time\":{\"created\":1000,\"completed\":2000},\"tokens\":{\"input\":5,\"output\":2}}');")
   const roots = { claude: path.join(root, 'none-c'), codex: [path.join(root, 'none-x')], gemini: path.join(root, 'none-g'), opencodeStorage: path.join(root, 'none-o'), opencodeDb: db }
   const store = createActivityStore({ dataDir: path.join(root, 'data') })
-  const manager = createUsageImportManager({ homeDir: root, dataDir: path.join(root, 'data'), activityStore: store, roots })
+  const manager = createUsageImportManager({ homeDir: root, dataDir: path.join(root, 'data'), activityStore: store, roots, sidecar: sqlite.sidecar })
   const result = await manager.sync()
   assert.equal(result.imported, 1); assert.equal(result.errors.length, 0)
   assert.equal((await store.query({}))[0].dataSource, 'opencode_session')

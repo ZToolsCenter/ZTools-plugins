@@ -8,6 +8,7 @@ const readline = require('node:readline')
 const { execFile: execFileCallback } = require('node:child_process')
 const { promisify } = require('node:util')
 const { launchLinuxTerminal } = require('./terminalLauncher')
+const { createSessionSqlite } = require('./sessionSqlite')
 const execFile = promisify(execFileCallback)
 
 const MAX_SESSIONS = 5000
@@ -79,6 +80,10 @@ function createSessionManager(options = {}) {
   const dataDir = path.resolve(options.dataDir)
   const trashDir = path.join(dataDir, 'session-trash')
   const execFileImpl = options.execFile || execFile
+  const sqliteStore = createSessionSqlite({
+    sidecar: options.sidecar, builtinSqlite: options.builtinSqlite, execFile: execFileImpl
+  })
+  const sqliteQuery = sqliteStore.query
   const codexDir = path.resolve(options.codexHome || process.env.CODEX_HOME || path.join(homeDir, '.codex'))
   const xdgData = options.xdgDataHome ? path.resolve(options.xdgDataHome) : process.env.XDG_DATA_HOME ? path.resolve(process.env.XDG_DATA_HOME) : path.join(homeDir, '.local', 'share')
   const roots = {
@@ -134,9 +139,9 @@ function createSessionManager(options = {}) {
     } catch {} }
     return result
   }
-  async function scanCodex() {
+  async function scanCodex(issues) {
     const files = []; for (const root of roots.codex) await collectFiles(root, (_p, name) => name.endsWith('.jsonl'), 6, files)
-    const threadTitles = await loadCodexThreadTitles()
+    const threadTitles = await loadCodexThreadTitles(issues)
     const result = []
     for (const file of files) { try {
       const { head, tail } = await readHeadTail(file); const first = jsonLines(head); const last = jsonLines(tail)
@@ -161,16 +166,13 @@ function createSessionManager(options = {}) {
     for (const file of files) { try { const value = await readJsonLimited(file); if (!value.id) continue; const title = value.title || basename(value.directory); result.push(meta('opencode', value.id, path.join(storage, 'message', value.id), { title: truncate(title), summary: truncate(title), projectDir: value.directory, createdAt: parseTimestamp(value.time?.created), lastActiveAt: parseTimestamp(value.time?.updated), storageType: 'json' })) } catch {} }
     return result
   }
-  async function sqliteQuery(db, sql) {
-    try { const result = await execFileImpl('sqlite3', ['-readonly', '-json', db, sql], { timeout: 5000, maxBuffer: 12 * 1024 * 1024 }); return JSON.parse(result.stdout || '[]') } catch { return [] }
-  }
   function resolveCodexPath(value) {
     const raw = String(value || '').trim()
     if (raw === '~') return homeDir
     if (raw.startsWith('~/') || raw.startsWith('~\\')) return path.join(homeDir, raw.slice(2))
     return path.resolve(raw)
   }
-  async function loadCodexThreadTitles() {
+  async function loadCodexThreadTitles(issues) {
     const titles = new Map()
     try {
       const text = await fsp.readFile(path.join(codexDir, 'session_index.jsonl'), 'utf8')
@@ -189,14 +191,14 @@ function createSessionManager(options = {}) {
     if (override) { const candidate = path.join(resolveCodexPath(override), 'state_5.sqlite'); if (!dbPaths.includes(candidate)) dbPaths.push(candidate) }
     for (const db of dbPaths) {
       if (!fs.existsSync(db)) continue
-      const rows = await sqliteQuery(db, "SELECT id,title FROM threads WHERE title <> '' AND (first_user_message IS NULL OR TRIM(title) <> TRIM(first_user_message));")
+      const rows = await sqliteStore.indexQuery(db, "SELECT id,title FROM threads WHERE title <> '' AND (first_user_message IS NULL OR TRIM(title) <> TRIM(first_user_message));", issues, 'Codex')
       for (const row of rows) { const id = String(row.id || '').trim(); const title = String(row.title || '').trim(); if (id && title) titles.set(id, title) }
     }
     return titles
   }
-  async function scanOpenCodeSqlite() {
+  async function scanOpenCodeSqlite(issues) {
     const db = roots.opencode[1]; if (!fs.existsSync(db)) return []
-    const rows = await sqliteQuery(db, 'SELECT id,title,directory,time_created,time_updated FROM session ORDER BY time_updated DESC LIMIT 1000;')
+    const rows = await sqliteStore.indexQuery(db, 'SELECT id,title,directory,time_created,time_updated FROM session ORDER BY time_updated DESC LIMIT 1000;', issues, 'OpenCode')
     return rows.map((row) => meta('opencode', row.id, `sqlite:${db}:${row.id}`, { title: truncate(row.title || basename(row.directory)), summary: truncate(row.title), projectDir: row.directory, createdAt: parseTimestamp(row.time_created), lastActiveAt: parseTimestamp(row.time_updated), storageType: 'sqlite' }))
   }
   async function scanOpenClaw() {
@@ -211,9 +213,9 @@ function createSessionManager(options = {}) {
   }
   function hermesSqliteSource(db, id) { return `sqlite:${db}#${id}` }
   function parseHermesSqliteSource(source) { const match = /^sqlite:(.*)#([^#]+)$/.exec(source); return match ? { db: match[1], id: match[2] } : null }
-  async function scanHermesSqlite() {
+  async function scanHermesSqlite(issues) {
     const db = roots.hermes[1]; if (!fs.existsSync(db)) return []
-    const rows = await sqliteQuery(db, 'SELECT * FROM sessions ORDER BY rowid DESC LIMIT 500;')
+    const rows = await sqliteStore.indexQuery(db, 'SELECT * FROM sessions ORDER BY rowid DESC LIMIT 500;', issues, 'Hermes')
     return rows.flatMap((row) => {
       if (!row.id) return []
       const createdAt = parseTimestamp(row.started_at ?? row.created_at); const lastActiveAt = parseTimestamp(row.ended_at ?? row.updated_at) || createdAt
@@ -230,10 +232,13 @@ function createSessionManager(options = {}) {
     } catch {} }
     return result
   }
-  async function listSessions() {
-    const groups = await Promise.all([scanClaude(), scanCodex(), scanGemini(), scanOpenCodeJson(), scanOpenCodeSqlite(), scanOpenClaw(), scanHermes(), scanHermesSqlite(), scanGrokBuild()])
+  async function listSessions(withDiagnostics = false) {
+    const issues = []
+    const groups = await Promise.all([scanClaude(), scanCodex(issues), scanGemini(), scanOpenCodeJson(), scanOpenCodeSqlite(issues), scanOpenClaw(), scanHermes(), scanHermesSqlite(issues), scanGrokBuild()])
     const byKey = new Map(); for (const session of groups.flat()) { const key = `${session.providerId}:${session.sessionId}`; const current = byKey.get(key); if (!current || session.storageType === 'sqlite') byKey.set(key, session) }
-    return [...byKey.values()].sort((a, b) => (b.lastActiveAt || b.createdAt || 0) - (a.lastActiveAt || a.createdAt || 0)).slice(0, MAX_SESSIONS)
+    const sessions = [...byKey.values()].sort((a, b) => (b.lastActiveAt || b.createdAt || 0) - (a.lastActiveAt || a.createdAt || 0)).slice(0, MAX_SESSIONS)
+    sqliteStore.recordIssues(issues)
+    return withDiagnostics ? { sessions, issues } : sessions
   }
 
   async function loadJsonlMessages(file, provider) {
@@ -272,7 +277,10 @@ function createSessionManager(options = {}) {
     return rows.filter((item) => ['system', 'user', 'assistant', 'tool'].includes(item.role))
   }
   async function getSessionMessages(providerId, sourcePath) {
-    const sessions = await listSessions(); const session = sessions.find((item) => item.providerId === providerId && item.sourcePath === sourcePath); if (!session) throw new Error('会话不存在或来源路径不受信任')
+    const { sessions, issues } = await listSessions(true)
+    const session = sessions.find(item => item.providerId === providerId && item.sourcePath === sourcePath)
+    if (!session && sourcePath.startsWith('sqlite:') && issues.length) throw new Error(issues.join('；'))
+    if (!session) throw new Error('会话不存在或来源路径不受信任')
     if (providerId === 'opencode') return sourcePath.startsWith('sqlite:') ? loadOpenCodeSqliteMessages(sourcePath) : loadOpenCodeJsonMessages(sourcePath)
     if (providerId === 'hermes' && sourcePath.startsWith('sqlite:')) return loadHermesSqliteMessages(sourcePath)
     if (providerId === 'grokbuild') return loadGrokBuildMessages(sourcePath)
@@ -292,35 +300,33 @@ function createSessionManager(options = {}) {
     if (!columns.length || columns.some((column) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(column))) throw new Error('SQLite 回收站列名无效')
     return `INSERT INTO "${table}" (${columns.map((column) => `"${column}"`).join(',')}) VALUES (${columns.map((column) => sqlLiteral(row[column])).join(',')});`
   }
-  async function createSqliteBackup(db, backup) {
-    await fsp.mkdir(path.dirname(backup), { recursive: true })
-    await fsp.rm(backup, { force: true })
-    await execFileImpl('sqlite3', [db, `VACUUM INTO '${backup.replace(/'/g, "''")}'`], { timeout: 15000 })
-  }
-  async function sqliteSessionSnapshot(providerId, db, id) {
-    const escaped = id.replace(/'/g, "''")
-    const definitions = providerId === 'hermes'
-      ? [['sessions', `id='${escaped}'`], ['messages', `session_id='${escaped}'`]]
-      : [['session', `id='${escaped}'`], ['message', `session_id='${escaped}'`], ['part', `session_id='${escaped}'`]]
-    const tables = []
-    for (const [name, where] of definitions) tables.push({ name, rows: await sqliteQuery(db, `SELECT * FROM "${name}" WHERE ${where};`) })
-    if (!tables[0].rows.length) throw new Error('SQLite 会话已不存在')
-    return tables
-  }
   async function deleteSession(providerId, sessionId, sourcePath) {
     const sessions = await listSessions(); const session = sessions.find((item) => item.providerId === providerId && item.sessionId === sessionId && item.sourcePath === sourcePath); if (!session) throw new Error('会话不存在或来源路径不匹配')
     if (sourcePath.startsWith('sqlite:')) {
       const parsed = providerId === 'hermes' ? parseHermesSqliteSource(sourcePath) : parseSqliteSource(sourcePath); if (!parsed) throw new Error('SQLite 会话引用无效')
       const expected = providerId === 'hermes' ? roots.hermes[1] : roots.opencode[1]
       if (path.resolve(parsed.db) !== path.resolve(expected) || parsed.id !== sessionId) throw new Error('SQLite 会话来源不匹配')
-      const trashId = crypto.randomUUID(); const backup = path.join(trashDir, `${trashId}-${path.basename(parsed.db)}.bak`); const tables = await sqliteSessionSnapshot(providerId, parsed.db, parsed.id); await createSqliteBackup(parsed.db, backup); const id = parsed.id.replace(/'/g, "''")
-      const sql = providerId === 'hermes'
-        ? `BEGIN; DELETE FROM messages WHERE session_id='${id}'; DELETE FROM sessions WHERE id='${id}'; COMMIT;`
-        : `BEGIN; DELETE FROM part WHERE session_id='${id}'; DELETE FROM message WHERE session_id='${id}'; DELETE FROM session WHERE id='${id}'; COMMIT;`
-      await execFileImpl('sqlite3', [parsed.db, sql], { timeout: 5000 })
-      const manifest = { id: trashId, providerId, sessionId, title: session.title || null, deletedAt: Date.now(), moved: [], sqliteRestore: { db: parsed.db, backupPath: backup, tables } }
-      try { await fsp.writeFile(path.join(trashDir, `${trashId}.json`), `${JSON.stringify(manifest, null, 2)}\n`, { mode: 0o600 }) }
-      catch (error) { await fsp.copyFile(backup, parsed.db).catch(() => {}); throw error }
+      const trashId = crypto.randomUUID()
+      const backup = path.join(trashDir, `${trashId}-${path.basename(parsed.db)}.bak`)
+      const sqliteRestore = await sqliteStore.snapshot(providerId, sessionId, parsed.db, backup)
+      const manifest = { id: trashId, providerId, sessionId, title: session.title || null, deletedAt: Date.now(), moved: [], sqliteRestore }
+      const manifestPath = path.join(trashDir, `${trashId}.json`)
+      // A full disk must fail before the DELETE. Never roll back by overwriting a live database.
+      try {
+        await options.beforeTrashManifestWrite?.(manifest)
+        await atomicWrite(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
+      } catch (error) {
+        await fsp.rm(backup, { force: true }).catch(() => {})
+        throw error
+      }
+      try { await sqliteStore.apply(manifest, false) }
+      catch (error) {
+        if (await sqliteStore.sessionExists(manifest).catch(() => false)) {
+          await fsp.rm(manifestPath, { force: true }).catch(() => {})
+          throw error
+        }
+        throw new Error('无法确认删除结果，已保留回收站记录。请重新扫描后核对。' + error.message)
+      }
       return { success: true, recoverable: true, trashId, backupPath: backup }
     }
     const moved = []
@@ -410,15 +416,25 @@ function createSessionManager(options = {}) {
     if (manifest.sqliteRestore) {
       const expected = manifest.providerId === 'hermes' ? roots.hermes[1] : manifest.providerId === 'opencode' ? roots.opencode[1] : ''
       const sqlite = manifest.sqliteRestore
-      if (!expected || path.resolve(sqlite.db) !== path.resolve(expected) || !path.resolve(sqlite.backupPath || '').startsWith(`${path.resolve(trashDir)}${path.sep}`) || !Array.isArray(sqlite.tables)) throw new Error('SQLite Session 恢复清单不受信任')
-      const statements = sqlite.tables.flatMap((table) => {
-        if (!table || !Array.isArray(table.rows)) throw new Error('SQLite Session 恢复数据无效')
-        return table.rows.map((row) => sqliteInsert(table.name, row))
-      })
-      if (!statements.length) throw new Error('SQLite Session 恢复数据为空')
-      const preRestoreBackup = path.join(trashDir, `${trashId}-pre-restore-${path.basename(sqlite.db)}.bak`)
-      await createSqliteBackup(sqlite.db, preRestoreBackup)
-      await execFileImpl('sqlite3', [sqlite.db, `BEGIN IMMEDIATE; ${statements.join(' ')} COMMIT;`], { timeout: 10000 })
+      const expectedBackup = path.join(trashDir, `${trashId}-${path.basename(expected)}.bak`)
+      if (!expected || path.resolve(sqlite.db) !== path.resolve(expected) || path.resolve(sqlite.backupPath || '') !== expectedBackup) {
+        throw new Error('SQLite Session 恢复清单不受信任')
+      }
+      const preRestoreBackup = path.join(trashDir, `${trashId}-pre-restore-${crypto.randomUUID()}.bak`)
+      if (sqlite.format === 'backup-v1') {
+        await sqliteStore.backup(sqlite.db, preRestoreBackup)
+        await sqliteStore.apply(manifest, true)
+      } else {
+        // Keep reading row snapshots written by earlier releases.
+        if (!Array.isArray(sqlite.tables)) throw new Error('SQLite Session 恢复数据无效')
+        const statements = sqlite.tables.flatMap((table) => {
+          if (!table || !Array.isArray(table.rows)) throw new Error('SQLite Session 恢复数据无效')
+          return table.rows.map((row) => sqliteInsert(table.name, row))
+        })
+        if (!statements.length) throw new Error('SQLite Session 恢复数据为空')
+        await sqliteStore.backup(sqlite.db, preRestoreBackup)
+        await sqliteStore.write(sqlite.db, `BEGIN IMMEDIATE; ${statements.join(' ')} COMMIT;`, { timeout: 10000 })
+      }
       await fsp.rm(manifestPath)
       return { restored: true, providerId: manifest.providerId, sessionId: manifest.sessionId, backupPath: preRestoreBackup }
     }
@@ -439,7 +455,7 @@ function createSessionManager(options = {}) {
       throw error
     }
   }
-  return { listSessions, getSessionMessages, deleteSession, deleteSessions, launchSession, listTrash, restoreTrash, getRoots: () => structuredClone(roots), _internal: { scanClaude, scanCodex, scanGemini, scanOpenCodeJson, scanOpenCodeSqlite, scanOpenClaw, scanHermes, scanHermesSqlite, scanGrokBuild, loadCodexThreadTitles } }
+  return { listSessions, getSessionMessages, deleteSession, deleteSessions, launchSession, listTrash, restoreTrash, getSqliteHealth: sqliteStore.health, getRoots: () => structuredClone(roots), _internal: { scanClaude, scanCodex, scanGemini, scanOpenCodeJson, scanOpenCodeSqlite, scanOpenClaw, scanHermes, scanHermesSqlite, scanGrokBuild, loadCodexThreadTitles } }
 }
 
 module.exports = { parseTimestamp, extractText, truncate, quoteShell, quotePowerShell, codexRequestHeadingPayload, extractCodexPromptFromIdeContext, codexTitleCandidate, createSessionManager }

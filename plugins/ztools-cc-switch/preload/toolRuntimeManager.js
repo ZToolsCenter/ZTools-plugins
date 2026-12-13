@@ -65,8 +65,13 @@ function createToolRuntimeManager(options = {}) {
     return output
   }
   async function probeBinary(file) {
+    const probeOptions = { timeout: 8000, maxBuffer: 1024 * 1024, env: { ...process.env, PATH: `${path.dirname(file)}${pathDelimiter}${pathEnv}` } }
     try {
-      const output = await execFile(file, ['--version'], { timeout: 8000, maxBuffer: 1024 * 1024, env: { ...process.env, PATH: `${path.dirname(file)}${pathDelimiter}${pathEnv}` } })
+      // Node >= 18.20 / 20.12 refuse to execFile a .cmd or .bat shim without a shell (EINVAL),
+      // and on Windows the npm-global installs of these tools ARE only .cmd shims.
+      const output = platform === 'win32' && /\.(cmd|bat)$/i.test(file)
+        ? await execFile('cmd.exe', ['/d', '/s', '/c', `"${file}" --version`], probeOptions)
+        : await execFile(file, ['--version'], probeOptions)
       return { version: extractVersion(output.stdout || output.stderr), runnable: true, error: null }
     } catch (error) {
       const detail = tailLines(error.stderr || error.stdout || error.message, 4)

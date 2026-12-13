@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::collections::HashSet;
 use toml_edit::{DocumentMut, Item, TableLike};
-use rusqlite::{backup::Backup, params_from_iter, Connection};
+use rusqlite::{backup::Backup, params_from_iter, types::Value as SqliteValue, Connection, OpenFlags};
 
 #[derive(Debug, Deserialize)]
 struct Request {
@@ -543,6 +543,91 @@ fn update_codex_state(params: CodexStateParams) -> Result<Value, String> {
     Ok(json!({"changedRows": changed_rows, "threadIds": thread_ids, "backups": backups}))
 }
 
+fn default_max_rows() -> usize { 5000 }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SqliteQueryParams { db_path: PathBuf, sql: String, #[serde(default = "default_max_rows")] max_rows: usize }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SqliteVacuumParams { db_path: PathBuf, dest_path: PathBuf }
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SqliteBatchParams { db_path: PathBuf, sql: String }
+
+fn to_hex(bytes: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push(DIGITS[(byte >> 4) as usize] as char);
+        out.push(DIGITS[(byte & 0x0f) as usize] as char);
+    }
+    out
+}
+
+// BLOB 以 SQLite 自己的 x'<hex>' 字面量返回：任何调用方都不会把它误当成文本，
+// 静默转成 null 或乱码字符串才是真正难查的问题。
+fn sqlite_value_to_json(value: SqliteValue) -> Value {
+    match value {
+        SqliteValue::Null => Value::Null,
+        SqliteValue::Integer(number) => json!(number),
+        SqliteValue::Real(number) => serde_json::Number::from_f64(number).map(Value::Number).unwrap_or(Value::Null),
+        SqliteValue::Text(text) => Value::String(text),
+        SqliteValue::Blob(bytes) => Value::String(format!("x'{}'", to_hex(&bytes))),
+    }
+}
+
+fn open_sqlite(path: &Path, flags: OpenFlags, busy_seconds: u64) -> Result<Connection, String> {
+    let conn = Connection::open_with_flags(path, flags)
+        .map_err(|e| format!("打开 SQLite 失败 ({}): {e}", path.display()))?;
+    conn.busy_timeout(Duration::from_secs(busy_seconds)).map_err(|e| e.to_string())?;
+    Ok(conn)
+}
+
+fn query_sqlite_json(params: SqliteQueryParams) -> Result<Value, String> {
+    if !params.db_path.is_absolute() { return Err("dbPath 必须是绝对路径".into()); }
+    if !params.db_path.exists() { return Ok(json!([])); }
+    let conn = open_sqlite(&params.db_path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX, 5)?;
+    let mut stmt = conn.prepare(&params.sql).map_err(|e| format!("SQL 准备失败: {e}"))?;
+    let columns: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let mut rows: Vec<Value> = Vec::new();
+    let mut mapped = stmt.query_map([], |row| {
+        let mut object = Map::new();
+        for (index, name) in columns.iter().enumerate() {
+            object.insert(name.clone(), sqlite_value_to_json(row.get::<_, SqliteValue>(index)?));
+        }
+        Ok(object)
+    }).map_err(|e| format!("SQLite 查询失败: {e}"))?;
+    while let Some(object) = mapped.next() {
+        if rows.len() >= params.max_rows { return Err(format!("SQLite 结果超过 {} 行上限", params.max_rows)); }
+        rows.push(Value::Object(object.map_err(|e| format!("SQLite 读取失败: {e}"))?));
+    }
+    Ok(json!(rows))
+}
+
+fn vacuum_sqlite_into(params: SqliteVacuumParams) -> Result<Value, String> {
+    if !params.db_path.is_absolute() || !params.dest_path.is_absolute() { return Err("dbPath 与 destPath 必须是绝对路径".into()); }
+    // 源库故意不加 CREATE：路径写错时静默新建一个空库再"备份"，比直接报错难查得多。
+    if !params.db_path.exists() { return Err(format!("SQLite 源文件不存在: {}", params.db_path.display())); }
+    if params.dest_path.exists() { return Err(format!("备份目标已存在: {}", params.dest_path.display())); }
+    let conn = open_sqlite(&params.db_path, OpenFlags::SQLITE_OPEN_READ_WRITE, 10)?;
+    let dest = params.dest_path.to_string_lossy().to_string();
+    conn.execute("VACUUM INTO ?1", [&dest]).map_err(|e| format!("VACUUM INTO 失败: {e}"))?;
+    Ok(json!({"backupPath": dest}))
+}
+
+fn execute_sqlite_batch(params: SqliteBatchParams) -> Result<Value, String> {
+    if !params.db_path.is_absolute() { return Err("dbPath 必须是绝对路径".into()); }
+    // CREATE 必须带上：sqlite3 CLI 打开不存在的库会直接建出来，调用方依赖这个语义，
+    // 只给 READ_WRITE 会以 CANTOPEN 失败。
+    let conn = open_sqlite(&params.db_path, OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE, 10)?;
+    conn.execute_batch(&params.sql).map_err(|e| format!("SQLite 写入失败: {e}"))?;
+    // execute_batch 只给出最后一条 DML 的改动行数，命名成 changedRows 会让人误读成整批合计。
+    Ok(json!({"lastChanges": conn.changes()}))
+}
+
 fn handle(request: Request) -> Response {
     let result = match request.method.as_str() {
         "ping" => Ok(json!({
@@ -557,6 +642,9 @@ fn handle(request: Request) -> Response {
         "extractCodexCommonConfig" => request.params.get("configToml").and_then(Value::as_str).ok_or_else(|| "configToml 必须是字符串".to_string()).and_then(extract_codex_common),
         "updateCodexHistoryToml" => serde_json::from_value::<CodexHistoryTomlParams>(request.params).map_err(|e| format!("请求参数无效: {e}")).and_then(update_codex_history_toml),
         "updateCodexStateProviders" => serde_json::from_value::<CodexStateParams>(request.params).map_err(|e| format!("请求参数无效: {e}")).and_then(update_codex_state),
+        "querySqliteJson" => serde_json::from_value::<SqliteQueryParams>(request.params).map_err(|e| format!("请求参数无效: {e}")).and_then(query_sqlite_json),
+        "vacuumSqliteInto" => serde_json::from_value::<SqliteVacuumParams>(request.params).map_err(|e| format!("请求参数无效: {e}")).and_then(vacuum_sqlite_into),
+        "executeSqliteBatch" => serde_json::from_value::<SqliteBatchParams>(request.params).map_err(|e| format!("请求参数无效: {e}")).and_then(execute_sqlite_batch),
         other => Err(format!("未知方法: {other}")),
     };
     match result {
