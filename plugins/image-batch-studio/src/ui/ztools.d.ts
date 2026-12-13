@@ -1,3 +1,4 @@
+import type { ShareSettings } from "../shared/share-card";
 import type {
   GifOptions,
   ImageJobSettings,
@@ -8,6 +9,8 @@ import type {
 } from "../shared/types";
 
 export interface ZToolsImageBatchServices {
+  isShareEntry(): boolean;
+  previewShareCard(filePath: string, settings: ShareSettings): Promise<string>;
   resolveFiles(paths: string[]): Promise<SourceFile[]>;
   runtimeStatus(): Promise<SharpRuntimeStatus>;
   installRuntime(): Promise<SharpRuntimeStatus>;

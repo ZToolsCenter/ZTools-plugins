@@ -1,3 +1,5 @@
+import type { ShareSettings } from "./share-card";
+
 export type ImageFormat = "jpeg" | "png" | "webp" | "avif" | "heif" | "tiff" | "gif";
 
 export type WatermarkPosition =
@@ -103,6 +105,7 @@ export interface WatermarkSettings {
 
 export interface ImageJobSettings {
   output: OutputSettings;
+  share?: ShareSettings;
   format?: FormatSettings;
   resize?: ResizeSettings;
   crop?: CropBox;

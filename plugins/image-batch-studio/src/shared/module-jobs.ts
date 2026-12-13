@@ -1,7 +1,9 @@
+import { normalizeShareSettings } from "./share-card";
 import type { CropBox, ImageJobSettings, SourceFile } from "./types";
 import { cropToRelative } from "./crop-ratio";
 
 export type ModuleId =
+  | "share"
   | "compress"
   | "watermark"
   | "format"
@@ -38,6 +40,8 @@ export function buildModuleJobSettings(
   const base: ImageJobSettings = { output: settings.output };
 
   switch (moduleId) {
+    case "share":
+      return { output: { ...settings.output, overwrite: false }, share: normalizeShareSettings(settings.share) };
     case "compress":
       return settings.compression ? { ...base, compression: settings.compression } : base;
     case "format":

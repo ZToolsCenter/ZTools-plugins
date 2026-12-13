@@ -2,9 +2,9 @@
   "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
   "name": "image-batch-studio",
   "title": "图片批处理",
-  "description": "图片批处理：压缩、水印、格式转换、尺寸、裁剪、旋转、翻转、边框、圆角、PDF 合并、图片合并和 GIF 合成。",
+  "description": "图片批处理：截图美化、分享模板、压缩、水印、格式转换、尺寸、裁剪、旋转、翻转、边框、圆角、PDF 合并、图片合并和 GIF 合成。",
   "author": "harris",
-  "version": "0.1.5",
+  "version": "0.2.0",
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.svg",
@@ -45,6 +45,12 @@
           "maxLength": 20
         }
       ]
+    },
+    {
+      "code": "share-card",
+      "explain": "截图美化与分享模板",
+      "icon": "logo.svg",
+      "cmds": ["截图美化", "分享卡片"]
     }
   ]
 }

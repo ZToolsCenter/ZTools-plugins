@@ -1,3 +1,4 @@
+import { normalizeShareSettings } from "../shared/share-card";
 import type { ImageFormat, ImageJobSettings, WatermarkPosition } from "../shared/types";
 
 const imageFormats: ImageFormat[] = ["jpeg", "png", "webp", "avif", "heif", "tiff", "gif"];
@@ -130,6 +131,7 @@ function normalizeSettings(settings: ImageJobSettings, defaults: ImageJobSetting
     }
   }
 
+  if (defaults.share) normalized.share = normalizeShareSettings(settings.share);
   normalized.crop = normalizeCrop(settings.crop);
   normalized.cropRelative = normalizeCrop(settings.cropRelative);
 
