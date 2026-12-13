@@ -1,5 +1,6 @@
 const { webUtils, shell } = require('electron');
 const path = require('node:path');
+const { engineInfo } = require('./ffmpeg');
 const { createQueue } = require('./files');
 const { VIDEO_EXTENSIONS } = require('./recipe');
 
@@ -26,6 +27,16 @@ window.videoStudio = Object.freeze({
       catch { return ''; }
     }));
   },
+  getFFmpeg: () => engineInfo(host),
+  chooseFFmpeg() {
+    const [file] = pick({
+      title: '选择受信任的 FFmpeg 可执行文件',
+      properties: ['openFile'],
+      ...(process.platform === 'win32' ? { filters: [{ name: 'FFmpeg', extensions: ['exe'] }] } : {})
+    });
+    if (file) return queue.setFFmpeg(file);
+  },
+  resetFFmpeg: () => queue.setFFmpeg(),
   chooseDirectory() {
     const [folder] = pick({ properties: ['openDirectory', 'createDirectory'] });
     if (folder) queue.setDirectory(folder);

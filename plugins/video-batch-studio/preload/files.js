@@ -2,6 +2,7 @@ const { promises: fs, constants } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { VIDEO_EXTENSIONS, command, normalize } = require('./recipe');
+const { verifyBinary, savePreference } = require('./ffmpeg');
 const { runEngine } = require('./engine');
 
 async function regularFile(file, allowed) {
@@ -57,9 +58,11 @@ async function convert({ source, folder, settings, logo, run = runEngine, report
 function createQueue(host) {
   const items = new Map();
   let active;
+  let checking = false;
   let folder;
   let logo;
   const unlocked = () => {
+    if (checking) throw Error('正在验证 FFmpeg，请稍候');
     if (active) throw Error('请等待当前任务结束');
   };
   return {
@@ -81,6 +84,14 @@ function createQueue(host) {
         } catch { skipped++; }
       }
       return { added, skipped };
+    },
+    async setFFmpeg(file) {
+      unlocked();
+      checking = true;
+      try {
+        const saved = file ? await verifyBinary(file) : null;
+        return savePreference(host, saved);
+      } finally { checking = false; }
     },
     setDirectory(value) {
       unlocked();

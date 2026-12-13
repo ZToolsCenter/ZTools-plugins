@@ -1,20 +1,5 @@
-const fs = require('node:fs');
-const path = require('node:path');
 const { spawn } = require('node:child_process');
-
-function systemBinary() {
-  const binary = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
-  const dirs = [...(process.env.PATH || '').split(path.delimiter),
-    '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', 'C:\\ffmpeg\\bin', 'C:\\Program Files\\ffmpeg\\bin'];
-  const files = [process.env.FFMPEG_PATH, ...dirs.filter(dir => path.isAbsolute(dir)).map(dir => path.join(dir, binary))];
-  return files.find(file => {
-    if (!file || !path.isAbsolute(file) || path.basename(file).toLowerCase() !== binary) return false;
-    try {
-      fs.accessSync(file, fs.constants.X_OK);
-      return fs.statSync(file).isFile();
-    } catch { return false; }
-  });
-}
+const { systemBinary, customBinary } = require('./ffmpeg');
 
 function timestamp(text) {
   const match = /(\d+):(\d{2}):(\d{2}(?:\.\d+)?)/.exec(text);
@@ -59,9 +44,9 @@ function runLocal(binary, args, onLog, signal) {
 async function runEngine(args, recipe, report, signal, host) {
   signal.throwIfAborted();
   const onLog = monitor(recipe, report);
-  const binary = systemBinary();
+  const binary = customBinary(host) || systemBinary();
   if (binary) return runLocal(binary, args, onLog, signal);
-  if (typeof host?.runFFmpeg !== 'function') throw Error('请安装 FFmpeg 并加入 PATH，或升级到支持 FFmpeg 的 ZTools');
+  if (typeof host?.runFFmpeg !== 'function') throw Error('请在「设置」中选择 FFmpeg，或安装支持 FFmpeg 的 ZTools');
   const task = host.runFFmpeg(args, { onLog });
   // ZTools can still be preparing its engine when the user clicks cancel.
   let timer;

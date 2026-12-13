@@ -1,0 +1,24 @@
+#openSettings { display: inline-flex; align-items: center; gap: 5px; font-size: 12px }
+#engineSettings {
+  width: min(440px, calc(100vw - 32px)); padding: 18px 22px 22px;
+  background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: 0 18px 64px #10152c30;
+}
+#engineSettings::backdrop { background: #10132666 }
+#settingsTitle { font-size: 16px }
+#closeSettings { font-size: 22px; line-height: 1; margin-right: -5px }
+#engineSettings .row:first-child { margin-bottom: 16px }
+#engineSettings h3 { font-weight: 600; font-size: 14px }
+#engineMode { background: var(--tint); color: var(--accent); border-radius: 6px; padding: 3px 8px; font-size: 12px }
+#enginePath {
+  margin-top: 10px; padding: 11px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--bg); overflow-wrap: anywhere; font: 12px/1.6 ui-monospace, monospace;
+  max-height: 7em; overflow-y: auto; user-select: text;
+}
+#engineStatus { margin: 8px 0 16px; color: var(--ok) }
+#engineStatus.error { color: var(--error) }
+#engineSettings .actions { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 20px; flex-wrap: wrap }
+@media (max-width: 360px) {
+  .local { display: none }
+  #openSettings { margin-left: auto }
+}
