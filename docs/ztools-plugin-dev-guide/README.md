@@ -11,6 +11,7 @@
 3. [preload.js 规范](./03-preload.md)
 4. [插件 API 文档](./04-api.md)
 5. [常见坑与经验](./05-gotchas.md)
+6. [插件开发与发布实战手册](./06-publish-playbook.md) —— 上架市场、CI 构建形态、网络阻断处置
 
 ## 快速参考
 
