@@ -149,7 +149,10 @@
     const { c, rect, line } = draw
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)')
     return (id, clock, phase, elapsed) => {
-      const w = Math.max(293, Math.min(640, Math.round(canvas.clientWidth / canvas.clientHeight * 280)))
+      // ZTools may report visibility before the window has a layout. Retry next frame.
+      const { clientWidth, clientHeight } = canvas
+      if (clientWidth <= 0 || clientHeight <= 0) return
+      const w = Math.max(293, Math.min(640, Math.round(clientWidth / clientHeight * 280)))
       if (!pos || pos.w !== w || pos.id !== id) {
         canvas.width = w
         canvas.height = 280

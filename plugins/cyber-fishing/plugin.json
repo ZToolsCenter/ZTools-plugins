@@ -1,7 +1,7 @@
 {
   "name": "cyber-fishing",
   "title": "赛博钓鱼",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "在像素风的水岸抛竿，观察浮漂，收集鱼类图鉴。还能把钓获带去桌面水族馆。",
   "author": "harris",
   "main": "index.html",
