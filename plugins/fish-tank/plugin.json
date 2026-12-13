@@ -1,0 +1,33 @@
+{
+  "name": "fish-tank",
+  "title": "桌面水族馆",
+  "version": "0.1.0",
+  "description": "把照片的配色变成会游动的鱼，投食、繁育，也可以导入赛博钓鱼的鱼码。",
+  "author": "harris",
+  "main": "index.html",
+  "logo": "logo.png",
+  "categories": [
+    "game"
+  ],
+  "pluginSetting": {
+    "single": true,
+    "height": 560
+  },
+  "features": [
+    {
+      "code": "fish-tank",
+      "explain": "打开水族馆，用图片的颜色养鱼",
+      "cmds": [
+        "桌面水族馆",
+        "水族馆",
+        "看鱼",
+        "养鱼",
+        "fish tank",
+        {
+          "type": "img",
+          "label": "用图片养一条鱼"
+        }
+      ]
+    }
+  ]
+}

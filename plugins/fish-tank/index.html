@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data: blob:; script-src 'self'; style-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>桌面水族馆</title>
+  <link rel="stylesheet" href="src/style.css">
+  <script defer src="runtime.js"></script>
+  <script defer src="src/collection.js"></script>
+  <script defer src="src/portraits.js"></script>
+  <script defer src="src/reef.js"></script>
+  <script defer src="src/swim.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <svg xmlns="http://www.w3.org/2000/svg" class="symbols" aria-hidden="true">
+    <symbol id="book" viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14"/></symbol>
+    <symbol id="sprinkle" viewBox="0 0 24 24"><path d="m5 10 6-7 10 8-6 7zM8 7l10 8M6 11l-1 3-3-2 2-3z"/><circle cx="4" cy="18" r="1"/><circle cx="8" cy="21" r=".8"/><circle cx="10" cy="16" r=".7"/></symbol>
+    <symbol id="heart" viewBox="0 0 24 24"><path d="M12 21 3.5 12A5.6 5.6 0 0 1 12 5 5.6 5.6 0 0 1 20.5 12z"/><path d="M9 11h6m-3-3v6"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+    <symbol id="open" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="image" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="M4 18l4-4 3 3 6-7 4 4"/></symbol>
+    <symbol id="fish" viewBox="0 0 32 32"><path d="M3 10q6 1 9 7 9 10 18-1-7-10-18-1-3 6-9 7 3-6 0-12Z"/><path d="M15 13q-3-6 4-4l4 2m-7 10q2 5 6 0"/><circle cx="25" cy="15.5" r=".5"/></symbol>
+  </svg>
+  <main>
+    <canvas id="sea" aria-label="珊瑚礁水族馆，点击游鱼查看详情，也可以打开图鉴"></canvas>
+    <div class="mast">
+      <div class="identity">
+        <h1>珊瑚浅海</h1>
+        <div class="status"><svg><use href="#fish"/></svg><span id="count"></span><i></i><span id="ration"></span></div>
+      </div>
+      <div class="switches">
+        <button class="circle" id="motion" aria-label="暂停" title="暂停（空格）"><svg><use href="#pause"/></svg></button>
+        <button class="circle" id="zen" aria-label="沉浸模式" title="沉浸模式（Esc 退出）"><svg><use href="#open"/></svg></button>
+      </div>
+    </div>
+    <nav aria-label="水族馆操作">
+      <button id="album"><svg><use href="#book"/></svg>图鉴</button>
+      <button id="feed"><svg><use href="#sprinkle"/></svg>投食</button>
+      <button id="breed"><svg><use href="#heart"/></svg>繁育</button>
+      <button class="bright" id="add"><svg><use href="#plus"/></svg>添鱼</button>
+    </nav>
+    <div id="dropHint" hidden>松开图片，养一条新鱼</div>
+    <div id="toast" role="status" hidden></div>
+    <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif,image/bmp" hidden>
+  </main>
+  <dialog aria-labelledby="title">
+    <header><h2 id="title"></h2><button id="dismiss" aria-label="关闭"><svg><use href="#close"/></svg></button></header>
+    <div id="content"></div>
+    <div id="error" role="alert" hidden></div>
+  </dialog>
+  <template id="importPanel">
+    <button id="choose"><svg><use href="#image"/></svg>选择图片或拖到水中
+      <small>从照片提取颜色和花纹，原图仅在本地处理</small>
+    </button>
+    <label for="code">导入鱼码</label>
+    <div class="row">
+      <input id="code" placeholder="粘贴「赛博钓鱼」复制的鱼码" maxlength="96" autocomplete="off" spellcheck="false">
+      <button id="import" class="primary">导入</button>
+    </div>
+  </template>
+</body>
+</html>
