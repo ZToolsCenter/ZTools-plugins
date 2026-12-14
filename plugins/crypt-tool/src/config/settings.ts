@@ -40,7 +40,11 @@ export function loadSettings(modules: AlgorithmModule[]): Settings {
 }
 
 export function saveSettings(s: Settings): void {
-  window.ztools.dbStorage.setItem(SETTINGS_KEY, s)
+  try {
+    window.ztools.dbStorage.setItem(SETTINGS_KEY, s)
+  } catch {
+    // 宿主存储不可用时保留本次会话内的设置
+  }
 }
 
 export function setEnabled(

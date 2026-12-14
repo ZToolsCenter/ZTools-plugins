@@ -20,6 +20,7 @@
 crypt-tool
 ├── public/preload/crypt/        # Preload 层：Node.js crypto 封装
 │   ├── envelope.js              # ok / fail / tryCrypt 包装器
+│   ├── byte-utils.js            # 字节描述 / 图片 MIME 嗅探 / base64 字节解析
 │   ├── index.js                 # 导出所有算法给 window.services.crypt
 │   ├── encoding.js              # Base64 / Hex / URL
 │   ├── hash.js                  # MD5 / SHA-256
@@ -27,6 +28,7 @@ crypt-tool
 │   ├── rsa.js                   # RSA
 │   └── hmac-pbkdf2.js           # HMAC / PBKDF2
 ├── src/algorithms/              # UI 层：每个算法三个文件
+│   ├── ByteCodecPanel.tsx       # 编码类算法共用的文本/图片输入与图片预览面板
 │   └── <id>/
 │       ├── index.ts             # 导出 AlgorithmModule
 │       ├── meta.ts              # 元数据（id / label / cmds / teach 等）
@@ -151,20 +153,25 @@ export const algorithms = [ /* ... */ chacha ]
 ### 页面结构
 
 ```
-[ct-main]
-  [ct-head]
-    crumb            分类 / alg:<id>
-    direction        编码/解码 或 加密/解密（仅 meta.reversible）
-    note toggle      打开/收起边注
-    title + badges   标题 / 可逆或单向 / 本地运算
-  [ct-work]
-    [ct-signal]      带信号线的滚动容器
-      [ct-tabs]      可选：算法内部模式（如签名/验证、Base58/Base58check）
-      [ct-input-zone]
-      [ct-actions]
-      [ct-output-zone]
-    [ct-notes]       右侧边注（窄窗下变为覆盖面板）
+[ct-panel]
+  nav toggle         固定在面板左上角的收起/展开按钮（不随导航移动）
+  [ct-side]          算法导航（宽窗常驻，≤860px 默认收起）
+  [ct-main]
+    [ct-head]
+      crumb            分类标签
+      direction        编码/解码 或 加密/解密（仅 meta.reversible）
+      note toggle      打开/收起边注
+      title + badges   标题 / 可逆或单向 / 本地运算
+    [ct-work]
+      [ct-signal]      工作台卡片
+        [ct-tabs]      可选：算法内部模式（如签名/验证、Base58/Base58check）
+        [ct-input-zone]
+        [ct-actions]
+        [ct-output-zone]
+      [ct-notes]       右侧边注（≤1000px 变为带遮罩的覆盖面板）
 ```
+
+页面层级固定为：导航（低对比底色）→ 页面背景（透明，透出宿主材质）→ 工作台卡片（唯一描边卡片）→ 输出读数（等宽 + 主色微染）。新增界面元素时沿用这四层，不要叠加更多同质卡片。
 
 ### 必须遵守的规则
 
@@ -172,8 +179,8 @@ export const algorithms = [ /* ... */ chacha ]
 2. **教学说明从 meta 读取。** `meta.teach.summary` 会自动出现在边注里，不需要单独的教学卡片。
 3. **字段说明写进 `help`。** 字段聚焦时，`Field` 会把 `label / hint / help` 送入右侧边注；不要在字段下面重复一长段说明。仅在字段需要生成随机值时，传入 `action`。
 4. **输出区负责撑开页面。** `Field variant="output"` 会自动使用等宽字体、只读底色和贴底扩展。输出字段保持 `readOnly + variant="output" + copyable`。
-5. **一个主动作。** 主按钮用 `.ct-btn-primary`，次级动作（互换、载入示例）用 `.ct-btn-ghost`。主按钮会自动占据更宽的空间。
-6. **不要给算法页加外层卡片。** 外壳的 `.ct-signal` 已经是唯一的仪器面板；算法 UI 返回标准的 `ct-input-zone / ct-actions / ct-output-zone` 即可。
+5. **一个主动作。** 主按钮用 `.ct-btn-primary`，次级动作（互换、载入示例）用 `.ct-btn-ghost`。按钮保持内容宽度，不要用全宽主按钮压掉字段层级。
+6. **不要给算法页加外层卡片。** 外壳的 `.ct-signal` 已经是唯一的工作台卡片；算法 UI 返回标准的 `ct-input-zone / ct-actions / ct-output-zone` 即可。
 7. **换向只属于可逆算法。** 哈希、HMAC、KDF 等单向算法不要提供把结果塞回输入的按钮。可逆算法如果提供「转入解密/解码」，必须同时切换方向、把结果载入输入，并且只在已有输出时出现。
 
 ### 算法 UI 骨架
@@ -250,11 +257,15 @@ return (
 
 ### 布局与响应式
 
-- 宽窗：侧栏约 200px，主区右侧保留约 220px 边注栏。
-- `max-width: 1040px`：字段改为单列。
-- `max-width: 1000px`：边注变成覆盖面板；关闭按钮位于面板右上角。
-- `max-width: 620px`：顶部工具栏换行，边注按钮收成图标，侧栏缩到 154px。
-- 页面高度使用 `100vh`；主区、边注、侧栏各自滚动，不产生整页滚动。
+- 宽窗：左侧常驻导航 204–212px，主区右侧保留 224–236px 边注栏；面板左上角的固定按钮可把导航收起为 0 宽，主区占满。
+- 导航开关固定在 `[ct-panel]` 左上角（绝对定位），不随侧栏收起/展开而移动；收起时页头分类行自动让出按钮宽度。
+- `max-width: 1000px`：边注变成带遮罩的覆盖面板；Esc、遮罩或右上角关闭按钮都能收起。
+- `max-width: 860px`：导航默认展开，宽度为 180–220px；固定按钮或 `/` 键切换，主区随之变化。不使用遮罩或浮层；收起只由左上角固定按钮控制，选择算法或进入设置都不会自动收起。
+- ZTools 原生子输入框收到非空输入时，导航自动展开并应用该关键词过滤。
+- `max-width: 680px`：`ct-grid2` 改为单列，边注按钮只留图标。
+- `max-width: 560px`：收紧页边距、标题与徽标尺寸，主按钮最小宽度 96px。
+- 页面高度使用 `100vh`；主区、边注、导航各自滚动，不产生整页滚动。
+- 点击目标不小于 24px，键盘焦点统一使用 `--ct-focus-ring` 焦点环。
 
 ### 主题
 
@@ -400,7 +411,7 @@ return (
 - [x] **random-bytes** — 随机字节生成（可指定长度、编码 hex/base64）
 - [x] **jwt-decode** — JWT 解码（解析 header.payload，不做签名验证）
 - [ ] **hash-file** — 文件哈希（用户选文件，计算 SHA-256/MD5 等）
-- [ ] **base64-image** — Base64 ↔ 图片预览（logo、小图标嵌入场景）
+- [x] **base64-image** — 编码类算法（Base64 / Base32 / Base58 / Hex / Safe Base64）↔ 图片：通过 `ByteCodecPanel` 导入图片编码，解码时预览与下载图片；preload 侧由 `encodeBytes` / `decodeBytes` 提供二进制安全接口
 - [x] **password-strength** — 密码强度估算（zxcvbn or 简易长度+字符集评分）
 - [ ] **qr-generate** — QR 码生成（文本 → ASCII-art 或 base64 PNG）
 - [x] **json-format** — JSON 格式化 / 压缩（常见文本工具）

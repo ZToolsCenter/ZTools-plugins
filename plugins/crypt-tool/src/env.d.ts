@@ -1,19 +1,34 @@
 /// <reference types="vite/client" />
 /// <reference types="@ztools-center/ztools-api-types" />
 
-import type { CryptResult } from './types/crypt'
+import type { ByteResult, CryptResult } from './types/crypt'
 
 declare global {
   interface Window {
     services: {
       crypt: {
-        base64: { encode: (s: string) => CryptResult; decode: (s: string) => CryptResult }
-        base58: { encode: (a: { input: string }) => CryptResult; decode: (a: { input: string }) => CryptResult }
+        base64: {
+          encode: (s: string) => CryptResult
+          encodeBytes: (base64: string) => CryptResult
+          decode: (s: string) => CryptResult
+          decodeBytes: (s: string) => CryptResult<ByteResult>
+        }
+        base58: {
+          encode: (a: { input: string }) => CryptResult
+          decode: (a: { input: string }) => CryptResult
+          encodeBytes: (a: { base64: string }) => CryptResult
+          decodeBytes: (a: { input: string }) => CryptResult<ByteResult>
+        }
         base58check: { encode: (a: { input: string }) => CryptResult; decode: (a: { input: string }) => CryptResult<{
           valid: boolean
           data: string
         }> }
-        hex: { encode: (s: string) => CryptResult; decode: (s: string) => CryptResult }
+        hex: {
+          encode: (s: string) => CryptResult
+          decode: (s: string) => CryptResult
+          encodeBytes: (base64: string) => CryptResult
+          decodeBytes: (s: string) => CryptResult<ByteResult>
+        }
         unicodeEscape: { encode: (a: { input: string }) => CryptResult; decode: (a: { input: string }) => CryptResult }
         htmlEntity: { encode: (a: { input: string; useNamed?: boolean }) => CryptResult; decode: (a: { input: string }) => CryptResult }
         punycode: { encode: (a: { input: string }) => CryptResult; decode: (a: { input: string }) => CryptResult }
@@ -27,8 +42,18 @@ declare global {
         sha3_256: { digest: (s: string) => CryptResult }
         sha3_512: { digest: (s: string) => CryptResult }
         ripemd160: { digest: (s: string) => CryptResult }
-        safeBase64: { encode: (a: { input: string; stripPadding?: boolean }) => CryptResult; decode: (a: { input: string }) => CryptResult }
-        base32: { encode: (a: { input: string; padding?: boolean }) => CryptResult; decode: (a: { input: string }) => CryptResult }
+        safeBase64: {
+          encode: (a: { input: string; stripPadding?: boolean }) => CryptResult
+          decode: (a: { input: string }) => CryptResult
+          encodeBytes: (a: { base64: string; stripPadding?: boolean }) => CryptResult
+          decodeBytes: (a: { input: string }) => CryptResult<ByteResult>
+        }
+        base32: {
+          encode: (a: { input: string; padding?: boolean }) => CryptResult
+          decode: (a: { input: string }) => CryptResult
+          encodeBytes: (a: { base64: string; padding?: boolean }) => CryptResult
+          decodeBytes: (a: { input: string }) => CryptResult<ByteResult>
+        }
         aes: {
           encrypt: (a: { key: string; iv: string; mode: string; plaintext: string }) => CryptResult
           decrypt: (a: { key: string; iv: string; mode: string; ciphertext: string }) => CryptResult

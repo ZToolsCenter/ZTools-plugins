@@ -10,6 +10,6 @@ export const meta: AlgorithmMeta = {
   defaultEnabled: true,
   teach: {
     summary:
-      'URL 安全 Base64 将标准 Base64 中的 + 替换为 / 替换为 _，避免在 URL/文件名中出现特殊字符。支持可选去除尾部 = 填充，适用于 JWT、URL 参数等场景。'
+      'URL 安全 Base64 将标准 Base64 中的 + 替换为 / 替换为 _，避免在 URL/文件名中出现特殊字符。支持可选去除尾部 = 填充，适用于 JWT、URL 参数等场景。也可导入图片编码，并直接预览解码出的图片。'
   }
 }

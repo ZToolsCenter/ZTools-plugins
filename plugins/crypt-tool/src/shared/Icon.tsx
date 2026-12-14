@@ -8,6 +8,7 @@ export type IconName =
   | 'search'
   | 'chevron'
   | 'note'
+  | 'panel'
 
 interface IconProps {
   name: IconName
@@ -43,6 +44,12 @@ const paths: Record<IconName, ReactElement> = {
     <>
       <rect x="3" y="2.6" width="10" height="10.8" rx="1.4" />
       <path d="M5.3 6h5.4M5.3 8.4h5.4M5.3 10.8h3.2" />
+    </>
+  ),
+  panel: (
+    <>
+      <rect x="2.6" y="3" width="10.8" height="10" rx="1.6" />
+      <path d="M6.4 3v10" />
     </>
   )
 }

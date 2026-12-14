@@ -1,4 +1,4 @@
-import { useMemo, memo } from 'react'
+import { useEffect, useMemo, memo, useState } from 'react'
 import type { AlgorithmModule } from '../registry/types'
 import type { Settings } from '../config'
 import { firstEnabledId, getById, getEnabledList } from '../registry'
@@ -18,6 +18,7 @@ interface Props {
   onViewChange: (v: ShellView) => void
   onSettingsChange: (s: Settings) => void
   searchText: string
+  hostInputTick: number
   onSearchChange: (text: string) => void
   onSearchClear: () => void
 }
@@ -29,6 +30,7 @@ function Shell({
   onViewChange,
   onSettingsChange,
   searchText,
+  hostInputTick,
   onSearchChange,
   onSearchClear
 }: Props) {
@@ -36,6 +38,15 @@ function Shell({
     () => getEnabledList(modules, settings.enabled),
     [modules, settings.enabled]
   )
+
+  const [navOpen, setNavOpen] = useState(true)
+
+  useEffect(() => {
+    if (hostInputTick > 0) setNavOpen(true)
+  }, [hostInputTick])
+
+  const openNav = useMemo(() => () => setNavOpen(true), [])
+  const toggleNav = useMemo(() => () => setNavOpen((open) => !open), [])
 
   const settingsActive = view.kind === 'settings'
   const currentId = view.kind === 'algorithm' ? view.id : null
@@ -71,7 +82,19 @@ function Shell({
   const fallbackLabel = fallback ? getById(modules, fallback)?.meta.label ?? fallback : null
 
   return (
-    <div className="ct-panel">
+    <div className={`ct-panel ${navOpen ? '' : 'is-nav-collapsed'}`}>
+      <button
+        type="button"
+        className="ct-nav-toggle"
+        onClick={toggleNav}
+        aria-expanded={navOpen}
+        aria-controls="ct-nav"
+        aria-label={navOpen ? '收起算法列表' : '展开算法列表'}
+        title={navOpen ? '收起算法列表' : '展开算法列表'}
+      >
+        <Icon name="panel" size={16} />
+      </button>
+
       <Sidebar
         modules={enabled}
         currentId={currentId}
@@ -81,10 +104,16 @@ function Shell({
         onOpenSettings={handleOpenSettings}
         onSearchChange={onSearchChange}
         onSearchClear={onSearchClear}
+        expanded={navOpen}
+        onExpand={openNav}
       />
 
       {settingsActive ? (
-        <SettingsPage modules={modules} settings={settings} onChange={onSettingsChange} />
+        <SettingsPage
+          modules={modules}
+          settings={settings}
+          onChange={onSettingsChange}
+        />
       ) : enabled.length === 0 ? (
         <div className="ct-main ct-main--empty">
           <div className="ct-empty">
@@ -125,7 +154,10 @@ function Shell({
           </div>
         </div>
       ) : (
-        <AlgorithmHost key={currentMod.meta.id} module={currentMod} />
+        <AlgorithmHost
+          key={currentMod.meta.id}
+          module={currentMod}
+        />
       )}
     </div>
   )
