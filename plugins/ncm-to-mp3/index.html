@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NCM 转 MP3</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <img src="logo.png" alt="NCM 转 MP3" class="brand-logo" />
+        <div class="brand-text">
+          <div class="brand-title-row">
+            <h1>NCM 转 MP3</h1>
+            <span class="tag-pill">ncmdump 引擎</span>
+          </div>
+          <p class="brand-sub">无损解密网易云 .ncm，自动恢复标签与封面，支持统一转码 MP3</p>
+        </div>
+      </div>
+
+      <div class="toolbar-actions">
+        <button id="btnAddFiles" class="btn btn-secondary" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <polyline points="14 2 14 8 20 8"></polyline>
+            <line x1="12" y1="18" x2="12" y2="12"></line>
+            <line x1="9" y1="15" x2="15" y2="15"></line>
+          </svg>
+          添加文件
+        </button>
+        <button id="btnAddFolder" class="btn btn-secondary" type="button">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+          </svg>
+          添加文件夹
+        </button>
+        <button id="btnClearList" class="btn btn-ghost" type="button" title="清空当前队列">
+          清空
+        </button>
+      </div>
+    </header>
+
+    <section class="settings-panel" aria-label="转换设置">
+      <div class="settings-row">
+        <div class="setting-group setting-output">
+          <span class="setting-label">输出目录</span>
+          <div class="output-picker">
+            <span id="outputDirDisplay" class="output-path" title="默认输出到源文件所在目录">与源文件同目录</span>
+            <button id="btnPickOutputDir" class="btn btn-xs btn-secondary" type="button">更改</button>
+            <button id="btnResetOutputDir" class="btn btn-xs btn-ghost hidden" type="button">默认</button>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <label class="setting-label" for="selectFormatMode">输出模式</label>
+          <select id="selectFormatMode" class="select-input">
+            <option value="original">原格式无损（MP3 / FLAC）</option>
+            <option value="mp3-320">统一转为 MP3（320k）</option>
+            <option value="mp3-192">统一转为 MP3（192k）</option>
+          </select>
+        </div>
+
+        <div class="setting-group">
+          <label class="setting-label" for="selectConflictMode">同名处理</label>
+          <select id="selectConflictMode" class="select-input">
+            <option value="overwrite">覆盖已有</option>
+            <option value="rename">自动重命名</option>
+            <option value="skip">跳过</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="settings-row settings-toggles">
+        <label class="toggle-item">
+          <input id="chkRecursive" type="checkbox" checked />
+          <span>递归子文件夹</span>
+        </label>
+        <label class="toggle-item" title="转换成功后将原 .ncm 移入系统回收站（而非直接永久删除）">
+          <input id="chkRemoveSource" type="checkbox" />
+          <span>完成后将原 .ncm 移入回收站</span>
+        </label>
+        <label class="toggle-item" title="网易云 3.0+ 部分 .ncm 不内置封面，开启后将尝试按元数据 URL 下载封面">
+          <input id="chkFetchCover" type="checkbox" />
+          <span>缺失封面时联网补全</span>
+        </label>
+        <label class="toggle-item" title="通过 ZTools 文件匹配或拖拽添加后立即开始转换">
+          <input id="chkAutoStart" type="checkbox" checked />
+          <span>文件呼出自动转换</span>
+        </label>
+      </div>
+    </section>
+
+    <main class="content">
+      <div id="emptyState" class="empty-state">
+        <div class="empty-icon">
+          <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.6">
+            <path d="M9 18V5l12-2v13"></path>
+            <circle cx="6" cy="18" r="3"></circle>
+            <circle cx="18" cy="16" r="3"></circle>
+          </svg>
+        </div>
+        <h2>拖放 .ncm 文件或文件夹到这里</h2>
+        <p>支持批量拖放、点击上方按钮选择，或在文件管理器中选中 .ncm 后直接呼出 ZTools 转换</p>
+        <div class="empty-hints">
+          <span>保留 ID3v2 / FLAC 歌曲标签</span>
+          <span>自动嵌入专辑封面</span>
+          <span>完整支持中文 / 日韩 / Emoji 文件名</span>
+        </div>
+      </div>
+
+      <div id="queueContainer" class="queue-container hidden">
+        <div class="queue-header">
+          <span id="queueHeaderLabel">待处理列表</span>
+          <div class="queue-filter-pills">
+            <button class="filter-pill active" data-filter="all" type="button">全部</button>
+            <button class="filter-pill" data-filter="pending" type="button">待转换</button>
+            <button class="filter-pill" data-filter="done" type="button">已完成</button>
+            <button class="filter-pill" data-filter="error" type="button">失败</button>
+          </div>
+        </div>
+        <ul id="queueList" class="queue-list" aria-live="polite"></ul>
+      </div>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-status">
+        <div id="statusSummary" class="status-summary">尚未添加文件</div>
+        <div class="overall-progress-track">
+          <div id="overallProgressBar" class="overall-progress-bar"></div>
+        </div>
+      </div>
+
+      <div class="footer-actions">
+        <button id="btnOpenOutputDir" class="btn btn-secondary hidden" type="button">
+          打开输出目录
+        </button>
+        <button id="btnStartConvert" class="btn btn-primary" type="button" disabled>
+          开始转换
+        </button>
+      </div>
+    </footer>
+
+    <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
+      <div class="drop-overlay-box">
+        <svg viewBox="0 0 24 24" width="40" height="40" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+          <polyline points="17 8 12 3 7 8"></polyline>
+          <line x1="12" y1="3" x2="12" y2="15"></line>
+        </svg>
+        <p>松开鼠标以添加 .ncm 文件或文件夹</p>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

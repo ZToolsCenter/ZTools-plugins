@@ -1,0 +1,19 @@
+{
+  "name": "ztools-plugin-ncm-to-mp3",
+  "version": "1.0.0",
+  "description": "ZTools plugin for converting NetEase Cloud Music (.ncm) files to MP3 / FLAC based on taurusxin/ncmdump",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "keywords": [
+    "ztools",
+    "ztools-plugin",
+    "ncmdump",
+    "ncm",
+    "mp3",
+    "flac"
+  ],
+  "license": "MIT"
+}
