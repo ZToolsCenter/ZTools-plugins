@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>末班车</title>
+  <link rel="stylesheet" href="src/style.css">
+  <link rel="stylesheet" href="src/album.css">
+  <script defer src="runtime.js"></script>
+  <script defer src="src/story.js"></script>
+  <script defer src="src/sky.js"></script>
+  <script defer src="src/train.js"></script>
+  <script defer src="src/stations.js"></script>
+  <script defer src="src/app.js"></script>
+</head>
+<body>
+  <main id="game" tabindex="-1" aria-label="末班车互动故事">
+    <div id="scenery" aria-hidden="true"></div>
+    <div id="interface"></div>
+    <p id="save-warning" role="status" hidden>本次进度只能保留到关闭窗口前</p>
+  </main>
+  <dialog id="album" aria-labelledby="album-title"></dialog>
+  <noscript>请打开浏览器的 JavaScript 功能来乘坐末班车。</noscript>
+</body>
+</html>

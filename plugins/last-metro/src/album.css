@@ -1,0 +1,55 @@
+#album {
+  width: min(520px, 90vw);
+  max-height: 84vh;
+  padding: 0 26px 20px;
+  color: var(--cream);
+  background: #141d34;
+  border: 1px solid #696882;
+  border-radius: 12px;
+  box-shadow: 0 18px 56px #050811b3;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #5c677f #141d34;
+}
+#album::backdrop { background: #070c1dbe; backdrop-filter: blur(5px) }
+.album-top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #141d34;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 19px 0 10px;
+}
+.album-top button {
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: #2a324b;
+}
+.album-top button:hover { background: #414861 }
+#album-title { font-family: var(--serif); font-size: 23px }
+#album .hint, .empty, .secret { font-size: 13px; color: #b4bed5; line-height: 1.6 }
+#album .hint { margin-bottom: 14px }
+.archive-line { padding: 14px 0; border-top: 1px solid #424963 }
+.archive-line h3 { display: flex; align-items: center; gap: 10px; color: var(--paper); font-size: 16px }
+.tally { margin-left: auto; font: 14px ui-monospace, monospace }
+.empty { margin-top: 8px }
+.secret { text-align: center; padding: 8px 0 }
+.memory {
+  background: #1e2942;
+  margin-top: 9px;
+  padding: 0 13px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+.memory[open] { padding-bottom: 14px }
+.memory summary { line-height: 38px; cursor: pointer }
+.memory summary span { float: right; font-size: 12px; color: #b9c3d7 }
+.memory summary:hover, .memory summary::marker { color: var(--paper) }
+.memory h4 { margin: 10px 0 6px; color: var(--paper); font-size: 13px }
+.memory p { font-family: var(--serif); line-height: 1.7 }
+.memory p + p { margin-top: 5px }
