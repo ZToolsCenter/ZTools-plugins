@@ -1,0 +1,43 @@
+{
+  "name": "ncm-to-mp3",
+  "title": "NCM 转 MP3",
+  "description": "基于 ncmdump 算法，将网易云音乐 .ncm 加密文件批量无损转换为 MP3 / FLAC，自动恢复歌曲信息与专辑封面，并支持强制转码为 MP3。",
+  "version": "1.0.0",
+  "author": "fenglin98",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "pluginSetting": {
+    "single": true,
+    "height": 620
+  },
+  "features": [
+    {
+      "code": "ncm-convert",
+      "explain": "网易云音乐 NCM 转 MP3 / FLAC（批量解锁与元数据恢复）",
+      "cmds": [
+        "ncm",
+        "ncmdump",
+        "ncm转mp3",
+        "ncm2mp3",
+        "网易云解锁",
+        "网易云音乐转换",
+        {
+          "type": "files",
+          "label": "NCM 转 MP3 / FLAC",
+          "fileType": "file",
+          "extensions": ["ncm"],
+          "minLength": 1,
+          "maxLength": 10000
+        },
+        {
+          "type": "files",
+          "label": "批量转换文件夹内 NCM",
+          "fileType": "directory",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      ]
+    }
+  ]
+}
