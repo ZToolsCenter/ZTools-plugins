@@ -1,5 +1,6 @@
 const crypto = require('node:crypto')
 const { ok, fail, tryCrypt } = require('./envelope')
+const { bufferFromBase64, describeBytes } = require('./byte-utils')
 
 const uuid = {
   v4() {
@@ -37,48 +38,70 @@ const uuid = {
 }
 
 const BASE58_ALPHABET = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+const BASE58_RE = /^[1-9A-HJ-NP-Za-km-z]+$/
+
+function base58EncodeBuffer(buf) {
+  if (buf.length === 0) return ''
+  let num = BigInt('0x' + buf.toString('hex'))
+  let encoded = ''
+  const base = BigInt(58)
+  while (num > 0) {
+    encoded = BASE58_ALPHABET[Number(num % base)] + encoded
+    num = num / base
+  }
+  let leading = 0
+  for (const b of buf) {
+    if (b === 0) leading++
+    else break
+  }
+  return '1'.repeat(leading) + encoded
+}
+
+function base58DecodeBuffer(input) {
+  const s = String(input).trim()
+  if (!s) return Buffer.alloc(0)
+  if (!BASE58_RE.test(s)) return null
+  let num = BigInt(0)
+  const base = BigInt(58)
+  for (const ch of s) {
+    num = num * base + BigInt(BASE58_ALPHABET.indexOf(ch))
+  }
+  let leading = 0
+  for (const ch of s) {
+    if (ch === '1') leading++
+    else break
+  }
+  if (num === BigInt(0)) return Buffer.alloc(leading)
+  const hex = num.toString(16)
+  const padded = hex.length % 2 === 0 ? hex : '0' + hex
+  return Buffer.from('00'.repeat(leading) + padded, 'hex')
+}
 
 function base58Encode({ input }) {
-  return tryCrypt(() => {
-    const buf = Buffer.from(String(input), 'utf-8')
-    if (buf.length === 0) return ok('')
-    let num = BigInt('0x' + buf.toString('hex'))
-    let encoded = ''
-    const base = BigInt(58)
-    while (num > 0) {
-      encoded = BASE58_ALPHABET[Number(num % base)] + encoded
-      num = num / base
-    }
-    let leading = 0
-    for (const b of buf) {
-      if (b === 0) leading++
-      else break
-    }
-    return ok('1'.repeat(leading) + encoded)
-  })
+  return tryCrypt(() => ok(base58EncodeBuffer(Buffer.from(String(input), 'utf-8'))))
 }
 
 function base58Decode({ input }) {
   return tryCrypt(() => {
-    const s = String(input).trim()
-    if (!s) return ok('')
-    if (!/^[1-9A-HJ-NP-Za-km-z]+$/.test(s)) {
-      return fail('Base58 字符无效')
-    }
-    let num = BigInt(0)
-    const base = BigInt(58)
-    for (const ch of s) {
-      num = num * base + BigInt(BASE58_ALPHABET.indexOf(ch))
-    }
-    let leading = 0
-    for (const ch of s) {
-      if (ch === '1') leading++
-      else break
-    }
-    const hex = num.toString(16)
-    const padded = hex.length % 2 === 0 ? hex : '0' + hex
-    const buf = Buffer.from('00'.repeat(leading) + padded, 'hex')
+    const buf = base58DecodeBuffer(input)
+    if (!buf) return fail('Base58 字符无效')
     return ok(buf.toString('utf-8'))
+  })
+}
+
+function base58EncodeBytes({ base64 }) {
+  return tryCrypt(() => {
+    const buf = bufferFromBase64(base64)
+    if (!buf) return fail('原始字节无效，无法编码')
+    return ok(base58EncodeBuffer(buf))
+  })
+}
+
+function base58DecodeBytes({ input }) {
+  return tryCrypt(() => {
+    const buf = base58DecodeBuffer(input)
+    if (!buf) return fail('Base58 字符无效')
+    return ok(describeBytes(buf))
   })
 }
 
@@ -173,7 +196,12 @@ function getCRC32Table() {
 
 module.exports = {
   uuid,
-  base58: { encode: base58Encode, decode: base58Decode },
+  base58: {
+    encode: base58Encode,
+    decode: base58Decode,
+    encodeBytes: base58EncodeBytes,
+    decodeBytes: base58DecodeBytes
+  },
   base58check: { encode: base58CheckEncode, decode: base58CheckDecode },
   crc32
 }

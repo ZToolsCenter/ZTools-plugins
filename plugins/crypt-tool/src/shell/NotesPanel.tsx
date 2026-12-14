@@ -74,7 +74,7 @@ export default function NotesPanel({ meta, activeNote, onClose }: Props) {
             <p className="ct-note-text">{fieldText}</p>
           </>
         ) : (
-          <p className="ct-note-text ct-note-text--idle">聚焦左侧的字段，边注会解释它的作用。</p>
+          <p className="ct-note-text ct-note-text--idle">聚焦任意字段，边注会解释它的作用。</p>
         )}
       </div>
 

@@ -10,8 +10,13 @@ const scryptKdf = require('./scrypt-kdf')
 const argon2 = require('./argon2')
 const hkdfKdf = require('./hkdf-kdf')
 const { uuid, base58, base58check, crc32 } = require('./serde-utils')
-const { urlSafeBase64Encode, urlSafeBase64Decode } = require('./safe-base64')
-const { base32Encode, base32Decode } = require('./base32')
+const {
+  urlSafeBase64Encode,
+  urlSafeBase64Decode,
+  urlSafeBase64EncodeBytes,
+  urlSafeBase64DecodeBytes
+} = require('./safe-base64')
+const { base32Encode, base32Decode, base32EncodeBytes, base32DecodeBytes } = require('./base32')
 const ecdsa = require('./ecdsa')
 const { checksum: adler32Checksum } = require('./adler32')
 const { generate: randomBytesGenerate } = require('./random-bytes')
@@ -38,8 +43,18 @@ module.exports = {
   sha3_256: hash.sha3_256,
   sha3_512: hash.sha3_512,
   ripemd160: hash.ripemd160,
-  safeBase64: { encode: urlSafeBase64Encode, decode: urlSafeBase64Decode },
-  base32: { encode: base32Encode, decode: base32Decode },
+  safeBase64: {
+    encode: urlSafeBase64Encode,
+    decode: urlSafeBase64Decode,
+    encodeBytes: urlSafeBase64EncodeBytes,
+    decodeBytes: urlSafeBase64DecodeBytes
+  },
+  base32: {
+    encode: base32Encode,
+    decode: base32Decode,
+    encodeBytes: base32EncodeBytes,
+    decodeBytes: base32DecodeBytes
+  },
   unicodeEscape: { encode: unicodeEncode, decode: unicodeDecode },
   htmlEntity: { encode: htmlEncode, decode: htmlDecode },
   punycode: { encode: punycodeEncode, decode: punycodeDecode },

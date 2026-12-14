@@ -87,6 +87,40 @@ describe('base58', () => {
     const r = base58.decode({ input: '0OIl' })
     expect(r.ok).toBe(false)
   })
+
+  it('roundtrips image bytes', () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0xff])
+    const enc = base58.encodeBytes({ base64: png.toString('base64') })
+    expect(enc.ok).toBe(true)
+    if (!enc.ok) return
+
+    const dec = base58.decodeBytes({ input: enc.data })
+    expect(dec.ok).toBe(true)
+    if (!dec.ok) return
+    expect(dec.data.mime).toBe('image/png')
+    expect(Buffer.from(dec.data.base64, 'base64').equals(png)).toBe(true)
+  })
+
+  it('preserves leading zero bytes', () => {
+    const raw = Buffer.from([0x00, 0x00, 0x01, 0x02])
+    const enc = base58.encodeBytes({ base64: raw.toString('base64') })
+    expect(enc.ok).toBe(true)
+    if (!enc.ok) return
+    expect(enc.data.startsWith('11')).toBe(true)
+
+    const dec = base58.decodeBytes({ input: enc.data })
+    expect(dec.ok).toBe(true)
+    if (dec.ok) expect(Buffer.from(dec.data.base64, 'base64').equals(raw)).toBe(true)
+  })
+
+  it('roundtrips all-zero bytes', () => {
+    const raw = Buffer.from([0x00, 0x00, 0x00])
+    const enc = base58.encodeBytes({ base64: raw.toString('base64') })
+    expect(enc).toEqual({ ok: true, data: '111' })
+    const dec = base58.decodeBytes({ input: '111' })
+    expect(dec.ok).toBe(true)
+    if (dec.ok) expect(Buffer.from(dec.data.base64, 'base64').equals(raw)).toBe(true)
+  })
 })
 
 describe('base58check', () => {
