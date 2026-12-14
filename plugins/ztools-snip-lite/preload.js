@@ -89,19 +89,19 @@ function writeTempShot(dataUrl) {
   return file;
 }
 
-function pngSizeOfFile(filePath) {
+function removeTempShot(filePath) {
+  if (!filePath) return;
   try {
-    const fd = fs.openSync(filePath, 'r');
-    const head = Buffer.alloc(32);
-    fs.readSync(fd, head, 0, 32, 0);
-    fs.closeSync(fd);
-    if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47) {
-      return { width: head.readUInt32BE(16), height: head.readUInt32BE(20) };
-    }
+    const resolved = path.resolve(filePath);
+    // 只允许删除本插件生成的临时截图，避免异常路径误删其他文件。
+    if (path.dirname(resolved) !== path.resolve(TMP_DIR)) return;
+    if (!/^shot-\d+-[a-z0-9]+\.png$/i.test(path.basename(resolved))) return;
+    fs.unlinkSync(resolved);
   } catch (error) {
-    // ignore
+    if (!error || error.code !== 'ENOENT') {
+      console.warn('[zt-snip] 清理临时截图失败', error);
+    }
   }
-  return { width: 0, height: 0 };
 }
 
 function imageSizeOf(dataUrl) {
@@ -312,6 +312,7 @@ function removePinByWebContents(senderId) {
       // 先同步从注册表移除，避免 closed 事件晚于 outPlugin 判断。
       closePinBar(pinId);
       pins.delete(pinId);
+      removeTempShot(entry.file);
       return pinId;
     }
   }
@@ -471,11 +472,15 @@ function openPinWindow(dataUrl, preferBounds, exactBounds) {
       base: { width: size.width, height: size.height }
     });
     onWinClosed(win, function () {
+      const entry = pins.get(id);
       closePinBar(id);
       pins.delete(id);
+      if (entry) removeTempShot(entry.file);
       if (pins.size === 0) endRun(true);
     });
     openPinBar(id, { x: x, y: y, width: width, height: height });
+  } else {
+    removeTempShot(filePath);
   }
   return win;
 }

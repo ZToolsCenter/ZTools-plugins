@@ -344,7 +344,11 @@
   }
 
   var result = bridge().readImage ? bridge().readImage(shotFile) : null;
-  if (!result || result.ok === false) { showToast('无法读取截图文件'); return; }
+  if (!result || result.ok === false) {
+    showToast('无法读取截图文件');
+    closeImage();
+    return;
+  }
   var image = new Image();
   image.onload = function () {
     source.width = image.naturalWidth;
@@ -355,6 +359,9 @@
     canvas.style.cursor = 'grab';
     if (bridge().ready) bridge().ready('pin');
   };
-  image.onerror = function () { showToast('截图加载失败'); };
+  image.onerror = function () {
+    showToast('截图加载失败');
+    closeImage();
+  };
   image.src = result.dataUrl;
 })();
