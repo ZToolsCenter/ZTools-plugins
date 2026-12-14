@@ -1,7 +1,7 @@
 {
   "name": "my-timestamp-converter",
-  "title": "时间戳转换",
-  "description": "纳秒/毫秒/秒时间戳互转，支持 60 个时区、日期时间选择器、实时时间戳与点击复制",
+  "title": "全时区时间戳工具",
+  "description": "全时区时间戳工具：60 个 UTC 时区任意切换，纳秒/毫秒/秒三档互转，带日期时间选择器、实时时间戳与点击复制",
   "author": "张成丰",
   "version": "1.0.0",
   "main": "index.html",
@@ -10,8 +10,9 @@
   "features": [
     {
       "code": "timestamp-convert",
-      "explain": "时间戳转换（纳秒/毫秒/秒、多时区、实时时间戳）",
+      "explain": "全时区时间戳工具（纳秒/毫秒/秒、60个UTC时区、实时时间戳）",
       "cmds": [
+        "全时区时间戳工具",
         "时间戳转换",
         "timeStamp",
         "timestamp",
