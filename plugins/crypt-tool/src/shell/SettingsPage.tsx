@@ -55,8 +55,6 @@ function SettingsPage({ modules, settings, onChange }: Props) {
         <div className="ct-head-row">
           <div className="ct-crumb">
             <span>系统</span>
-            <span className="ct-crumb-sep">/</span>
-            <span className="ct-crumb-id">settings</span>
           </div>
           <div className="ct-head-tools">
             <span className="ct-settings-count">
@@ -113,7 +111,7 @@ function SettingsPage({ modules, settings, onChange }: Props) {
                     <div className="ct-switch-row" key={m.meta.id}>
                       <div className="ct-switch-text">
                         <div className="ct-switch-name">{m.meta.label}</div>
-                        <div className="ct-switch-id">alg:{m.meta.id}</div>
+                        <div className="ct-switch-id">{m.meta.cmds.slice(0, 2).join(' · ')}</div>
                       </div>
                       <button
                         type="button"
