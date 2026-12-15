@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF 转 Markdown</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="logo.png" alt="logo" class="brand-logo" />
+        <div class="brand-text">
+          <h1>PDF 转 Markdown</h1>
+          <span class="subtitle">MinerU 保公式 · 图片自动落盘</span>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span id="envBadge" class="env-badge checking" title="点击打开环境设置">检测环境中...</span>
+        <button id="btnSettings" class="icon-btn" title="环境与默认设置">⚙ 设置</button>
+      </div>
+    </header>
+
+    <!-- Main scrollable body -->
+    <main class="main-content">
+      <!-- Dropzone + Controls -->
+      <section class="control-card">
+        <div id="dropZone" class="drop-zone" tabindex="0">
+          <div class="drop-icon">📄</div>
+          <div class="drop-copy">
+            <strong>拖入一个或多个 PDF 文件到此处，或点击选择</strong>
+            <span>支持从 ZTools 搜索框 / 超级面板直接传入 PDF 文件</span>
+          </div>
+          <button id="btnPickFiles" class="btn btn-secondary btn-sm" type="button">选择 PDF</button>
+        </div>
+
+        <div class="options-grid">
+          <!-- Mode selector -->
+          <div class="option-group">
+            <label class="option-label">转换引擎与档位</label>
+            <div class="mode-pills" id="modePills">
+              <button type="button" class="mode-pill active" data-mode="standard">
+                <span class="pill-title">Standard</span>
+                <span class="pill-desc">MinerU 公式最准 · ~20-60s/页</span>
+              </button>
+              <button type="button" class="mode-pill" data-mode="basic">
+                <span class="pill-title">Basic</span>
+                <span class="pill-desc">MinerU 快 7 倍 · ~8s/页</span>
+              </button>
+              <button type="button" class="mode-pill" data-mode="fast">
+                <span class="pill-title">Fast</span>
+                <span class="pill-desc">PyMuPDF4LLM 秒出 · 无公式</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Output & flags -->
+          <div class="option-row">
+            <div class="outdir-box">
+              <span class="option-label-inline">输出目录</span>
+              <span id="outDirDisplay" class="outdir-path" title="默认输出到原 PDF 同级的 <文件名>_md">默认：原 PDF 同级 &lt;文件名&gt;_md</span>
+              <button id="btnPickOutDir" class="btn btn-ghost btn-xs" type="button">更改</button>
+              <button id="btnResetOutDir" class="btn btn-ghost btn-xs hidden" type="button">恢复默认</button>
+            </div>
+
+            <div class="flags-box">
+              <label class="checkbox-label" title="保留 docvortex 脚注 span 标签">
+                <input type="checkbox" id="chkRaw" />
+                <span>保留原始脚注 (--raw)</span>
+              </label>
+              <label class="checkbox-label" title="从 ZTools 传入或拖入文件后自动开始排队转换">
+                <input type="checkbox" id="chkAutoStart" />
+                <span>传入自动开始</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="action-bar">
+          <div class="queue-summary" id="queueSummary">队列为空</div>
+          <div class="action-buttons">
+            <button id="btnClearDone" class="btn btn-ghost btn-sm" type="button" disabled>清理已完成</button>
+            <button id="btnStopAll" class="btn btn-danger btn-sm hidden" type="button">停止转换</button>
+            <button id="btnStartAll" class="btn btn-primary btn-sm" type="button" disabled>▶ 开始转换</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Task List -->
+      <section class="task-section">
+        <div id="emptyState" class="empty-state">
+          <p>暂无待转换任务</p>
+          <p class="hint">提示：MinerU Standard 耗时较长，建议按 ZTools 分离快捷键将本插件分离为独立窗口，避免切换应用时中断。</p>
+        </div>
+        <div id="taskList" class="task-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Drawer (Log / Preview) -->
+    <section id="inspectorDrawer" class="drawer hidden">
+      <div class="drawer-header">
+        <div class="drawer-tabs">
+          <button id="tabLog" class="drawer-tab active" type="button">实时日志</button>
+          <button id="tabPreview" class="drawer-tab" type="button">Markdown 预览</button>
+          <span id="drawerTaskTitle" class="drawer-title"></span>
+        </div>
+        <div class="drawer-actions">
+          <button id="btnCopyDrawer" class="btn btn-ghost btn-xs" type="button">复制内容</button>
+          <button id="btnCloseDrawer" class="btn btn-ghost btn-xs" type="button">✕ 关闭</button>
+        </div>
+      </div>
+      <pre id="drawerBody" class="drawer-body"></pre>
+    </section>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>环境与路径设置</h2>
+        <button id="btnCloseSettings" class="icon-btn" type="button">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-field">
+          <label for="inputPythonPath">Python 解释器路径（留空则自动探测 Conda / PATH 环境）</label>
+          <div class="input-row">
+            <input type="text" id="inputPythonPath" placeholder="留空自动探测含 mineru-kit / pymupdf4llm 的 Python 环境" />
+            <button id="btnAutoDetect" class="btn btn-secondary btn-xs" type="button" title="扫描本机 Conda 与 PATH">自动探测</button>
+            <button id="btnBrowsePython" class="btn btn-secondary btn-xs" type="button">浏览</button>
+          </div>
+        </div>
+        <div class="form-field">
+          <label for="inputScriptPath">pdf2md.py 脚本路径（留空则使用插件内置脚本）</label>
+          <div class="input-row">
+            <input type="text" id="inputScriptPath" placeholder="留空使用内置 scripts/pdf2md.py" />
+            <button id="btnBrowseScript" class="btn btn-secondary btn-xs" type="button">浏览</button>
+          </div>
+        </div>
+        <div id="envCheckDetail" class="env-detail-box"></div>
+        <div id="installGuideBox" class="install-guide hidden">
+          <div class="install-guide-header">
+            <span>缺少转换后端？推荐使用 <code>uv</code> 快速安装（避免 pip 回溯卡顿）：</span>
+            <button id="btnCopyInstallCmd" class="btn btn-ghost btn-xs" type="button">复制命令</button>
+          </div>
+          <pre id="installCmdText" class="install-cmd"></pre>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnTestEnv" class="btn btn-secondary btn-sm" type="button">重新检测环境</button>
+        <div class="spacer"></div>
+        <button id="btnCancelSettings" class="btn btn-ghost btn-sm" type="button">取消</button>
+        <button id="btnSaveSettings" class="btn btn-primary btn-sm" type="button">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
