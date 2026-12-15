@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PDF 转 Markdown</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell" id="appShell">
+    <!-- Minimal Topbar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="logo.png" alt="" class="brand-logo" />
+        <span class="brand-title">PDF 转 Markdown</span>
+      </div>
+      <div class="topbar-right">
+        <button id="envBadge" class="status-pill checking" type="button" title="环境状态 · 点击配置">
+          <span class="status-dot"></span>
+          <span id="envBadgeText">检测中</span>
+        </button>
+        <button id="btnSettings" class="icon-only-btn" type="button" title="偏好与环境设置" aria-label="设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main workspace -->
+    <main class="workspace">
+      <!-- Empty Hero Drop Canvas (shown cleanly when queue is empty) -->
+      <section id="heroStage" class="hero-stage">
+        <div id="dropZone" class="hero-drop" tabindex="0">
+          <div class="hero-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="12" y1="18" x2="12" y2="12"></line>
+              <polyline points="9 15 12 12 15 15"></polyline>
+            </svg>
+          </div>
+          <h2 class="hero-title">拖入 PDF 文件，或点击浏览</h2>
+          <p class="hero-desc">保留 LaTeX 公式与双栏结构 · 自动解包图片至独立目录</p>
+        </div>
+
+        <!-- Clean Floating Pill Bar -->
+        <div class="control-dock">
+          <div class="segmented" id="modePills">
+            <button type="button" class="seg-btn active" data-mode="standard" title="MinerU 精转 · 公式最准（约 20–60s/页）">Standard</button>
+            <button type="button" class="seg-btn" data-mode="basic" title="MinerU 加速 · 快约 7 倍（约 8s/页）">Basic</button>
+            <button type="button" class="seg-btn" data-mode="fast" title="PyMuPDF4LLM 秒出 · 无 LaTeX 公式">Fast</button>
+          </div>
+          <span class="dock-sep"></span>
+          <button id="btnPickOutDir" class="subtle-pill" type="button" title="更改输出目录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span id="outDirDisplay">同级目录</span>
+          </button>
+          <button id="btnResetOutDir" class="clear-x hidden" type="button" title="恢复默认输出目录">×</button>
+        </div>
+        <p id="modeHint" class="mode-caption">MinerU Standard · 公式识别最准确，纯 CPU 约 20–60 秒/页</p>
+      </section>
+
+      <!-- Active Queue Workspace (shown when tasks exist) -->
+      <section id="queueStage" class="queue-stage hidden">
+        <div class="toolbar">
+          <div class="toolbar-left">
+            <button id="btnAddMore" class="btn btn-subtle" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              添加 PDF
+            </button>
+            <div class="segmented compact" id="modePillsCompact">
+              <button type="button" class="seg-btn active" data-mode="standard">Standard</button>
+              <button type="button" class="seg-btn" data-mode="basic">Basic</button>
+              <button type="button" class="seg-btn" data-mode="fast">Fast</button>
+            </div>
+          </div>
+          <div class="toolbar-right">
+            <span id="queueSummary" class="queue-count"></span>
+            <button id="btnClearDone" class="btn btn-ghost hidden" type="button">清空已完成</button>
+            <button id="btnStopAll" class="btn btn-danger hidden" type="button">停止</button>
+            <button id="btnStartAll" class="btn btn-primary" type="button">开始转换</button>
+          </div>
+        </div>
+
+        <div id="taskList" class="task-list"></div>
+      </section>
+    </main>
+
+    <!-- Bottom Slide-Up Inspector Drawer -->
+    <section id="inspectorDrawer" class="drawer hidden">
+      <div class="drawer-header">
+        <div class="drawer-tabs">
+          <button id="tabPreview" class="drawer-tab active" type="button">Markdown 预览</button>
+          <button id="tabLog" class="drawer-tab" type="button">运行日志</button>
+          <span id="drawerTaskTitle" class="drawer-title"></span>
+        </div>
+        <div class="drawer-actions">
+          <button id="btnCopyDrawer" class="btn btn-ghost btn-xs" type="button">复制</button>
+          <button id="btnCloseDrawer" class="icon-only-btn sm" type="button" aria-label="关闭">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+          </button>
+        </div>
+      </div>
+      <pre id="drawerBody" class="drawer-body"></pre>
+    </section>
+  </div>
+
+  <!-- Drag overlay when files hover over active queue -->
+  <div id="dragOverlay" class="drag-overlay hidden">
+    <div class="drag-overlay-inner">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+        <polyline points="17 8 12 3 7 8"></polyline>
+        <line x1="12" y1="3" x2="12" y2="15"></line>
+      </svg>
+      <span>松开以加入转换队列</span>
+    </div>
+  </div>
+
+  <!-- Settings Modal -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2>偏好与环境设置</h2>
+        <button id="btnCloseSettings" class="icon-only-btn sm" type="button" aria-label="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="setting-group">
+          <div class="setting-group-label">转换行为</div>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">文件传入或拖入后自动开始</div>
+              <div class="switch-sub">从 ZTools 搜索框或超级面板选中 PDF 时立即排队转换</div>
+            </div>
+            <input type="checkbox" id="chkAutoStart" class="switch-input" />
+          </label>
+          <label class="switch-row">
+            <div>
+              <div class="switch-title">保留原始脚注标签 (--raw)</div>
+              <div class="switch-sub">跳过 docvortex 脚注清理，保留原始 HTML span</div>
+            </div>
+            <input type="checkbox" id="chkRaw" class="switch-input" />
+          </label>
+          <div class="field-block">
+            <label>输出目录</label>
+            <div class="input-row">
+              <input type="text" id="inputOutDirModal" readonly placeholder="默认：原 PDF 同级 <文件名>_md" />
+              <button id="btnBrowseOutDirModal" class="btn btn-subtle btn-xs" type="button">选择</button>
+              <button id="btnResetOutDirModal" class="btn btn-ghost btn-xs" type="button">重置</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="setting-group">
+          <div class="setting-group-label">本地运行环境</div>
+          <div class="field-block">
+            <label for="inputPythonPath">Python 解释器（留空自动探测 Conda / PATH）</label>
+            <div class="input-row">
+              <input type="text" id="inputPythonPath" placeholder="留空自动探测含 mineru-kit / pymupdf4llm 的环境" />
+              <button id="btnAutoDetect" class="btn btn-subtle btn-xs" type="button">探测</button>
+              <button id="btnBrowsePython" class="btn btn-subtle btn-xs" type="button">浏览</button>
+            </div>
+          </div>
+          <div class="field-block">
+            <label for="inputScriptPath">转换脚本（留空使用内置 scripts/pdf2md.py）</label>
+            <div class="input-row">
+              <input type="text" id="inputScriptPath" placeholder="留空使用内置脚本" />
+              <button id="btnBrowseScript" class="btn btn-subtle btn-xs" type="button">浏览</button>
+            </div>
+          </div>
+          <div id="envCheckDetail" class="env-detail"></div>
+          <div id="installGuideBox" class="install-guide hidden">
+            <div class="install-guide-head">
+              <span>推荐使用 <code>uv</code> 安装后端（避开 pip 依赖回溯卡顿）</span>
+              <button id="btnCopyInstallCmd" class="btn btn-ghost btn-xs" type="button">复制</button>
+            </div>
+            <pre id="installCmdText" class="install-cmd"></pre>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnTestEnv" class="btn btn-subtle btn-sm" type="button">检测环境</button>
+        <div class="spacer"></div>
+        <button id="btnCancelSettings" class="btn btn-ghost btn-sm" type="button">取消</button>
+        <button id="btnSaveSettings" class="btn btn-primary btn-sm" type="button">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>

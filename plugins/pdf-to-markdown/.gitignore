@@ -1,0 +1,19 @@
+# Local plugin user configuration
+user-config.json
+pdf-to-markdown-config.json
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Temporary test outputs
+*_md/
+*.log
+node_modules/
