@@ -1,6 +1,6 @@
 {
   "name": "ztool-vscode",
-  "version": "1.0.0",
+  "version": "0.0.3",
   "description": "A ZTools plugin",
   "type": "module",
   "scripts": {
