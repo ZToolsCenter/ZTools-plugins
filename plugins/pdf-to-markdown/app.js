@@ -4,6 +4,12 @@
   const bridge = window.pdf2mdBridge;
   const zt = window.ztools || null;
 
+  const MODE_DESCRIPTIONS = {
+    standard: 'MinerU Standard · 公式识别最准确，纯 CPU 约 20–60 秒/页',
+    basic: 'MinerU Basic · 提速约 7 倍（约 8 秒/页），公式偶有细微误差',
+    fast: 'PyMuPDF4LLM Fast · 秒级出结果，适合无需 LaTeX 公式的纯文本文档',
+  };
+
   const state = {
     config: null,
     env: null,
@@ -15,32 +21,34 @@
     isProcessingQueue: false,
     currentTaskId: null,
     drawerTaskId: null,
-    drawerTab: 'log', // 'log' | 'preview'
+    drawerTab: 'preview',
     timerHandle: null,
   };
 
-  // DOM refs
   const $ = (id) => document.getElementById(id);
   const el = {
     envBadge: $('envBadge'),
+    envBadgeText: $('envBadgeText'),
     btnSettings: $('btnSettings'),
+    heroStage: $('heroStage'),
+    queueStage: $('queueStage'),
     dropZone: $('dropZone'),
-    btnPickFiles: $('btnPickFiles'),
+    dragOverlay: $('dragOverlay'),
     modePills: $('modePills'),
+    modePillsCompact: $('modePillsCompact'),
+    modeHint: $('modeHint'),
     outDirDisplay: $('outDirDisplay'),
     btnPickOutDir: $('btnPickOutDir'),
     btnResetOutDir: $('btnResetOutDir'),
-    chkRaw: $('chkRaw'),
-    chkAutoStart: $('chkAutoStart'),
+    btnAddMore: $('btnAddMore'),
     queueSummary: $('queueSummary'),
     btnClearDone: $('btnClearDone'),
     btnStopAll: $('btnStopAll'),
     btnStartAll: $('btnStartAll'),
-    emptyState: $('emptyState'),
     taskList: $('taskList'),
     inspectorDrawer: $('inspectorDrawer'),
-    tabLog: $('tabLog'),
     tabPreview: $('tabPreview'),
+    tabLog: $('tabLog'),
     drawerTaskTitle: $('drawerTaskTitle'),
     drawerBody: $('drawerBody'),
     btnCopyDrawer: $('btnCopyDrawer'),
@@ -55,6 +63,11 @@
     btnBrowseScript: $('btnBrowseScript'),
     inputPythonPath: $('inputPythonPath'),
     inputScriptPath: $('inputScriptPath'),
+    inputOutDirModal: $('inputOutDirModal'),
+    btnBrowseOutDirModal: $('btnBrowseOutDirModal'),
+    btnResetOutDirModal: $('btnResetOutDirModal'),
+    chkRaw: $('chkRaw'),
+    chkAutoStart: $('chkAutoStart'),
     envCheckDetail: $('envCheckDetail'),
     installGuideBox: $('installGuideBox'),
     installCmdText: $('installCmdText'),
@@ -73,11 +86,7 @@
   function applyTheme() {
     let dark = false;
     if (zt && typeof zt.isDarkColors === 'function') {
-      try {
-        dark = Boolean(zt.isDarkColors());
-      } catch (_) {
-        dark = false;
-      }
+      try { dark = Boolean(zt.isDarkColors()); } catch (_) { dark = false; }
     } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       dark = true;
     }
@@ -89,10 +98,7 @@
     const units = ['B', 'KB', 'MB', 'GB'];
     let v = bytes;
     let i = 0;
-    while (v >= 1024 && i < units.length - 1) {
-      v /= 1024;
-      i++;
-    }
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
     return `${v.toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
   }
 
@@ -100,7 +106,7 @@
     const totalSec = Math.max(0, Math.floor(ms / 1000));
     const m = Math.floor(totalSec / 60);
     const s = totalSec % 60;
-    return m > 0 ? `${m}分${String(s).padStart(2, '0')}秒` : `${s}秒`;
+    return m > 0 ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
   }
 
   function escapeHtml(str) {
@@ -113,21 +119,21 @@
 
   function refreshEnv(overrideCfg) {
     if (!bridge) {
-      el.envBadge.textContent = 'Preload 未加载';
-      el.envBadge.className = 'env-badge err';
+      el.envBadgeText.textContent = 'Preload 异常';
+      el.envBadge.className = 'status-pill err';
       return null;
     }
     const env = bridge.checkEnvironment(overrideCfg);
     state.env = env;
     if (env.ok && env.mineruReady && env.pymupdfReady) {
-      el.envBadge.textContent = '● MinerU + PyMuPDF 就绪';
-      el.envBadge.className = 'env-badge ok';
+      el.envBadgeText.textContent = '引擎就绪';
+      el.envBadge.className = 'status-pill ok';
     } else if (env.ok) {
-      el.envBadge.textContent = env.mineruReady ? '● MinerU 就绪' : '● 仅 PyMuPDF 就绪';
-      el.envBadge.className = 'env-badge warn';
+      el.envBadgeText.textContent = env.mineruReady ? 'MinerU 就绪' : '仅 Fast 就绪';
+      el.envBadge.className = 'status-pill warn';
     } else {
-      el.envBadge.textContent = '✕ 环境未配置';
-      el.envBadge.className = 'env-badge err';
+      el.envBadgeText.textContent = '待配置环境';
+      el.envBadge.className = 'status-pill err';
     }
     renderEnvDetail(env);
     return env;
@@ -135,15 +141,13 @@
 
   function renderEnvDetail(env) {
     if (!env) return;
-    const item = (ok, label, extra) =>
-      `<div>${ok ? '✅' : '❌'} <strong>${label}</strong>${extra ? `：<code>${escapeHtml(extra)}</code>` : ''}</div>`;
-    const pyTag = env.autoDetectedPython ? '（自动探测）' : '';
-    const scriptTag = env.usingBundledScript ? '（内置）' : '';
+    const row = (ok, label, val) =>
+      `<div class="env-row"><span class="${ok ? 'dot-ok' : 'dot-err'}">${ok ? '●' : '×'}</span><span><strong>${label}</strong>：${escapeHtml(val || '未找到')}</span></div>`;
     el.envCheckDetail.innerHTML = [
-      item(env.pythonExists, `Python 解释器${pyTag}`, env.effectivePython || '未检测到可用 Python'),
-      item(env.scriptExists, `pdf2md.py 脚本${scriptTag}`, env.effectiveScript),
-      item(env.mineruReady, 'MinerU (standard / basic)', env.mineruExe || '未在当前 Python 环境找到 mineru-kit'),
-      item(env.pymupdfReady, 'PyMuPDF4LLM (fast)', env.pymupdfExe || '未找到 pymupdf4llm'),
+      row(env.pythonExists, `Python${env.autoDetectedPython ? '（自动探测）' : ''}`, env.effectivePython),
+      row(env.scriptExists, `pdf2md.py${env.usingBundledScript ? '（内置）' : ''}`, env.effectiveScript),
+      row(env.mineruReady, 'MinerU', env.mineruExe || '未安装 mineru-kit'),
+      row(env.pymupdfReady, 'PyMuPDF4LLM', env.pymupdfExe || '未安装 pymupdf4llm'),
     ].join('');
 
     const needInstall = !env.mineruReady;
@@ -159,19 +163,24 @@
   }
 
   function syncOptionsUI() {
-    document.querySelectorAll('.mode-pill').forEach((btn) => {
+    document.querySelectorAll('.seg-btn[data-mode]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.mode === state.mode);
     });
+    el.modeHint.textContent = MODE_DESCRIPTIONS[state.mode] || '';
     el.chkRaw.checked = state.raw;
     el.chkAutoStart.checked = state.autoStartOnDrop;
+
     if (state.customOutDir) {
-      el.outDirDisplay.textContent = state.customOutDir;
-      el.outDirDisplay.title = state.customOutDir;
+      const shortName = state.customOutDir.split(/[\\/]/).filter(Boolean).pop() || state.customOutDir;
+      el.outDirDisplay.textContent = shortName;
+      el.btnPickOutDir.title = `输出到：${state.customOutDir}`;
       el.btnResetOutDir.classList.remove('hidden');
+      el.inputOutDirModal.value = state.customOutDir;
     } else {
-      el.outDirDisplay.textContent = '默认：原 PDF 同级 <文件名>_md';
-      el.outDirDisplay.title = '默认输出到原 PDF 同级的 <文件名>_md';
+      el.outDirDisplay.textContent = '同级目录';
+      el.btnPickOutDir.title = '默认输出到原 PDF 同级的 <文件名>_md';
       el.btnResetOutDir.classList.add('hidden');
+      el.inputOutDirModal.value = '';
     }
   }
 
@@ -195,16 +204,11 @@
     let skipped = 0;
     for (const rawPath of paths) {
       const info = bridge.inspectPdf(rawPath, state.customOutDir);
-      if (!info) {
-        skipped++;
-        continue;
-      }
+      if (!info) { skipped++; continue; }
       const dup = state.tasks.find(
         (t) => t.pdfPath.toLowerCase() === info.path.toLowerCase() && (t.status === 'pending' || t.status === 'running')
       );
-      if (dup) {
-        continue;
-      }
+      if (dup) continue;
       state.tasks.unshift({
         id: makeTaskId(),
         pdfPath: info.path,
@@ -216,7 +220,7 @@
         outDir: info.outDir,
         outMdPath: info.outMdPath,
         outExistsBefore: info.outExists,
-        status: 'pending', // pending | running | success | error | cancelled
+        status: 'pending',
         stage: 0,
         logs: '',
         stats: null,
@@ -228,8 +232,8 @@
     }
     if (added > 0) {
       renderTasks();
-      showToast(`已添加 ${added} 个 PDF${skipped ? `（忽略 ${skipped} 个非 PDF）` : ''}`);
-      if ((fromTrigger || state.autoStartOnDrop) && state.autoStartOnDrop && !state.isProcessingQueue) {
+      showToast(`已加入 ${added} 份 PDF`);
+      if (fromTrigger && state.autoStartOnDrop && !state.isProcessingQueue) {
         startQueue();
       }
     } else if (skipped > 0) {
@@ -238,32 +242,10 @@
     return added;
   }
 
-  function renderTasks() {
-    const tasks = state.tasks;
-    el.emptyState.classList.toggle('hidden', tasks.length > 0);
-
-    const pendingCount = tasks.filter((t) => t.status === 'pending').length;
-    const runningCount = tasks.filter((t) => t.status === 'running').length;
-    const successCount = tasks.filter((t) => t.status === 'success').length;
-    const doneCount = tasks.filter((t) => ['success', 'error', 'cancelled'].includes(t.status)).length;
-
-    if (tasks.length === 0) {
-      el.queueSummary.textContent = '队列为空';
-    } else {
-      el.queueSummary.textContent = `共 ${tasks.length} 项 · 等待 ${pendingCount} · 进行中 ${runningCount} · 完成 ${successCount}`;
-    }
-
-    el.btnStartAll.disabled = pendingCount === 0 || state.isProcessingQueue;
-    el.btnStopAll.classList.toggle('hidden', !state.isProcessingQueue);
-    el.btnClearDone.disabled = doneCount === 0;
-
-    el.taskList.innerHTML = tasks.map(renderTaskCard).join('');
-  }
-
   function statusLabel(task) {
-    if (task.status === 'pending') return '等待中';
+    if (task.status === 'pending') return '待转换';
     if (task.status === 'running') {
-      const elapsed = task.startedAt ? formatDuration(Date.now() - task.startedAt) : '0秒';
+      const elapsed = task.startedAt ? formatDuration(Date.now() - task.startedAt) : '0s';
       return `转换中 · ${elapsed}`;
     }
     if (task.status === 'success') return `完成 · ${formatDuration(task.durationMs)}`;
@@ -271,85 +253,100 @@
     return '失败';
   }
 
-  function modeBadgeText(mode) {
-    if (mode === 'fast') return 'Fast (PyMuPDF4LLM)';
-    if (mode === 'basic') return 'Basic (MinerU)';
-    return 'Standard (MinerU)';
+  function modeName(mode) {
+    if (mode === 'fast') return 'Fast';
+    if (mode === 'basic') return 'Basic';
+    return 'Standard';
   }
 
   function stageText(stage) {
-    if (stage === 1) return '[1/3] 正在解析 PDF 版面与公式...';
-    if (stage === 2) return '[2/3] 正在提取图片并落盘...';
-    if (stage === 3) return '[3/3] 正在执行质量校验...';
-    return '正在启动引擎...';
+    if (stage === 1) return '1/3 解析版面与数学公式…';
+    if (stage === 2) return '2/3 提取并落盘图片文件…';
+    if (stage === 3) return '3/3 校验输出质量…';
+    return '正在启动转换引擎…';
+  }
+
+  function renderTasks() {
+    const tasks = state.tasks;
+    const hasTasks = tasks.length > 0;
+    el.heroStage.classList.toggle('hidden', hasTasks);
+    el.queueStage.classList.toggle('hidden', !hasTasks);
+    if (!hasTasks) return;
+
+    const pendingCount = tasks.filter((t) => t.status === 'pending').length;
+    const successCount = tasks.filter((t) => t.status === 'success').length;
+    const doneCount = tasks.filter((t) => ['success', 'error', 'cancelled'].includes(t.status)).length;
+
+    el.queueSummary.textContent = `${successCount}/${tasks.length} 完成`;
+    el.btnStartAll.disabled = pendingCount === 0 || state.isProcessingQueue;
+    el.btnStartAll.classList.toggle('hidden', state.isProcessingQueue);
+    el.btnStopAll.classList.toggle('hidden', !state.isProcessingQueue);
+    el.btnClearDone.classList.toggle('hidden', doneCount === 0);
+
+    el.taskList.innerHTML = tasks.map(renderTaskCard).join('');
   }
 
   function renderTaskCard(task) {
-    let middleHtml = '';
+    let bodyHtml = '';
     if (task.status === 'running') {
-      const width = task.stage === 2 ? '72%' : task.stage === 3 ? '92%' : '';
-      middleHtml = `
-        <div class="stage-bar">
-          <span>${escapeHtml(stageText(task.stage))}</span>
+      const w = task.stage === 2 ? '72%' : task.stage === 3 ? '92%' : '';
+      bodyHtml = `
+        <div class="progress-block">
+          <div class="progress-label">${escapeHtml(stageText(task.stage))}</div>
           <div class="progress-track">
-            <div class="progress-fill ${width ? '' : 'indeterminate'}" ${width ? `style="width:${width}"` : ''}></div>
+            <div class="progress-fill ${w ? '' : 'indeterminate'}" ${w ? `style="width:${w}"` : ''}></div>
           </div>
         </div>`;
     } else if (task.status === 'success' && task.stats) {
       const s = task.stats;
-      const eqWarn = task.mode !== 'fast' && s.latexCmd === 0;
-      const b64Bad = s.leftoverBase64 > 0;
-      const imgWarn = s.missingImages > 0;
-      middleHtml = `
-        <div class="stats-row">
-          <span class="stat-chip ${eqWarn ? 'warn' : 'good'}">公式：行间 ${s.displayEq} 段 / 行内 ${s.inlineEq} 处</span>
-          <span class="stat-chip ${imgWarn ? 'warn' : ''}">图片：${s.imagesReferenced} 张${imgWarn ? `（缺失 ${s.missingImages}）` : ''}</span>
-          <span class="stat-chip">表格行：${s.tableLines}</span>
-          <span class="stat-chip ${b64Bad ? 'bad' : 'good'}">Base64 残留：${s.leftoverBase64} ${b64Bad ? '✗' : '✓'}</span>
+      const eqCls = task.mode !== 'fast' && s.latexCmd === 0 ? 'warn' : 'good';
+      const b64Cls = s.leftoverBase64 > 0 ? 'bad' : 'good';
+      bodyHtml = `
+        <div class="metrics-line">
+          <span class="metric-item ${eqCls}">公式 <strong>${s.displayEq}</strong> 段 / <strong>${s.inlineEq}</strong> 行内</span>
+          <span class="metric-item">图片 <strong>${s.imagesReferenced}</strong> 张</span>
+          <span class="metric-item">表格 <strong>${s.tableLines}</strong> 行</span>
+          <span class="metric-item ${b64Cls}">Base64 残留 <strong>${s.leftoverBase64}</strong></span>
         </div>`;
     } else if (task.status === 'error' && task.error) {
-      middleHtml = `<div class="error-text">${escapeHtml(task.error)}</div>`;
+      bodyHtml = `<div class="error-msg">${escapeHtml(task.error)}</div>`;
     }
 
-    const leftBtns = [];
+    const left = [];
     if (task.status === 'success') {
-      leftBtns.push(`<button class="btn btn-secondary btn-xs" data-act="open-dir" data-id="${task.id}">📂 打开目录</button>`);
-      leftBtns.push(`<button class="btn btn-secondary btn-xs" data-act="open-md" data-id="${task.id}">📝 打开 MD</button>`);
-      leftBtns.push(`<button class="btn btn-secondary btn-xs" data-act="copy-md" data-id="${task.id}">📋 复制 MD</button>`);
-      leftBtns.push(`<button class="btn btn-ghost btn-xs" data-act="preview" data-id="${task.id}">👁 预览</button>`);
+      left.push(`<button class="btn btn-subtle btn-xs" data-act="open-dir" data-id="${task.id}">打开目录</button>`);
+      left.push(`<button class="btn btn-subtle btn-xs" data-act="open-md" data-id="${task.id}">打开 MD</button>`);
+      left.push(`<button class="btn btn-subtle btn-xs" data-act="copy-md" data-id="${task.id}">复制全文</button>`);
+      left.push(`<button class="btn btn-ghost btn-xs" data-act="preview" data-id="${task.id}">预览</button>`);
     } else if (task.status === 'pending') {
-      leftBtns.push(`<button class="btn btn-primary btn-xs" data-act="run-one" data-id="${task.id}" ${state.isProcessingQueue ? 'disabled' : ''}>▶ 立即转换</button>`);
+      left.push(`<button class="btn btn-primary btn-xs" data-act="run-one" data-id="${task.id}" ${state.isProcessingQueue ? 'disabled' : ''}>开始</button>`);
     } else if (task.status === 'running') {
-      leftBtns.push(`<button class="btn btn-danger btn-xs" data-act="cancel" data-id="${task.id}">■ 取消</button>`);
+      left.push(`<button class="btn btn-danger btn-xs" data-act="cancel" data-id="${task.id}">取消</button>`);
     } else {
-      leftBtns.push(`<button class="btn btn-secondary btn-xs" data-act="retry" data-id="${task.id}" ${state.isProcessingQueue ? 'disabled' : ''}>↻ 重试</button>`);
+      left.push(`<button class="btn btn-subtle btn-xs" data-act="retry" data-id="${task.id}" ${state.isProcessingQueue ? 'disabled' : ''}>重试</button>`);
     }
 
-    const rightBtns = [];
-    if (task.logs) {
-      rightBtns.push(`<button class="btn btn-ghost btn-xs" data-act="log" data-id="${task.id}">日志</button>`);
-    }
-    if (task.status !== 'running') {
-      rightBtns.push(`<button class="btn btn-ghost btn-xs" data-act="remove" data-id="${task.id}">移除</button>`);
-    }
+    const right = [];
+    if (task.logs) right.push(`<button class="btn btn-ghost btn-xs" data-act="log" data-id="${task.id}">日志</button>`);
+    if (task.status !== 'running') right.push(`<button class="btn btn-ghost btn-xs" data-act="remove" data-id="${task.id}">移除</button>`);
 
     return `
       <div class="task-card ${task.status}" data-id="${task.id}">
-        <div class="task-top">
-          <div class="task-info">
+        <div class="task-head">
+          <div class="task-title-wrap">
             <div class="task-name" title="${escapeHtml(task.pdfPath)}">${escapeHtml(task.name)}</div>
-            <div class="task-meta">
+            <div class="task-sub">
               <span>${formatBytes(task.size)}</span>
-              <span>· ${modeBadgeText(task.mode)}${task.raw ? ' · --raw' : ''}</span>
-              ${task.outExistsBefore && task.status === 'pending' ? '<span>· 已有旧输出（将覆盖）</span>' : ''}
+              <span>· ${modeName(task.mode)}${task.raw ? ' · raw' : ''}</span>
+              ${task.outExistsBefore && task.status === 'pending' ? '<span>· 将覆盖旧输出</span>' : ''}
             </div>
           </div>
-          <span class="status-tag ${task.status}" data-status-id="${task.id}">${statusLabel(task)}</span>
+          <span class="state-badge ${task.status}" data-status-id="${task.id}"><span class="dot"></span><span class="lbl">${statusLabel(task)}</span></span>
         </div>
-        ${middleHtml}
-        <div class="task-actions">
-          <div class="task-actions-left">${leftBtns.join('')}</div>
-          <div class="task-actions-right">${rightBtns.join('')}</div>
+        ${bodyHtml}
+        <div class="task-footer">
+          <div class="task-footer-group">${left.join('')}</div>
+          <div class="task-footer-group">${right.join('')}</div>
         </div>
       </div>`;
   }
@@ -358,13 +355,13 @@
     if (!state.currentTaskId) return;
     const task = state.tasks.find((t) => t.id === state.currentTaskId);
     if (!task || task.status !== 'running') return;
-    const badge = document.querySelector(`[data-status-id="${task.id}"]`);
-    if (badge) badge.textContent = statusLabel(task);
+    const lbl = document.querySelector(`[data-status-id="${task.id}"] .lbl`);
+    if (lbl) lbl.textContent = statusLabel(task);
   }
 
   function openDrawer(taskId, tab) {
     state.drawerTaskId = taskId;
-    state.drawerTab = tab || 'log';
+    state.drawerTab = tab || 'preview';
     el.inspectorDrawer.classList.remove('hidden');
     renderDrawer();
   }
@@ -378,17 +375,17 @@
       return;
     }
     el.drawerTaskTitle.textContent = task.name;
-    el.tabLog.classList.toggle('active', state.drawerTab === 'log');
     el.tabPreview.classList.toggle('active', state.drawerTab === 'preview');
+    el.tabLog.classList.toggle('active', state.drawerTab === 'log');
 
     if (state.drawerTab === 'log') {
-      el.drawerBody.textContent = task.logs || '(暂无日志输出)';
+      el.drawerBody.textContent = task.logs || '暂无运行日志';
       el.drawerBody.scrollTop = el.drawerBody.scrollHeight;
     } else {
       if (task.stats && task.stats.preview) {
-        el.drawerBody.textContent = task.stats.preview + (task.stats.truncated ? '\n\n...（预览仅显示前 4000 字，点击「打开 MD」或「复制 MD」获取全文）' : '');
+        el.drawerBody.textContent = task.stats.preview + (task.stats.truncated ? '\n\n…（仅预览前 4000 字，点击「复制」获取全文）' : '');
       } else {
-        el.drawerBody.textContent = '(转换完成后可在此预览 Markdown 内容)';
+        el.drawerBody.textContent = '转换完成后可在此预览 Markdown 正文';
       }
       el.drawerBody.scrollTop = 0;
     }
@@ -396,7 +393,6 @@
 
   function runSingleTask(task) {
     return new Promise((resolve) => {
-      // Sync latest options if still pending
       task.mode = state.mode;
       task.raw = state.raw;
       task.customOutDir = state.customOutDir;
@@ -410,19 +406,12 @@
       task.durationMs = 0;
       state.currentTaskId = task.id;
       renderTasks();
-      openDrawer(task.id, 'log');
 
       clearInterval(state.timerHandle);
       state.timerHandle = setInterval(updateRunningTimer, 1000);
 
       bridge.startConvert(
-        {
-          taskId: task.id,
-          pdfPath: task.pdfPath,
-          mode: task.mode,
-          raw: task.raw,
-          customOutDir: task.customOutDir,
-        },
+        { taskId: task.id, pdfPath: task.pdfPath, mode: task.mode, raw: task.raw, customOutDir: task.customOutDir },
         (evt) => {
           if (evt.type === 'start') {
             task.outDir = evt.outDir;
@@ -459,7 +448,7 @@
     if (state.isProcessingQueue) return;
     const env = refreshEnv();
     if (!env || !env.ok) {
-      showToast('请先在设置中配置正确的 Python 与 pdf2md.py 路径');
+      showToast('请先配置 Python 转换环境');
       openSettingsModal();
       return;
     }
@@ -478,7 +467,6 @@
         else if (res === 'error') failed++;
       }
     } else {
-      // Process pending tasks in FIFO order (tasks are unshifted, so iterate from end)
       while (state.isProcessingQueue) {
         const next = [...state.tasks].reverse().find((t) => t.status === 'pending');
         if (!next) break;
@@ -493,39 +481,30 @@
     renderTasks();
 
     if (completed > 0 || failed > 0) {
-      const msg = `PDF 转 Markdown 完成：成功 ${completed} 份${failed ? `，失败 ${failed} 份` : ''}`;
+      const msg = `转换完成：成功 ${completed} 份${failed ? `，失败 ${failed} 份` : ''}`;
       showToast(msg);
       if (zt && typeof zt.showNotification === 'function') {
-        try {
-          zt.showNotification(msg);
-        } catch (_) {
-          // ignore
-        }
+        try { zt.showNotification(msg); } catch (_) { /* ignore */ }
       }
     }
   }
 
   function stopQueue() {
     state.isProcessingQueue = false;
-    if (state.currentTaskId && bridge) {
-      bridge.cancelTask(state.currentTaskId);
-    }
-    showToast('已请求停止转换');
+    if (state.currentTaskId && bridge) bridge.cancelTask(state.currentTaskId);
+    showToast('已停止转换');
   }
 
-  async function pickPdfFiles() {
+  function pickPdfFiles() {
     if (zt && typeof zt.showOpenDialog === 'function') {
       const picked = zt.showOpenDialog({
-        title: '选择要转换的 PDF 文件',
+        title: '选择 PDF 文件',
         filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
         properties: ['openFile', 'multiSelections'],
       });
-      if (Array.isArray(picked) && picked.length > 0) {
-        addPdfPaths(picked, false);
-      }
+      if (Array.isArray(picked) && picked.length > 0) addPdfPaths(picked, false);
       return;
     }
-    // Fallback hidden file input when testing outside ZTools
     const inp = document.createElement('input');
     inp.type = 'file';
     inp.accept = '.pdf';
@@ -539,41 +518,21 @@
 
   function pickDirectory(title, onPicked) {
     if (zt && typeof zt.showOpenDialog === 'function') {
-      const picked = zt.showOpenDialog({
-        title: title || '选择输出目录',
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      if (Array.isArray(picked) && picked[0]) {
-        onPicked(picked[0]);
-      }
-    } else {
-      const val = window.prompt(title || '输入目录路径');
-      if (val) onPicked(val.trim());
+      const picked = zt.showOpenDialog({ title, properties: ['openDirectory', 'createDirectory'] });
+      if (Array.isArray(picked) && picked[0]) onPicked(picked[0]);
     }
   }
 
   function pickSingleFile(title, filters, onPicked) {
     if (zt && typeof zt.showOpenDialog === 'function') {
-      const picked = zt.showOpenDialog({
-        title,
-        filters,
-        properties: ['openFile'],
-      });
-      if (Array.isArray(picked) && picked[0]) {
-        onPicked(picked[0]);
-      }
+      const picked = zt.showOpenDialog({ title, filters, properties: ['openFile'] });
+      if (Array.isArray(picked) && picked[0]) onPicked(picked[0]);
     }
   }
 
   function copyText(text) {
-    if (zt && typeof zt.copyText === 'function') {
-      zt.copyText(text);
-      return true;
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text);
-      return true;
-    }
+    if (zt && typeof zt.copyText === 'function') { zt.copyText(text); return true; }
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text); return true; }
     return false;
   }
 
@@ -581,6 +540,9 @@
     const cfg = bridge ? bridge.loadConfig() : {};
     el.inputPythonPath.value = cfg.pythonPath || '';
     el.inputScriptPath.value = cfg.scriptPath || '';
+    el.inputOutDirModal.value = state.customOutDir || '';
+    el.chkRaw.checked = state.raw;
+    el.chkAutoStart.checked = state.autoStartOnDrop;
     refreshEnv(cfg);
     el.settingsModal.classList.remove('hidden');
   }
@@ -589,79 +551,61 @@
     el.settingsModal.classList.add('hidden');
   }
 
-  // Bind UI events
-  el.dropZone.addEventListener('click', (e) => {
-    if (e.target === el.btnPickFiles) return;
-    pickPdfFiles();
-  });
-  el.btnPickFiles.addEventListener('click', pickPdfFiles);
-
-  el.dropZone.addEventListener('dragover', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    el.dropZone.classList.add('dragover');
-  });
-  el.dropZone.addEventListener('dragleave', () => el.dropZone.classList.remove('dragover'));
-  el.dropZone.addEventListener('drop', (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    el.dropZone.classList.remove('dragover');
-    const files = Array.from(e.dataTransfer?.files || []);
-    const paths = files.map((f) => bridge.getDroppedPath(f)).filter(Boolean);
-    addPdfPaths(paths, true);
-  });
-
-  // Also allow dropping anywhere on the window
-  document.addEventListener('dragover', (e) => e.preventDefault());
-  document.addEventListener('drop', (e) => {
-    e.preventDefault();
-    if (el.dropZone.contains(e.target)) return;
-    const files = Array.from(e.dataTransfer?.files || []);
-    const paths = files.map((f) => bridge.getDroppedPath(f)).filter(Boolean);
-    if (paths.length) addPdfPaths(paths, true);
-  });
-
-  el.modePills.addEventListener('click', (e) => {
-    const btn = e.target.closest('.mode-pill');
-    if (!btn) return;
-    state.mode = btn.dataset.mode;
-    // Update pending tasks to match selected mode
-    state.tasks.forEach((t) => {
-      if (t.status === 'pending') t.mode = state.mode;
-    });
+  function setMode(nextMode) {
+    state.mode = nextMode;
+    state.tasks.forEach((t) => { if (t.status === 'pending') t.mode = state.mode; });
     syncOptionsUI();
     persistCurrentOptions();
     renderTasks();
+  }
+
+  // Bindings
+  el.dropZone.addEventListener('click', pickPdfFiles);
+  el.btnAddMore.addEventListener('click', pickPdfFiles);
+
+  let dragCounter = 0;
+  document.addEventListener('dragenter', (e) => {
+    e.preventDefault();
+    dragCounter++;
+    if (state.tasks.length > 0) el.dragOverlay.classList.remove('hidden');
+    else el.dropZone.classList.add('dragover');
+  });
+  document.addEventListener('dragleave', (e) => {
+    e.preventDefault();
+    dragCounter = Math.max(0, dragCounter - 1);
+    if (dragCounter === 0) {
+      el.dragOverlay.classList.add('hidden');
+      el.dropZone.classList.remove('dragover');
+    }
+  });
+  document.addEventListener('dragover', (e) => e.preventDefault());
+  document.addEventListener('drop', (e) => {
+    e.preventDefault();
+    dragCounter = 0;
+    el.dragOverlay.classList.add('hidden');
+    el.dropZone.classList.remove('dragover');
+    const paths = Array.from(e.dataTransfer?.files || []).map((f) => bridge.getDroppedPath(f)).filter(Boolean);
+    if (paths.length) addPdfPaths(paths, true);
   });
 
-  el.chkRaw.addEventListener('change', () => {
-    state.raw = el.chkRaw.checked;
-    state.tasks.forEach((t) => {
-      if (t.status === 'pending') t.raw = state.raw;
+  [el.modePills, el.modePillsCompact].forEach((group) => {
+    group.addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn[data-mode]');
+      if (btn) setMode(btn.dataset.mode);
     });
-    persistCurrentOptions();
-    renderTasks();
-  });
-
-  el.chkAutoStart.addEventListener('change', () => {
-    state.autoStartOnDrop = el.chkAutoStart.checked;
-    persistCurrentOptions();
   });
 
   el.btnPickOutDir.addEventListener('click', () => {
-    pickDirectory('选择 Markdown 输出根目录', (dir) => {
+    pickDirectory('选择 Markdown 输出目录', (dir) => {
       state.customOutDir = dir;
       syncOptionsUI();
       persistCurrentOptions();
-      renderTasks();
     });
   });
-
   el.btnResetOutDir.addEventListener('click', () => {
     state.customOutDir = '';
     syncOptionsUI();
     persistCurrentOptions();
-    renderTasks();
   });
 
   el.btnStartAll.addEventListener('click', () => startQueue());
@@ -675,95 +619,63 @@
     renderTasks();
   });
 
-  // Task actions delegation
   el.taskList.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-act]');
     if (!btn) return;
-    const act = btn.dataset.act;
-    const id = btn.dataset.id;
+    const { act, id } = btn.dataset;
     const task = state.tasks.find((t) => t.id === id);
     if (!task) return;
 
-    if (act === 'run-one') {
-      startQueue(task.id);
-    } else if (act === 'cancel') {
-      bridge.cancelTask(task.id);
-    } else if (act === 'retry') {
-      task.status = 'pending';
-      task.error = '';
-      renderTasks();
-      startQueue(task.id);
-    } else if (act === 'remove') {
+    if (act === 'run-one') startQueue(task.id);
+    else if (act === 'cancel') bridge.cancelTask(task.id);
+    else if (act === 'retry') { task.status = 'pending'; task.error = ''; renderTasks(); startQueue(task.id); }
+    else if (act === 'remove') {
       state.tasks = state.tasks.filter((t) => t.id !== id);
-      if (state.drawerTaskId === id) {
-        el.inspectorDrawer.classList.add('hidden');
-        state.drawerTaskId = null;
-      }
+      if (state.drawerTaskId === id) { el.inspectorDrawer.classList.add('hidden'); state.drawerTaskId = null; }
       renderTasks();
-    } else if (act === 'open-dir') {
-      bridge.revealInFolder(task.outMdPath || task.outDir);
-    } else if (act === 'open-md') {
-      bridge.openPath(task.outMdPath);
-    } else if (act === 'copy-md') {
+    } else if (act === 'open-dir') bridge.revealInFolder(task.outMdPath || task.outDir);
+    else if (act === 'open-md') bridge.openPath(task.outMdPath);
+    else if (act === 'copy-md') {
       const res = bridge.readMarkdown(task.outMdPath);
-      if (res.ok) {
-        copyText(res.content);
-        showToast('已复制完整 Markdown 到剪贴板');
-      } else {
-        showToast(`读取失败：${res.error}`);
-      }
-    } else if (act === 'preview') {
-      openDrawer(task.id, 'preview');
-    } else if (act === 'log') {
-      openDrawer(task.id, 'log');
-    }
+      if (res.ok) { copyText(res.content); showToast('已复制完整 Markdown'); }
+      else showToast(`读取失败：${res.error}`);
+    } else if (act === 'preview') openDrawer(task.id, 'preview');
+    else if (act === 'log') openDrawer(task.id, 'log');
   });
 
-  // Drawer controls
-  el.tabLog.addEventListener('click', () => {
-    state.drawerTab = 'log';
-    renderDrawer();
-  });
-  el.tabPreview.addEventListener('click', () => {
-    state.drawerTab = 'preview';
-    renderDrawer();
-  });
-  el.btnCloseDrawer.addEventListener('click', () => {
-    el.inspectorDrawer.classList.add('hidden');
-    state.drawerTaskId = null;
-  });
+  el.tabPreview.addEventListener('click', () => { state.drawerTab = 'preview'; renderDrawer(); });
+  el.tabLog.addEventListener('click', () => { state.drawerTab = 'log'; renderDrawer(); });
+  el.btnCloseDrawer.addEventListener('click', () => { el.inspectorDrawer.classList.add('hidden'); state.drawerTaskId = null; });
   el.btnCopyDrawer.addEventListener('click', () => {
     const task = state.tasks.find((t) => t.id === state.drawerTaskId);
     if (!task) return;
     if (state.drawerTab === 'preview' && task.outMdPath) {
       const res = bridge.readMarkdown(task.outMdPath);
-      if (res.ok) {
-        copyText(res.content);
-        showToast('已复制完整 Markdown');
-        return;
-      }
+      if (res.ok) { copyText(res.content); showToast('已复制完整 Markdown'); return; }
     }
     copyText(el.drawerBody.textContent || '');
-    showToast('已复制内容');
+    showToast('已复制');
   });
 
-  // Settings modal events
+  // Settings modal
   el.btnSettings.addEventListener('click', openSettingsModal);
   el.envBadge.addEventListener('click', openSettingsModal);
   el.btnCloseSettings.addEventListener('click', closeSettingsModal);
   el.btnCancelSettings.addEventListener('click', closeSettingsModal);
+  el.settingsModal.addEventListener('click', (e) => { if (e.target === el.settingsModal) closeSettingsModal(); });
+
+  el.btnBrowseOutDirModal.addEventListener('click', () => {
+    pickDirectory('选择输出目录', (d) => { el.inputOutDirModal.value = d; });
+  });
+  el.btnResetOutDirModal.addEventListener('click', () => { el.inputOutDirModal.value = ''; });
   el.btnAutoDetect.addEventListener('click', () => {
-    if (!bridge || typeof bridge.autoDetectPython !== 'function') return;
     const res = bridge.autoDetectPython();
     if (res.best) {
       el.inputPythonPath.value = res.best.pythonPath;
-      refreshEnv({
-        pythonPath: res.best.pythonPath,
-        scriptPath: el.inputScriptPath.value.trim(),
-      });
-      showToast(`已探测到：${res.best.pythonPath}`);
+      refreshEnv({ pythonPath: res.best.pythonPath, scriptPath: el.inputScriptPath.value.trim() });
+      showToast('已自动探测到可用 Python 环境');
     } else {
-      showToast('未自动探测到 Python 环境，请手动指定');
+      showToast('未探测到 Python 环境，请手动选择');
     }
   });
   el.btnCopyInstallCmd.addEventListener('click', () => {
@@ -772,9 +684,7 @@
   });
   el.btnBrowsePython.addEventListener('click', () => {
     const info = bridge ? bridge.getPlatformInfo() : { platform: 'win32' };
-    const filters = info.platform === 'win32'
-      ? [{ name: '可执行文件', extensions: ['exe'] }]
-      : [{ name: '所有文件', extensions: ['*'] }];
+    const filters = info.platform === 'win32' ? [{ name: '可执行文件', extensions: ['exe'] }] : [{ name: '所有文件', extensions: ['*'] }];
     pickSingleFile('选择 Python 解释器', filters, (p) => {
       el.inputPythonPath.value = p;
       refreshEnv({ pythonPath: p, scriptPath: el.inputScriptPath.value.trim() });
@@ -787,23 +697,28 @@
     });
   });
   el.btnTestEnv.addEventListener('click', () => {
-    refreshEnv({
-      pythonPath: el.inputPythonPath.value.trim(),
-      scriptPath: el.inputScriptPath.value.trim(),
-    });
+    refreshEnv({ pythonPath: el.inputPythonPath.value.trim(), scriptPath: el.inputScriptPath.value.trim() });
   });
   el.btnSaveSettings.addEventListener('click', () => {
+    state.raw = el.chkRaw.checked;
+    state.autoStartOnDrop = el.chkAutoStart.checked;
+    state.customOutDir = el.inputOutDirModal.value.trim();
+    state.tasks.forEach((t) => { if (t.status === 'pending') t.raw = state.raw; });
     const next = bridge.saveConfig({
       pythonPath: el.inputPythonPath.value.trim(),
       scriptPath: el.inputScriptPath.value.trim(),
+      raw: state.raw,
+      autoStartOnDrop: state.autoStartOnDrop,
+      customOutDir: state.customOutDir,
     });
     state.config = next;
+    syncOptionsUI();
     refreshEnv(next);
+    renderTasks();
     closeSettingsModal();
     showToast('设置已保存');
   });
 
-  // Init
   function init() {
     applyTheme();
     if (bridge) {
@@ -822,28 +737,20 @@
       zt.onPluginEnter((action) => {
         applyTheme();
         if (typeof zt.setExpendHeight === 'function') {
-          try {
-            zt.setExpendHeight(600);
-          } catch (_) {
-            // ignore
-          }
+          try { zt.setExpendHeight(600); } catch (_) { /* ignore */ }
         }
         if (action && action.type === 'files' && Array.isArray(action.payload)) {
           const pdfPaths = action.payload
             .filter((item) => item && item.isFile && typeof item.path === 'string' && /\.pdf$/i.test(item.path))
             .map((item) => item.path);
-          if (pdfPaths.length > 0) {
-            addPdfPaths(pdfPaths, true);
-          }
+          if (pdfPaths.length > 0) addPdfPaths(pdfPaths, true);
         }
       });
     }
 
     if (zt && typeof zt.onPluginOut === 'function') {
       zt.onPluginOut((processExit) => {
-        if (processExit && bridge) {
-          bridge.cancelAllTasks();
-        }
+        if (processExit && bridge) bridge.cancelAllTasks();
       });
     }
   }
