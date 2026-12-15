@@ -1,0 +1,21 @@
+{
+  "name": "ztools-keepass",
+  "title": "KeePass 密码管理",
+  "description": "完整移植 KeeWeb 到 ZTools，兼容 KeePass KDBX 格式，支持本地/远程数据库（WebDAV/Dropbox/GDrive/OneDrive）、分组、标签、附件、TOTP、自动填充、快捷键、主题",
+  "version": "1.2.1",
+  "author": "criss",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "keepass",
+      "explain": "KeePass 密码管理",
+      "cmds": [
+        "keepass",
+        "密码管理",
+        "KeePass"
+      ]
+    }
+  ]
+}
