@@ -3,6 +3,9 @@
 // 因此开发模式需要用插件安装目录（dist）的 file:// 基址拼出 mini.html。
 
 const MINI_PAGE = 'mini.html'
+// Electron 置顶层级：screen-saver 是最高层，可盖过全屏窗口和其他置顶窗口；
+// 仅传 true 时默认 floating 层级，会被全屏应用或更高层级的窗口盖住。
+const TOPMOST_LEVEL = 'screen-saver'
 const DEFAULT_SIZE = { width: 330, height: 440 }
 const MIN_SIZE = { width: 260, height: 240 }
 const MAX_SIZE = { width: 560, height: 820 }
@@ -70,6 +73,37 @@ function isErrorResult(result) {
 }
 
 /**
+ * 把窗口提升到 Electron 最高置顶层级。
+ * 宿主白名单方法可能是同步方法，也可能是返回 Promise 的异步方法；
+ * 老版本宿主可能不接受 level 参数，因此同步抛错或异步失败时回退到仅传 true。
+ * @param {object} win 窗口对象。
+ * @returns {boolean} 是否已发起置顶设置。
+ */
+function applyTopmost(win) {
+  if (!win || typeof win.setAlwaysOnTop !== 'function') return false
+
+  const fallback = () => {
+    try {
+      win.setAlwaysOnTop(true)
+      return true
+    } catch (error) {
+      console.error('设置浮窗置顶失败:', error)
+      return false
+    }
+  }
+
+  try {
+    const result = win.setAlwaysOnTop(true, TOPMOST_LEVEL)
+    if (result && typeof result.then === 'function' && typeof result.catch === 'function') {
+      result.catch(() => fallback())
+    }
+    return true
+  } catch (error) {
+    return fallback()
+  }
+}
+
+/**
  * 创建浮窗控制器。
  * @param {object} deps 依赖。
  * @param {object} deps.ztools 宿主 API。
@@ -106,6 +140,8 @@ function createMiniWindowController({ ztools, dirUrl, createWindow } = {}) {
 
   function open() {
     if (isAlive(win)) {
+      // 复用浮窗时重新提升层级，避免被其他窗口压到下面后仍停留在低层级。
+      applyTopmost(win)
       win.show?.()
       win.focus?.()
       return win
@@ -140,7 +176,7 @@ function createMiniWindowController({ ztools, dirUrl, createWindow } = {}) {
 
     win = result
     try {
-      win.setAlwaysOnTop?.(true)
+      applyTopmost(win)
       win.show?.()
       win.focus?.()
     } catch (error) {
@@ -178,6 +214,8 @@ module.exports = {
   normalizeSize,
   isAlive,
   isErrorResult,
+  applyTopmost,
+  TOPMOST_LEVEL,
   DEFAULT_SIZE,
   MIN_SIZE,
   MAX_SIZE,

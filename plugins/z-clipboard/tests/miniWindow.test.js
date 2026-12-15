@@ -9,7 +9,9 @@ const {
   resolvePosition,
   normalizeSize,
   isAlive,
-  isErrorResult
+  isErrorResult,
+  applyTopmost,
+  TOPMOST_LEVEL
 } = require('../src-ztools/preload/mini-window.js')
 
 test('resolves mini page url from plugin dist base', () => {
@@ -43,10 +45,11 @@ test('detects destroyed or error window results', () => {
 
 test('opens an always-on-top frameless window with expected options', () => {
   let captured = null
+  const topCalls = []
   const fakeWin = {
     id: 7,
     isDestroyed: () => false,
-    setAlwaysOnTop(value) { this.top = value },
+    setAlwaysOnTop(value, level) { topCalls.push({ value, level }) },
     show() { this.shown = true },
     focus() { this.focused = true }
   }
@@ -70,17 +73,20 @@ test('opens an always-on-top frameless window with expected options', () => {
   assert.equal(captured.options.alwaysOnTop, true)
   assert.equal(captured.options.frame, false)
   assert.equal(captured.options.skipTaskbar, true)
-  assert.equal(win.top, true)
+  assert.deepEqual(topCalls, [{ value: true, level: TOPMOST_LEVEL }])
+  assert.equal(TOPMOST_LEVEL, 'screen-saver')
   assert.equal(win.shown, true)
   assert.equal(win.focused, true)
 })
 
 test('reuses a live window and recreates a destroyed one', () => {
   let destroyed = false
+  const firstTopCalls = []
   const firstWin = {
     id: 8,
     isDestroyed() { return destroyed },
-    show() {}, focus() {}, setAlwaysOnTop() {}
+    show() {}, focus() {},
+    setAlwaysOnTop(value, level) { firstTopCalls.push({ value, level }) }
   }
   const secondWin = {
     id: 9,
@@ -95,8 +101,12 @@ test('reuses a live window and recreates a destroyed one', () => {
   })
 
   controller.open()
+  assert.deepEqual(firstTopCalls, [{ value: true, level: TOPMOST_LEVEL }])
   controller.open()
   assert.equal(created, 1)
+  // 复用时重新提升层级，确保浮窗始终处于最顶层
+  assert.equal(firstTopCalls.length, 2)
+  assert.deepEqual(firstTopCalls[1], { value: true, level: TOPMOST_LEVEL })
   destroyed = true
   controller.open()
   assert.equal(created, 2)
@@ -109,4 +119,38 @@ test('throws when host returns an error result', () => {
     createWindow: () => new Error('unsupported')
   })
   assert.throws(() => controller.open(), /unsupported/)
+})
+
+test('applyTopmost falls back to plain true when level argument throws', () => {
+  const calls = []
+  const win = {
+    setAlwaysOnTop(value, level) {
+      calls.push({ value, level })
+      if (level !== undefined) throw new TypeError('level not supported')
+    }
+  }
+  assert.equal(applyTopmost(win), true)
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0], { value: true, level: TOPMOST_LEVEL })
+  assert.deepEqual(calls[1], { value: true, level: undefined })
+})
+
+test('applyTopmost falls back on rejected async setAlwaysOnTop', async () => {
+  const calls = []
+  const win = {
+    setAlwaysOnTop(value, level) {
+      calls.push({ value, level })
+      return level !== undefined ? Promise.reject(new Error('async level error')) : Promise.resolve(true)
+    }
+  }
+  assert.equal(applyTopmost(win), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(calls.length, 2)
+  assert.deepEqual(calls[0], { value: true, level: TOPMOST_LEVEL })
+  assert.deepEqual(calls[1], { value: true, level: undefined })
+})
+
+test('applyTopmost tolerates missing setAlwaysOnTop method', () => {
+  assert.equal(applyTopmost(null), false)
+  assert.equal(applyTopmost({}), false)
 })

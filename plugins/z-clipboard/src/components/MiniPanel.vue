@@ -1,24 +1,55 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { filterMiniItems, MINI_PAGE_SIZE, toMiniItem } from '@/utils/miniFormat'
+import { QUICK_INFO_STORAGE_KEY, QUICK_WEBSITE_STORAGE_KEY } from '@/constants'
+import {
+  buildMiniCollectionPayload,
+  filterMiniItems,
+  MINI_PAGE_SIZE,
+  MINI_QUICK_INFO_TAB,
+  MINI_QUICK_WEBSITE_TAB,
+  toMiniCollectionItem,
+  toMiniItem
+} from '@/utils/miniFormat'
 
-const items = ref([])
+const historyItems = ref([])
+const quickInfos = ref([])
+const quickWebsites = ref([])
 const keyword = ref('')
-const activeType = ref('all')
+const activeTab = ref('all')
 const loading = ref(false)
 const statusText = ref('')
 let statusTimer = null
 let listenerBound = false
 
-const visibleItems = computed(() =>
-  filterMiniItems(items.value, keyword.value, activeType.value)
+const isCollectionTab = computed(() =>
+  activeTab.value === MINI_QUICK_INFO_TAB || activeTab.value === MINI_QUICK_WEBSITE_TAB
 )
 
-const types = [
+const visibleItems = computed(() => {
+  if (activeTab.value === MINI_QUICK_INFO_TAB) {
+    return filterMiniItems(
+      quickInfos.value.map(item => toMiniCollectionItem(item, 'info')).filter(Boolean),
+      keyword.value,
+      'all'
+    )
+  }
+  if (activeTab.value === MINI_QUICK_WEBSITE_TAB) {
+    return filterMiniItems(
+      quickWebsites.value.map(item => toMiniCollectionItem(item, 'website')).filter(Boolean),
+      keyword.value,
+      'all'
+    )
+  }
+  return filterMiniItems(historyItems.value, keyword.value, activeTab.value)
+})
+
+const tabs = [
   { key: 'all', label: '全部' },
   { key: 'text', label: '文本' },
   { key: 'image', label: '图片' },
-  { key: 'file', label: '文件' }
+  { key: 'file', label: '文件' },
+  { key: MINI_QUICK_INFO_TAB, label: '常用信息' },
+  { key: MINI_QUICK_WEBSITE_TAB, label: '常用网站' }
 ]
 
 const flash = (message) => {
@@ -31,34 +62,65 @@ const fetchItems = async () => {
   loading.value = true
   try {
     const result = await window.ztools.clipboard.getHistory(1, MINI_PAGE_SIZE)
-    items.value = (result.items || []).map(toMiniItem).filter(Boolean)
+    historyItems.value = (result.items || []).map(toMiniItem).filter(Boolean)
   } catch (error) {
     console.error('浮窗读取剪贴板历史失败:', error)
-    items.value = []
+    historyItems.value = []
   } finally {
     loading.value = false
   }
 }
 
-const chooseItem = async (item) => {
+/**
+ * 读取常用栏目。浮窗是独立窗口，需自行从插件数据库加载，
+ * 与主界面共享同一份 localStorage 数据。
+ */
+const fetchCollections = async () => {
   try {
-    await window.ztools.clipboard.write(item.id, true)
-    flash('已复制并粘贴')
+    const [infoData, websiteData] = await Promise.all([
+      window.ztools.db.promises.get(QUICK_INFO_STORAGE_KEY),
+      window.ztools.db.promises.get(QUICK_WEBSITE_STORAGE_KEY)
+    ])
+    quickInfos.value = Array.isArray(infoData?.items) ? infoData.items : []
+    quickWebsites.value = Array.isArray(websiteData?.items) ? websiteData.items : []
+  } catch (error) {
+    console.error('浮窗读取常用栏目失败:', error)
+    quickInfos.value = []
+    quickWebsites.value = []
+  }
+}
+
+const refreshAll = async () => {
+  await Promise.all([fetchItems(), fetchCollections()])
+}
+
+/**
+ * 统一写入剪贴板：历史条目按 id 写入，常用条目按内容写入。
+ * @param {Object} item 展示条目。
+ * @param {boolean} shouldPaste 是否粘贴。
+ * @param {string} successText 成功提示。
+ */
+const writeItem = async (item, shouldPaste, successText) => {
+  try {
+    if (item.kind) {
+      const payload = buildMiniCollectionPayload(item)
+      if (!payload) {
+        flash('复制失败：内容为空')
+        return
+      }
+      await window.ztools.clipboard.writeContent(payload, shouldPaste)
+    } else {
+      await window.ztools.clipboard.write(item.id, shouldPaste)
+    }
+    flash(successText)
   } catch (error) {
     console.error('浮窗复制失败:', error)
     flash('复制失败')
   }
 }
 
-const copyOnly = async (item) => {
-  try {
-    await window.ztools.clipboard.write(item.id, false)
-    flash('仅复制到剪贴板')
-  } catch (error) {
-    console.error('浮窗复制失败:', error)
-    flash('复制失败')
-  }
-}
+const chooseItem = (item) => writeItem(item, true, '已复制并粘贴')
+const copyOnly = (item) => writeItem(item, false, '仅复制到剪贴板')
 
 const closeWindow = () => {
   try {
@@ -73,9 +135,15 @@ const handleKeydown = (event) => {
   if (event.key === 'Escape') closeWindow()
 }
 
+// 主界面可能修改常用栏目，浮窗重新获得焦点时同步最新数据。
+const handleFocus = () => {
+  fetchCollections()
+}
+
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown)
-  await fetchItems()
+  window.addEventListener('focus', handleFocus)
+  await refreshAll()
   try {
     window.ztools.clipboard.onChange(() => fetchItems())
     listenerBound = true
@@ -86,6 +154,7 @@ onMounted(async () => {
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('focus', handleFocus)
   if (statusTimer) clearTimeout(statusTimer)
 })
 </script>
@@ -99,7 +168,7 @@ onUnmounted(() => {
         <span class="mini-badge">置顶</span>
       </div>
       <div class="mini-head-actions">
-        <button type="button" class="mini-icon-btn" title="刷新" @click="fetchItems">
+        <button type="button" class="mini-icon-btn" title="刷新" @click="refreshAll">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6" />
           </svg>
@@ -121,29 +190,35 @@ onUnmounted(() => {
 
     <div class="mini-types">
       <button
-        v-for="type in types"
-        :key="type.key"
+        v-for="tab in tabs"
+        :key="tab.key"
         type="button"
-        :class="['mini-type', { active: activeType === type.key }]"
-        @click="activeType = type.key"
-      >{{ type.label }}</button>
+        :class="['mini-type', { active: activeTab === tab.key }]"
+        @click="activeTab = tab.key"
+      >{{ tab.label }}</button>
     </div>
 
     <div class="mini-list">
-      <div v-if="loading && items.length === 0" class="mini-empty">加载中...</div>
+      <div v-if="loading && visibleItems.length === 0" class="mini-empty">加载中...</div>
       <div v-else-if="visibleItems.length === 0" class="mini-empty">
-        {{ items.length === 0 ? '暂无剪贴板记录' : '没有匹配的内容' }}
+        {{ isCollectionTab ? '暂无常用条目，请到主界面添加' : '暂无剪贴板记录' }}
       </div>
       <div
         v-for="item in visibleItems"
         :key="item.id"
         class="mini-item"
-        :class="`mini-item--${item.type}`"
-        :title="item.label"
+        :class="[`mini-item--${item.type}`, { 'mini-item--collection': !!item.kind }]"
+        :title="item.kind === 'website' ? item.sub : item.label"
         @click="chooseItem(item)"
       >
         <span class="mini-item-dot" />
-        <span class="mini-item-text">{{ item.label }}</span>
+        <span class="mini-item-body">
+          <span class="mini-item-text">{{ item.label }}</span>
+          <span v-if="item.kind && item.sub && item.sub !== item.label" class="mini-item-sub">{{ item.sub }}</span>
+          <span v-if="item.tags && item.tags.length" class="mini-item-tags">
+            <span v-for="tag in item.tags" :key="tag" class="mini-item-tag">{{ tag }}</span>
+          </span>
+        </span>
         <button type="button" class="mini-copy-only" title="仅复制" @click.stop="copyOnly(item)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="8" y="8" width="12" height="12" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" />
@@ -362,13 +437,49 @@ onUnmounted(() => {
   background: #fdd663;
 }
 
-.mini-item-text {
+.mini-item--collection .mini-item-dot {
+  background: #c4b5ff;
+}
+
+.mini-item-body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.mini-item-text {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: rgba(255, 255, 255, 0.9);
+}
+
+.mini-item-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 10px;
+}
+
+.mini-item-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.mini-item-tag {
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(124, 77, 255, 0.22);
+  color: #c4b5ff;
+  font-size: 9px;
+  line-height: 14px;
 }
 
 .mini-copy-only {
