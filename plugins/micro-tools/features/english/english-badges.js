@@ -76,20 +76,20 @@ function merge(a,b){
 module.exports=function createBadges({storage,courses,progress,activity,now=()=>new Date()}){
  function read(){const raw=storage.getItem(KEY);return raw==null?empty():clone(validate(raw))}
  function put(x){validate(x);const result=storage.setItem(KEY,x);if(result===false||result?.error)throw Error('成就徽章保存失败')}
- function entries(){return courses().map(c=>({...c,parts:(c.parts||[c]).map(p=>({...p,progress:progress(p.id)}))}))}
+ function entries(){return courses().map(c=>({...c,parts:(c.parts||[c]).map(p=>({id:p.id,title:p.title,domain:p.domain,count:p.count??p.sentences.length,progress:progress(p.id)}))}))}
  function observe(x,all,today,at){
   for(const c of all)for(const part of c.parts)for(const [i,r]of Object.entries(part.progress.results||{})){
-   if(Number(i)>=part.sentences.length)continue;const k=part.id+':'+i;
+   if(Number(i)>=part.count)continue;const k=part.id+':'+i;
    if(!x.rows[k]){const ms=Object.values(r.modes||{}),graded=GRADED.map(m=>r.modes?.[m]).filter(Boolean);x.rows[k]={errors:ms.reduce((n,m)=>n+(m.errors||0),0),modes:{},completed:ms.some(m=>m.complete),unknownFirst:graded.some(m=>m.attempts||m.complete),corrected:graded.some(m=>m.complete&&m.errors>0),rhino:graded.some(m=>m.complete&&m.errors>=3&&!m.helped),favorite:!!r.favorite};if(graded.reduce((n,m)=>n+(m.attempts||0),0)===1&&graded.every(m=>!m.errors&&!m.helped)&&graded.some(m=>m.complete))x.rows[k].first={correct:true,helped:false};if(r.favorite)x.rows[k].favoriteDay=today;if(x.rows[k].errors)x.rows[k].errorDay=today;
     for(const [m,v]of Object.entries(r.modes||{}))if(MODES.includes(m)&&v.complete&&validTime(v.completedAt))x.rows[k].modes[m]=v.completedAt;
    }
   }
-  for(const c of all){const rows=c.parts.flatMap(p=>p.sentences.map((_,i)=>({k:p.id+':'+i,r:p.progress.results?.[i]})));if(rows.length&&rows.every(({k,r})=>x.rows[k]?.modes.dictation||r?.modes?.dictation?.complete)&&!x.courses[c.id]){const times=rows.map(({k,r})=>x.rows[k]?.modes.dictation||r?.modes?.dictation?.completedAt);x.courses[c.id]={dictatedAt:times.every(validTime)?times.sort().at(-1):at}}}
+  for(const c of all){if(x.courses[c.id])continue;let total=0,complete=true,validTimes=true,last='';for(const p of c.parts)for(let i=0;i<p.count;i++){total++;const k=p.id+':'+i,r=p.progress.results?.[i],time=x.rows[k]?.modes.dictation||r?.modes?.dictation?.completedAt;if(!x.rows[k]?.modes.dictation&&!r?.modes?.dictation?.complete){complete=false;break}if(!validTime(time))validTimes=false;else if(time>last)last=time}if(total&&complete)x.courses[c.id]={dictatedAt:validTimes?last:at}}
  }
  function metrics(x,all,act,today){
   const completed=new Set(),notes=new Set(),domains=new Map();let finished=0,custom=0,crab=0;const contexts={};
   for(const c of all){let count=0,total=0,after=0;const gate=x.courses[c.id]?.dictatedAt;
-   for(const part of c.parts){const saved=part.progress;for(let i=0;i<part.sentences.length;i++){
+   for(const part of c.parts){const saved=part.progress;for(let i=0;i<part.count;i++){
     total++;const k=part.id+':'+i,r=saved.results?.[i],row=x.rows[k],done=Object.values(r?.modes||{}).some(m=>m.complete)||Object.keys(row?.modes||{}).length>0||row?.completed;
     if(done){completed.add(k);count++;const domain=part.domain||c.domain||'other';if(domain!=='other'){const set=domains.get(domain)||new Set();set.add(k);domains.set(domain,set)}}
     if(r?.notes?.trim())notes.add(k);if(gate&&row?.modes.typing&&Date.parse(row.modes.typing)>Date.parse(gate))after++;
@@ -115,7 +115,7 @@ module.exports=function createBadges({storage,courses,progress,activity,now=()=>
   observe(x,all,today,at);
   if(action==='event'){
    const e=input,part=all.flatMap(c=>c.parts).find(p=>p.id===e.courseId);
-   if(!part||!Number.isInteger(e.index)||e.index<0||e.index>=part.sentences.length||!['attempt','complete','favorite','recording','playback'].includes(e.type)||typeof e.id!=='string'||!/^[\w-]{1,100}$/.test(e.id))throw Error('成就学习事件无效');
+   if(!part||!Number.isInteger(e.index)||e.index<0||e.index>=part.count||!['attempt','complete','favorite','recording','playback'].includes(e.type)||typeof e.id!=='string'||!/^[\w-]{1,100}$/.test(e.id))throw Error('成就学习事件无效');
    if(['attempt','complete'].includes(e.type)&&(!MODES.includes(e.mode)||typeof e.practiceId!=='string'||!/^[\w-]{1,100}$/.test(e.practiceId)||typeof e.helped!=='boolean'))throw Error('成就练习事件无效');
    if(e.type==='attempt'&&(!GRADED.includes(e.mode)||typeof e.correct!=='boolean')||e.type==='favorite'&&typeof e.value!=='boolean'||['recording','playback'].includes(e.type)&&(typeof e.recordingId!=='string'||!/^[\w-]{1,100}$/.test(e.recordingId)))throw Error('成就学习事件无效');
    if(!x.recent.includes(e.id)){
@@ -125,7 +125,8 @@ module.exports=function createBadges({storage,courses,progress,activity,now=()=>
      r.practice.attempts++;r.practice.helped||=e.helped;r.practice.correct=e.correct;if(e.correct)x.failureRun=[];
      if(!r.first&&!r.unknownFirst){r.first={correct:e.correct,helped:e.helped};if(e.correct)x.failureRun=[];else{x.failureRun.push(k);if(x.failureRun.length===5){x.pigGroups.push([...x.failureRun]);x.failureRun=[]}}}
      if(!e.correct){r.errors++;r.errorDay||=today}
-    }else if(e.type==='complete'){
+    }
+    if(e.type==='complete'||(e.type==='attempt'&&e.correct&&e.complete===true)){
      // Graded completions require an actual correct submission in the same practice.
      const graded=GRADED.includes(e.mode),valid=!graded||r.practice?.id===e.practiceId&&r.practice.correct;
      if(valid){

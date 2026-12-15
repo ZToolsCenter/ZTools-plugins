@@ -22,17 +22,45 @@ module.exports=function createEnglishService(storage,options={}){
  const wordbooks=require('./english-wordbooks')(storage,vocabulary,catalog);
  const communityURL='https://asa-english-community.netlify.app/';
  const communityCatalog=createCatalog({storage:{getItem:k=>storage.getItem('community:'+k),setItem:(k,v)=>storage.setItem('community:'+k,v)},request:options.catalogRequest});
- communityCatalog.settings({url:communityURL+'catalog.json'});
+ if(communityCatalog.settings().url!==communityURL+'catalog.json')communityCatalog.settings({url:communityURL+'catalog.json'});
  const community=require('./english-community-service')({storage,request:options.communityRequest||options.catalogRequest});
- const activity=require('./english-activity')({directory:options.activityDirectory,storage:options.activityStorage,baseline:()=>[...seeds,...read()].reduce((n,c)=>n+(Number(storage.getItem('english-progress:'+c.id)?.seconds)||0),0),learned:()=>{
-  const sentences=[],words=[];for(const c of [...seeds,...read()])for(const [index,result]of Object.entries(storage.getItem('english-progress:'+c.id)?.results||{}))if(Object.values(result.modes||{}).some(m=>m.complete))sentences.push(c.id+':'+index);
-  for(const b of wordbooks('list',{includeTrashed:true})){const complete=new Set(b.progress.completed||[]);for(const w of wordbooks('get',{id:b.id}).words)if(complete.has(w.id))words.push(w.term)}return {sentences,words};
+ // Only the desktop statistics worker keeps a projection for the open practice session.
+ // Full summaries outside practice read current storage, including restored and synced data.
+ let studySession;
+ function setStudySession(active){studySession=active?{progress:new Map()}:null}
+ function studyCourses(){
+  if(studySession?.courses)return studySession.courses;
+  const part=c=>({id:c.id,title:c.title,domain:c.domain,library:c.library,count:c.sentences.length});
+  const courses=[{id:'english-collection-builtin',title:'科研英语 · 基础表达',builtin:true,parts:seeds.map(part)},...readOnly().map(c=>part(view(c)))];
+  if(studySession)studySession.courses=courses;
+  return courses;
+ }
+ function studyProgress(id){
+  if(studySession?.progress.has(id))return studySession.progress.get(id);
+  const value=C.progress(storage.getItem('english-progress:'+id)||{});
+  if(studySession){
+   for(const row of Object.values(value.results)){
+    row.notes=row.notes.trim()?'1':'';
+    for(const mode of Object.values(row.modes))delete mode.draft;
+   }
+   studySession.progress.set(id,value);
+  }
+  return value;
+ }
+ const studyParts=()=>studyCourses().flatMap(c=>c.parts||[c]);
+ const activityProgress=id=>studySession?studyProgress(id):(storage.getItem('english-progress:'+id)||{});
+ const activity=require('./english-activity')({directory:options.activityDirectory,storage:options.activityStorage,baseline:()=>studyParts().reduce((n,c)=>n+(Number(activityProgress(c.id).seconds)||0),0),learned:()=>{
+  const sentences=[];
+  for(const c of studyParts())for(const [index,result]of Object.entries(activityProgress(c.id).results||{}))if(Object.values(result.modes||{}).some(m=>m.complete))sentences.push(c.id+':'+index);
+  const words=studySession?(studySession.words??=wordbooks('learned')):wordbooks('learned');
+  return {sentences,words};
  }});
- const achievements=require('./english-badges')({storage,courses:()=>[{id:'english-collection-builtin',title:'科研英语 · 基础表达',builtin:true,parts:seeds},...read().map(view)],progress:id=>C.progress(storage.getItem('english-progress:'+id)||{}),activity,now:options.now});
+ const achievements=require('./english-badges')({storage,courses:studyCourses,progress:studyProgress,activity,now:options.now});
  const courseBadges=()=>achievements().earned;
  const prepared=options.audio||require('./english-prepared-audio')();
  const hidden=()=>storage.getItem('english-trash-v1')||{};
- function read(){const saved=storage.getItem(STORE);if(saved==null)return [];if(!Array.isArray(saved))throw Error('题库存储格式异常，请先备份本地数据');return clone(saved)}
+ function readOnly(){const saved=storage.getItem(STORE);if(saved==null)return [];if(!Array.isArray(saved))throw Error('题库存储格式异常，请先备份本地数据');return saved}
+ function read(){return clone(readOnly())}
  // Existing material IDs stay pinned; new materials use their normalized-content hash.
  function provenance(raw,id){
   if(!raw||raw.lessonId!==id||!['remote','sample'].includes(raw.origin)||typeof raw.id!=='string'||!new RegExp('^'+raw.origin+':[A-Za-z0-9_-]{1,100}$').test(raw.id))return null;
@@ -48,8 +76,13 @@ module.exports=function createEnglishService(storage,options={}){
   const fromCatalog=record.customCopy?null:provenance(record.catalog,record.id)||officialProvenance(record.id);
   return {...record,builtin:false,library:fromCatalog?'builtin':'custom',downloaded:!!fromCatalog,...(fromCatalog?{catalog:fromCatalog}:{catalog:null})};
  }
- function list(){return [...seeds,...read().filter(x=>!hidden()[x.id])].map(view).map(x=>({id:x.id,title:x.title,domain:x.domain,description:x.description,level:x.level,...(x.tags?.length?{tags:x.tags}:{}),count:x.sentences.length,builtin:x.builtin===true,library:x.library,downloaded:x.downloaded,catalog:x.catalog||null,createdAt:x.createdAt,updatedAt:x.updatedAt,revision:x.revision||null,source:x.source}))}
- function get(id){const item=[...seeds,...read()].find(x=>x.id===id);if(!item)throw Error('找不到课程，请刷新题库');return clone(view(item))}
+ function list(){const trash=hidden();return clone([...seeds,...readOnly().filter(x=>!trash[x.id])].map(view).map(x=>({id:x.id,title:x.title,domain:x.domain,description:x.description,level:x.level,...(x.tags?.length?{tags:x.tags}:{}),count:x.sentences.length,builtin:x.builtin===true,library:x.library,downloaded:x.downloaded,catalog:x.catalog||null,createdAt:x.createdAt,updatedAt:x.updatedAt,revision:x.revision||null,source:x.source})))}
+ function get(id){const item=seeds.find(x=>x.id===id)||readOnly().find(x=>x.id===id);if(!item)throw Error('找不到课程，请刷新题库');return clone(view(item))}
+ function getMany(ids){
+  if(!ids.length)return [];
+  const records=new Map([...seeds,...readOnly()].map(c=>[c.id,c]));
+  return ids.map(id=>{const c=records.get(id);if(!c)throw Error('找不到课程，请刷新题库');return clone(view(c))});
+ }
  function save(raw,forceCustom=false){
   const lesson=C.clean(raw),builtin=seeds.find(s=>JSON.stringify(C.exportCourse(s))===JSON.stringify(C.exportCourse(lesson))||starterRevisions[lessonId(lesson)]===s.id);
   if(builtin&&!forceCustom)return {id:builtin.id,existing:true,lesson:clone(view(builtin))};
@@ -130,8 +163,8 @@ module.exports=function createEnglishService(storage,options={}){
  }
  async function communityList(input){const result=await community.list(input),installed=storage.getItem('english-community-installed-v1')||{},courses=list(),books=wordbooks();return {...result,packs:result.packs.map(p=>{const saved=installed[p.id+':'+p.sha256],valid=saved&&(saved.type==='wordbook'?books:courses).some(x=>x.id===saved.id);return {...p,installed:!!valid,installedId:valid?saved.id:null}})}}
  async function communityDownload(input){const data=await community.get(input),result=communityImport(data),installed=storage.getItem('english-community-installed-v1')||{};installed[data.manifest.id+':'+data.manifest.sha256]={type:result.type,id:result.id};storage.setItem('english-community-installed-v1',installed);let stats=null;try{stats=await community.recordDownload(data.manifest.id)}catch{}return {...result,stats}}
- const fullBackup=require('./english-backup')(storage,{activity,lessonIds:()=>[...seeds,...read()].map(c=>c.id),wordbookIds:()=>wordbooks('list',{includeTrashed:true}).map(b=>b.id)});
- return {materialAppearance,achievements,courseBadges,exportFullBackup:fullBackup.export,restoreFullBackup:fullBackup.restore,wordbooks,communityImport,communityList,communityGet:community.get,communityDownload,communityCatalog:()=>communityCatalog.list({refresh:true}),communityCatalogDownload:async input=>{const data=await communityCatalog.download(input);return save({...data.lesson,catalog:data.catalog})},activity,dictionary,list,get,save,edit,trash,purge,trashList:()=>read().filter(x=>hidden()[x.id]).map(x=>({id:x.id,title:x.title,revision:x.revision||null,supersededBy:x.supersededBy||null})),vocabulary,prepare,validateSession,tools,
+ const fullBackup=require('./english-backup')(storage,{activity,lessonIds:()=>[...seeds,...readOnly()].map(c=>c.id),wordbookIds:()=>wordbooks('list',{includeTrashed:true}).map(b=>b.id)});
+ return {...(options.desktopStudy?{setStudySession}:{}),materialAppearance,achievements,courseBadges,exportFullBackup:fullBackup.export,restoreFullBackup:fullBackup.restore,wordbooks,communityImport,communityList,communityGet:community.get,communityDownload,communityCatalog:()=>communityCatalog.list({refresh:true}),communityCatalogDownload:async input=>{const data=await communityCatalog.download(input);return save({...data.lesson,catalog:data.catalog})},activity,dictionary,list,get,getMany,save,edit,trash,purge,trashList:()=>read().filter(x=>hidden()[x.id]).map(x=>({id:x.id,title:x.title,revision:x.revision||null,supersededBy:x.supersededBy||null})),vocabulary,prepare,validateSession,tools,
  preparedAudio:prepared.get,preparedAudioAvailable:prepared.available,importURL:catalog.importURL,
  readLessonFile(value){
   if(typeof value!=='string'||value.length>4096)throw Error('请输入本机 JSON 文件地址');
@@ -143,7 +176,15 @@ module.exports=function createEnglishService(storage,options={}){
  translationProviders:()=>clone(translation.providers),translationConfig:translation.config,translate:translation.translate,pronounce:translation.pronounce,
  catalogSettings:catalog.settings,catalogList,catalogDownload:async input=>{const downloaded=await catalog.download(input);if(downloaded.audio)await prepared.install(downloaded.audio,downloaded.lesson.sentences);const result=save({...downloaded.lesson,catalog:downloaded.catalog});if(hidden()[result.id])trash(result.id,true);return result},
   progress(id){return C.progress(storage.getItem('english-progress:'+id)||{})},
-  saveProgress(id,value){if(typeof id!=='string'||!/^english-[a-z0-9-]+$/.test(id)||!value||typeof value!=='object'||JSON.stringify(value).length>1000000)throw Error('学习记录格式无效');storage.setItem('english-progress:'+id,C.progress(value))},
+  saveProgress(id,value,patch=false){
+   if(typeof id!=='string'||!/^english-[a-z0-9-]+$/.test(id))throw Error('学习记录格式无效');
+   const key='english-progress:'+id;
+   const update=C.progress(value),previous=patch&&storage.getItem(key);
+   // Keep unrelated rows, including edits committed since the course opened.
+   const next=previous?C.progress({...update,seconds:Math.max(Number(previous.seconds)||0,update.seconds),results:{...previous.results,...update.results}}):update;
+   storage.setItem(key,next);
+   studySession?.progress.delete(id);
+  },
   settings(value){const key='english-settings-v1';if(value!==undefined)storage.setItem(key,clone(value));return clone({voice:'andrew',preload:true,rate:1,autoPlay:true,autoAnalysis:true,allowOnline:true,revealAfter:3,showPhonetics:true,showChinese:true,showImages:false,nextPreview:true,celebrate:true,showWave:true,toolbarStyle:'normal',shortcutHints:true,...storage.getItem(key)})}
  };
 };

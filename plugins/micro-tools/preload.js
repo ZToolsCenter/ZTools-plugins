@@ -27,6 +27,7 @@ const CCF_FILE = journalDatasets.ccf.file
 let DATA = []          // JCR 期刊（合并后会挂上 CCF 字段）
 let CCF = []           // 未关联 JCR 的独立 CCF 条目
 let ALL = []           // 统一检索数组 = DATA + CCF
+let searchIndex = []   // Normalized fields for records visited by a text search.
 let LOADED = false
 let ERROR = null
 let CCF_ERROR = null
@@ -194,27 +195,30 @@ function ensureLoaded() {
  * 1 = 包含匹配 / 全词命中
  * 0 = 不匹配
  */
-function relevanceScore(r, q) {
+function relevanceScore(r, index, q, qn, qt) {
   // 中文查询（如"人工智能"）归一化后会变成空串，需在此单独处理：只匹配 CCF 中文领域
   if (r.ccfCat && q && String(r.ccfCat).indexOf(q) !== -1) return 1
 
-  var qn = norm(q)
   if (!qn) return 0
 
-  var issnNorm = norm(r.issn || '')
-  var eissnNorm = norm(r.eissn || '')
-  if ((issnNorm && issnNorm === qn) || (eissnNorm && eissnNorm === qn)) return 3
-
-  var name = norm(r.name || '')
-  var abbr = norm(r.abbr || '')
-  var ccfA = norm(r.ccfAbbr || '')
+  let fields = searchIndex[index]
+  if (!fields) {
+    fields = {
+      name: norm(r.name), abbr: norm(r.abbr), ccfA: norm(r.ccfAbbr),
+      issn: norm(r.issn), eissn: norm(r.eissn),
+      // CCF's broader fallback also includes alternate names and categories.
+      tokens: r.ccfType ? tok((r.abbr || '') + ' ' + (r.name || '') + ' ' + (r.ccfAbbr || '')) : r._tokensAll
+    }
+    searchIndex[index] = fields
+  }
+  const { name, abbr, ccfA } = fields
+  if (fields.issn === qn || fields.eissn === qn) return 3
 
   if (name === qn || abbr === qn || ccfA === qn) return 3
   if (name.indexOf(qn) === 0 || abbr.indexOf(qn) === 0 || ccfA.indexOf(qn) === 0) return 2
   if (name.indexOf(qn) !== -1 || abbr.indexOf(qn) !== -1 || ccfA.indexOf(qn) !== -1) return 1
-  var qt = tok(q)
   if (qt.length) {
-    var recTok = tok((r.abbr || '') + ' ' + (r.name || '') + ' ' + (r.ccfAbbr || ''))
+    var recTok = fields.tokens
     if (recTok.length) {
       var hit = 0
       for (var ti = 0; ti < qt.length; ti++) {
@@ -248,6 +252,16 @@ function relevanceScore(r, q) {
 // ---------------- 对外暴露的 API（纯 Preload） ----------------
 window.journalApi = {
   ensureLoaded,
+  releaseIndex() {
+    const records = ALL.length
+    DATA = []
+    CCF = []
+    ALL = []
+    searchIndex = []
+    LOADED = false
+    ERROR = CCF_ERROR = null
+    return records
+  },
 
   get loaded() { return LOADED && !ERROR },
   get total()   { return DATA.length },
@@ -257,7 +271,7 @@ window.journalApi = {
   get ccfError() { return CCF_ERROR },
 
   /** 按下标取统一检索数组中的记录（渲染与操作复用，避免按名字反查出错） */
-  get(i) { return ALL[i] },
+  get(i) { if (!LOADED) ensureLoaded(); return ALL[i] },
 
   /**
    * 统一检索：JCR 期刊 + CCF 目录
@@ -290,12 +304,13 @@ window.journalApi = {
     }
 
     var ql = q.toLowerCase()
+    const qn = norm(ql), qt = tok(ql)
     var scored = []
     for (var k = 0; k < ALL.length; k++) {
       var rec = ALL[k]
       if (rec._conf && wantJour) continue
       if (!rec._conf && wantConf) continue
-      var s = relevanceScore(rec, ql)
+      var s = relevanceScore(rec, k, ql, qn, qt)
       if (s > 0) scored.push({ r: rec, score: s, i: k })
     }
 
@@ -322,10 +337,19 @@ window.researchAgent = require('./features/research/research-tools.js')(window.j
 window.microToolsVersion = require('./plugin.json').version
 try { window.microToolsChangelog = fs.readFileSync(path.join(__dirname, 'CHANGELOG.md'), 'utf8') } catch { window.microToolsChangelog = '' }
 const preparedEnglishAudio = require('./features/english/english-prepared-audio')({directory(){const dir=window.ztools?.getPath?.('userData');return dir?require('path').join(dir,'micro-tools-local','english-audio'):null}})
-window.englishApi = require('./features/english/english-service.js')({
-  getItem(key) { if (!window.ztools?.dbStorage) throw new Error('请在 ZTools 中使用持久题库'); return window.ztools.dbStorage.getItem(key) },
-  setItem(key,value) { if (!window.ztools?.dbStorage) throw new Error('请在 ZTools 中保存题库'); window.ztools.dbStorage.setItem(key,value) }
-}, { credentials: localCredentials, audio: preparedEnglishAudio, activityDirectory(){const dir=window.ztools?.getPath?.('userData');return dir?path.join(dir,'micro-tools-local'):null} })
+let invalidateStudySession
+const englishStorage = require('./features/english/english-desktop-storage')(window.ztools, key => {
+  if (key === 'research-english-library-v1' || key === 'english-vocabulary-v1' || key.startsWith('english-wordbook') || key.startsWith('english-progress:')) {
+    invalidateStudySession?.()?.catch(error => console.warn('学习统计刷新失败',error))
+  }
+})
+window.englishApi = require('./features/english/english-service.js')(englishStorage, {
+  credentials: localCredentials, audio: preparedEnglishAudio,
+  activityDirectory(){const dir=window.ztools?.getPath?.('userData');return dir?path.join(dir,'micro-tools-local'):null}
+})
+if (window.ztools?.createBrowserWindow) {
+  invalidateStudySession = require('./features/english/english-study-client')(window.englishApi, window.ztools, require('electron').ipcRenderer)
+}
 // PNG clipboard support for ZTools, with a browser Clipboard API fallback in the UI.
 window.englishApi.copyCardImage = async bytes => {
   if (!(bytes instanceof Uint8Array) || bytes.length > 8 * 1024 * 1024 || !Buffer.from(bytes).subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))) throw new Error('卡片图片格式无效')
