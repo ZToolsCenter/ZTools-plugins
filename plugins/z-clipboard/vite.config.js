@@ -11,7 +11,14 @@ export default defineConfig({
   publicDir: false,
   build: {
     outDir: 'src-ztools/dist',
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      // 多页：index 为主界面，mini 为置顶浮窗（由 createBrowserWindow 打开）
+      input: {
+        index: fileURLToPath(new URL('./index.html', import.meta.url)),
+        mini: fileURLToPath(new URL('./mini.html', import.meta.url))
+      }
+    }
   },
   server: {
     host: '127.0.0.1',

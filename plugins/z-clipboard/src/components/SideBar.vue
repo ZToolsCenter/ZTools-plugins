@@ -3,7 +3,7 @@ defineProps({
   selectedCount: { type: Number, default: 0 }
 })
 
-const emit = defineEmits(['copy', 'paste', 'add-info', 'add-website', 'settings', 'clear'])
+const emit = defineEmits(['copy', 'paste', 'add-info', 'add-website', 'pin', 'settings', 'clear'])
 </script>
 
 <template>
@@ -62,6 +62,20 @@ const emit = defineEmits(['copy', 'paste', 'add-info', 'add-website', 'settings'
           stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="12" cy="12" r="9" />
           <path d="M3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z" />
+        </svg>
+      </button>
+
+      <!-- 钉住到桌面（置顶浮窗） -->
+      <button
+        type="button"
+        class="sidebar-btn pin-btn"
+        data-tooltip="钉住到桌面"
+        aria-label="钉住到桌面"
+        @click="emit('pin')"
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 17v5M9 10.8V4h6v6.8l2.5 2.2H6.5L9 10.8z" />
         </svg>
       </button>
     </div>
@@ -220,6 +234,17 @@ const emit = defineEmits(['copy', 'paste', 'add-info', 'add-website', 'settings'
 
 .sidebar-btn.add-info-btn:hover,
 .sidebar-btn.add-website-btn:hover {
+  background: var(--bg-accent-light);
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+}
+
+.sidebar-btn.pin-btn {
+  color: var(--primary-color);
+  border-color: color-mix(in srgb, var(--primary-color) 42%, transparent);
+}
+
+.sidebar-btn.pin-btn:hover {
   background: var(--bg-accent-light);
   border-color: var(--primary-color);
   color: var(--primary-color);

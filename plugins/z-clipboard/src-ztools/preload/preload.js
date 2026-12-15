@@ -1,8 +1,25 @@
 const electron = require("electron");
 const fs = require("fs/promises");
+const path = require("path");
+const { pathToFileURL } = require("url");
 const { createActionPreferences } = require("./action-preferences.js");
+const { createMiniWindowController } = require("./mini-window.js");
 
 window.clipboardActionPreferences = createActionPreferences(window.ztools.dbStorage);
+
+// 宿主 createBrowserWindow 只接受 file:// 地址；开发模式下主页面来自 http，
+// 需要用插件 dist 目录的 file:// 基址拼出 mini.html 地址。
+let pluginDirUrl = null;
+try {
+    pluginDirUrl = pathToFileURL(path.join(__dirname, '..', 'dist')).href + '/';
+} catch (error) {
+    console.error('解析插件目录地址失败:', error);
+}
+
+window.zclipboardMini = createMiniWindowController({
+    ztools: window.ztools,
+    dirUrl: pluginDirUrl
+});
 
 async function sleep(ms) {
     return new Promise(resolve => setTimeout(resolve, ms));

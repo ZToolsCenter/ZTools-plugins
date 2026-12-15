@@ -431,6 +431,27 @@ const loadActionPreferences = () => {
 }
 
 /**
+ * 把剪贴板以极简浮窗钉在桌面最顶层。
+ * 已存在的浮窗会被重新显示并获得焦点，不会重复创建。
+ * @returns {void} 无返回值。
+ */
+const handlePin = () => {
+  try {
+    if (!window.zclipboardMini?.open) {
+      settingsError.value = '当前 ZTools 版本不支持桌面置顶，请升级到较新版本。'
+      showSettings.value = true
+      return
+    }
+    settingsError.value = ''
+    window.zclipboardMini.open()
+  } catch (error) {
+    console.error('钉住浮窗失败:', error)
+    settingsError.value = '钉住失败，请重试或升级 ZTools。'
+    showSettings.value = true
+  }
+}
+
+/**
  * 打开设置前读取最新偏好，兼容从其他插件窗口修改设置。
  * @returns {void} 无返回值。
  */
@@ -623,6 +644,7 @@ onUnmounted(() => {
       @paste="pasteSelected"
       @add-info="handleSidebarAdd('info')"
       @add-website="handleSidebarAdd('website')"
+      @pin="handlePin"
       @settings="openSettings"
       @clear="handleClearClick"
     />
