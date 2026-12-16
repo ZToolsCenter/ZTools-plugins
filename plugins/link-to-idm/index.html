@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>链接转 IDM 下载</title>
+  <link rel="stylesheet" href="index.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="app-header">
+      <div class="title-row">
+        <span class="title">链接转 IDM 下载</span>
+        <span class="badge" id="envBadge">检测中…</span>
+      </div>
+      <button class="icon-button" id="btnIdmSite" type="button" title="打开 IDM 官网">IDM 官网</button>
+    </header>
+
+    <main class="app-main">
+      <section class="card">
+        <label class="field-label" for="inputUrl">链接</label>
+        <textarea
+          id="inputUrl"
+          class="url-input"
+          rows="2"
+          spellcheck="false"
+          placeholder="把下载链接粘贴到这里，或直接在 ZTools 搜索栏粘贴"
+        ></textarea>
+        <div class="row gap">
+          <button class="button secondary" id="btnPaste" type="button">从剪贴板读取</button>
+          <button class="button secondary" id="btnClear" type="button">清空</button>
+          <span class="hint" id="analyzeHint"></span>
+        </div>
+      </section>
+
+      <section class="card" id="infoCard">
+        <div class="info-grid">
+          <div class="info-item">
+            <span class="info-label">文件名</span>
+            <input id="inputFileName" class="text-input" type="text" spellcheck="false" />
+          </div>
+          <div class="info-item">
+            <span class="info-label">类型</span>
+            <span class="info-value" id="infoExtension">—</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">大小</span>
+            <span class="info-value" id="infoSize">未知</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label">来源站点</span>
+            <span class="info-value" id="infoHost">—</span>
+          </div>
+        </div>
+        <div class="info-item full">
+          <span class="info-label">保存目录</span>
+          <div class="row">
+            <input id="inputSaveDir" class="text-input grow" type="text" spellcheck="false" />
+            <button class="button secondary" id="btnChooseDir" type="button">选择…</button>
+            <button class="button secondary" id="btnOpenDir" type="button">打开</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card actions">
+        <button class="button primary" id="btnSend" type="button">发送到 IDM</button>
+        <button class="button secondary" id="btnCopy" type="button">复制链接</button>
+        <label class="switch">
+          <input type="checkbox" id="chkAutoSend" />
+          <span>粘贴后自动发送</span>
+        </label>
+        <label class="switch">
+          <input type="checkbox" id="chkQueueOnly" />
+          <span>仅加入队列（不立即开始）</span>
+        </label>
+      </section>
+
+      <section class="card log-card">
+        <div class="log-header">
+          <span class="info-label">操作记录</span>
+          <button class="link-button" id="btnClearLog" type="button">清空</button>
+        </div>
+        <ul class="log-list" id="logList"></ul>
+      </section>
+    </main>
+  </div>
+
+  <script src="index.js"></script>
+</body>
+</html>
