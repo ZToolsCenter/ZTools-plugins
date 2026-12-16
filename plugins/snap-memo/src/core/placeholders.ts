@@ -62,8 +62,9 @@ const DATE_NAME_RE = /^(date|time|datetime|weekday)([+-]\d+[dwmy]?)?$/
 
 /**
  * 把模板解析为 text/ph 片段序列。反斜杠仅在后跟 `{` 时转义，其余情况保留字面量。
+ * onMatch 向编辑器报告有效变量的原文范围（左闭右开），不受转义后文本长度变化影响。
  */
-export function parsePlaceholders(input: string): Segment[] {
+export function parsePlaceholders(input: string, onMatch?: (start: number, end: number) => void): Segment[] {
   const segments: Segment[] = []
   let buf = ''
   let i = 0
@@ -98,6 +99,7 @@ export function parsePlaceholders(input: string): Segment[] {
     const seg = buildSegment(name, arg, input.slice(i, end + 1))
     if (seg) {
       pushText()
+      onMatch?.(i, end + 1)
       segments.push(seg)
     } else {
       buf += input.slice(i, end + 1)
@@ -275,7 +277,7 @@ function resolvePlaceholder(seg: PlaceholderSegment, ctx: ResolveContext): strin
 /**
  * 解析片段序列为最终文本。
  * 未作答的 {input:..} 以转义字面量占位返回，并出现在 prompts 中供 UI 弹填写框；
- * UI 收集答案后再次调用即可得到完整文本。
+ * UI 收集答案后再次调用即可得到完整文本。未命名的输入保留空标签，显示名称由 UI 决定。
  */
 export function resolveSegments(segments: Segment[], ctx: ResolveContext): ResolveResult {
   let text = ''
@@ -289,7 +291,8 @@ export function resolveSegments(segments: Segment[], ctx: ResolveContext): Resol
     if (seg.name === 'input') {
       const spec = seg.arg ?? ''
       const eq = spec.indexOf('=')
-      const label = (eq === -1 ? spec : spec.slice(0, eq)).trim() || '内容'
+      // 保留与 resolvePlaceholder 相同的原始键，空标签的显示文案交由界面本地化。
+      const label = (eq === -1 ? spec : spec.slice(0, eq)).trim()
       const defaultValue = eq === -1 ? '' : spec.slice(eq + 1)
       const key = `input:${label}`
       const existing = byKey.get(key)
@@ -305,6 +308,27 @@ export function resolveSegments(segments: Segment[], ctx: ResolveContext): Resol
     text += resolvePlaceholder(seg, ctx)
   }
   return { text, prompts }
+}
+
+/**
+ * 编辑器只预览已识别的变量，无变量时返回 null。摘要与全文共用同一次求值，
+ * 避免日期、随机数和 UUID 在展开时变化。预览不读取剪贴板，待填变量保留原文。
+ */
+export function previewTemplate(input: string, now = new Date()): { summary: string; text: string } | null {
+  if (!input.includes('{')) return null
+  const segments = parsePlaceholders(input)
+  const values: string[] = []
+  let text = ''
+  for (const seg of segments) {
+    if (seg.type === 'text') {
+      text += seg.text
+      continue
+    }
+    const value = resolvePlaceholder(seg, { now })
+    values.push(value || seg.raw)
+    text += value
+  }
+  return values.length ? { summary: values.join(' · '), text } : null
 }
 
 /** 便捷入口：解析 + 一步解析（无 input 交互时直接得到最终文本）。 */

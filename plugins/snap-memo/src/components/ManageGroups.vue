@@ -9,7 +9,7 @@ import { computed, nextTick, onMounted, ref } from 'vue'
 import type { AppStore } from '../store/appStore'
 import type { Group } from '../core/types'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
@@ -317,9 +317,12 @@ function askDeleteGroup(group: Group): void {
   height: 14px;
   border-radius: 50%;
   border: 2px solid transparent;
-  cursor: pointer;
   padding: 0;
-  transition: border-color var(--sm-dur-fast) var(--sm-ease-out);
+  transition: border-color var(--sm-dur-fast) var(--sm-ease-out), transform var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.color-dot:hover {
+  transform: scale(1.12);
 }
 
 .color-dot.active {

@@ -12,9 +12,9 @@
  *    所有与明暗相关的取值（漏掉的会继承亮色值，在深底上必然不可读）。
  * 3. 结构类覆写一律以 `html[data-skin='x']` 开头：组件样式是 scoped（带 [data-v-*]），
  *    特异性 0,2,0，全局规则要压过它必须到 0,2,1 以上。
- * 4. 选中态是「整圈描边 + 底色（+ 可选阴影）」，不再有单侧卡签：
- *    单边高亮在圆角处会被裁成断头，也读不出「整条被选中」。底色与描边都用
- *    color-mix 掺入 --sm-accent，各皮肤只调掺入比例（越安静的皮肤掺得越少）。
+ * 4. 选中态是「整圈描边为主 + 极淡底色（+ 可选阴影）」：底色与描边都用
+ *    color-mix 掺入 --sm-accent，各皮肤只调掺入比例（亮色 4~8%、暗色 7~9%，
+ *    掺多了染色压过文字对比度）；选中信号主要靠描边说清楚。
  *
  * 四套皮肤：
  *   wabi   侘寂     —— 暖纸底 + 发丝线 + 2px 圆角 + 几乎无阴影，选中只提亮一档纸色。
@@ -29,16 +29,16 @@
   --sm-bg: #f2ede4;
   --sm-surface: #f7f3ec;
   --sm-surface-2: #ece5d8;
-  --sm-border: #ddd5c7;
-  --sm-border-strong: #c6bba7;
+  --sm-border: #cfc6b4;
+  --sm-border-strong: #b3a692;
   --sm-text: #3a3a3a;
-  --sm-text-2: #6b6459;
-  --sm-text-3: #8b8377;
+  --sm-text-2: #443e2d;
+  --sm-text-3: #5b5445;
   --sm-hover: #efe9dd;
 
-  /* 掺入比例很低：侘寂的选中是「这张纸被挪亮了一档」，不是被标记成一块色 */
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 6%, #fdfaf3);
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 42%, #b3a690);
+  /* 掺入比例很低（与石墨皮肤同档 4%）：侘寂的选中是「这张纸被挪亮了一档」，不是被标记成一块色 */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 4%, #fdfaf3);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 55%, #b3a690);
   /* 侘寂允许的最大阴影：一条 1px 的接触影，把选中的那张纸从纸堆里抬起来 */
   --sm-select-shadow: 0 1px 2px rgba(58, 58, 58, 0.06);
 
@@ -53,8 +53,8 @@
 
   --sm-radius-xs: 2px;
   --sm-radius-s: 2px;
-  --sm-radius-m: 2px;
-  --sm-radius-l: 2px;
+  --sm-radius-m: 3px;
+  --sm-radius-l: 4px;
   --sm-shadow-1: 0 1px 2px rgba(58, 58, 58, 0.04);
   --sm-shadow-2: 0 2px 14px rgba(58, 58, 58, 0.1);
 
@@ -75,12 +75,12 @@
   --sm-border: #3a352c;
   --sm-border-strong: #4e4739;
   --sm-text: #e8e2d6;
-  --sm-text-2: #b3aa99;
-  --sm-text-3: #8f8577;
+  --sm-text-2: #c8bfae;
+  --sm-text-3: #a89e8c;
   --sm-hover: #2a261f;
 
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 12%, #2e2922);
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 48%, #6d6353);
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 7%, #2e2922);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 55%, #6d6353);
   --sm-select-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 
   --sm-danger: #cf8074;
@@ -103,15 +103,15 @@
   --sm-bg: #f5e6d3;
   --sm-surface: #faf0e2;
   --sm-surface-2: #efdcc3;
-  --sm-border: #d8bd9c;
-  --sm-border-strong: #bd9c73;
+  --sm-border: #c9ac87;
+  --sm-border-strong: #aa8a60;
   --sm-text: #3f2a17;
-  --sm-text-2: #7a5c3e;
-  --sm-text-3: #96795a;
+  --sm-text-2: #4b351b;
+  --sm-text-3: #624b2a;
   --sm-hover: #f2e0c9;
 
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 6%, #fdf7ec);
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 58%, #b08a5f);
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 4%, #fdf7ec);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 62%, #b08a5f);
   --sm-select-shadow: none;
 
   --sm-danger: #c94c4c;
@@ -123,10 +123,10 @@
   --sm-mask: rgba(63, 42, 23, 0.44);
   --sm-highlight: rgba(201, 76, 76, 0.2);
 
-  --sm-radius-xs: 3px;
-  --sm-radius-s: 4px;
+  --sm-radius-xs: 2px;
+  --sm-radius-s: 3px;
   --sm-radius-m: 4px;
-  --sm-radius-l: 6px;
+  --sm-radius-l: 5px;
   --sm-shadow-1: 0 1px 2px rgba(90, 60, 30, 0.08);
   --sm-shadow-2: 0 3px 14px rgba(90, 60, 30, 0.16);
 
@@ -147,12 +147,12 @@
   --sm-border: #55402a;
   --sm-border-strong: #745837;
   --sm-text: #f2e4cf;
-  --sm-text-2: #c9b294;
-  --sm-text-3: #a08a6d;
+  --sm-text-2: #d6c2a4;
+  --sm-text-3: #b39d7e;
   --sm-hover: #33261a;
 
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 14%, #3a2b1c);
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 56%, #745837);
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 8%, #3a2b1c);
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 60%, #745837);
 
   --sm-danger: #d97070;
   --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 90%, #0a0f1e);
@@ -178,11 +178,11 @@
   --sm-border-strong: #000000;
   --sm-text: #000000;
   --sm-text-2: #2b2b2b;
-  --sm-text-3: #575757;
+  --sm-text-3: #4a4a4a;
   --sm-hover: #eaeaea;
 
-  /* 选中 = 掺了强调色的实底 + 纯黑描边 + 强调色硬阴影：整条被「按」在纸面上 */
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 18%, #ffffff);
+  /* 选中 = 掺了强调色的浅实底 + 纯黑描边 + 强调色硬阴影：整条被「按」在纸面上（底色 8%，染色不压文字） */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 8%, #ffffff);
   --sm-select-border: #000000;
   --sm-select-shadow: 4px 4px 0 var(--sm-accent);
 
@@ -219,12 +219,12 @@
   --sm-border: #f5f5f5;
   --sm-border-strong: #ffffff;
   --sm-text: #f5f5f5;
-  --sm-text-2: #cfcfcf;
-  --sm-text-3: #9a9a9a;
+  --sm-text-2: #dcdcdc;
+  --sm-text-3: #ababab;
   --sm-hover: #2a2a2a;
 
   /* 深色下描边反转为白，强调色只落在硬阴影上（深底掺色会让正文读不出来） */
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 16%, #262626);
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 9%, #262626);
   --sm-select-border: #f5f5f5;
   --sm-select-shadow: 3px 3px 0 var(--sm-accent);
 
@@ -253,15 +253,15 @@
   --sm-surface: #f5f0e8;
   --sm-surface-2: #ebe4d6;
   /* 常态是浅铅笔线（像草稿里的辅助线），描重了的那条才是当前条目 */
-  --sm-border: #b6ad9e;
+  --sm-border: #9e9484;
   --sm-border-strong: #2c2c2c;
   --sm-text: #2c2c2c;
-  --sm-text-2: #5b554b;
-  --sm-text-3: #857e72;
+  --sm-text-2: #3b362c;
+  --sm-text-3: #544f43;
   --sm-hover: #efe8db;
 
-  /* 选中那条用重笔（实心铅笔色）描边，强调色落在偏移阴影上，像彩色铅笔蹭出来的影 */
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 7%, #fbf6ec);
+  /* 选中那条用重笔（实心铅笔色）描边，强调色落在偏移阴影上，像彩色铅笔蹭出来的影（底色 4%，与石墨/侘寂同档） */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 4%, #fbf6ec);
   --sm-select-border: #2c2c2c;
   --sm-select-shadow: 4px 4px 0 color-mix(in srgb, var(--sm-accent) 32%, rgba(44, 44, 44, 0.18));
 
@@ -276,7 +276,7 @@
 
   --sm-radius-xs: 2px;
   --sm-radius-s: 2px;
-  --sm-radius-m: 2px;
+  --sm-radius-m: 3px;
   --sm-radius-l: 3px;
   --sm-shadow-1: 2px 2px 0 rgba(44, 44, 44, 0.12);
   --sm-shadow-2: 5px 5px 0 rgba(44, 44, 44, 0.18);
@@ -298,11 +298,11 @@
   --sm-border: #5c574d;
   --sm-border-strong: #b6ad9e;
   --sm-text: #ece6da;
-  --sm-text-2: #b6ae9f;
-  --sm-text-3: #8f887b;
+  --sm-text-2: #c9c1b1;
+  --sm-text-3: #a59d8c;
   --sm-hover: #2d2925;
 
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 14%, #332e28);
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 8%, #332e28);
   --sm-select-border: #ece6da;
   --sm-select-shadow: 4px 4px 0 color-mix(in srgb, var(--sm-accent) 26%, rgba(0, 0, 0, 0.42));
 

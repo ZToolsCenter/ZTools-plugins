@@ -10,7 +10,7 @@ import type { AppStore } from '../store/appStore'
 import type { ModifierState } from '../core/quickKeys'
 import { highlightPieces } from './textSegments'
 import { copyOrPasteSnippet } from './snippetCopy'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -51,7 +51,7 @@ function onClick(e: ModifierState): Promise<void> {
   font-size: 0.92em;
   padding: 1px 6px;
   margin: 0 1px;
-  border-radius: 5px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-surface-2);
   color: var(--sm-text);
   cursor: copy;

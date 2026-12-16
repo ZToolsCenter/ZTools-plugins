@@ -69,6 +69,10 @@ export interface Repository {
   listImageFiles(): string[]
   /** 删除文件存储里的一个图片文件（没有任何条目引用时由回收调用）；返回是否确实删除了文件。 */
   removeImageFile(sha256: string): boolean
+  /** 读取按 SHA-256 聚合的图片文件引用计数；缺失或损坏时返回空索引。 */
+  getImageRefCounts(): Record<string, number>
+  /** 持久化按 SHA-256 聚合的图片文件引用计数。 */
+  saveImageRefCounts(counts: Record<string, number>): void
   /** 保存一张图片的像素（dataURL）到旧槽存储；调用方需先保存 memo 文档本身。 */
   saveImage(slotId: string, dataUrl: string): boolean
   /**
@@ -99,6 +103,12 @@ export interface Repository {
   getDraft<T = unknown>(): T | null
   saveDraft(draft: unknown): void
   clearDraft(): void
+  /** 查询用户是否手动关闭了当前草稿的顶部提示。 */
+  isDraftNoticeDismissed(): boolean
+  /** 持久化用户手动关闭草稿提示的选择。 */
+  dismissDraftNotice(): void
+  /** 新草稿开始时清除旧草稿对应的关闭状态。 */
+  clearDraftNoticeDismissed(): void
   isSeeded(): boolean
   markSeeded(): void
   /** 新手引导是否已看过（看完或跳过都算）：只看一次，重播走引导入口。 */
@@ -143,7 +153,25 @@ export function createRepository(platformApi: PlatformApi): Repository {
     return files ? files.remove(sha256) : false
   }
 
-  /** 图片目录绝对路径；文件存储不可用时为 null（数据页据此改用「存数据库附件」的说明）。 */
+  /** 读取图片引用计数索引；过滤非法哈希和非正整数，避免损坏数据影响垃圾回收。 */
+  function getImageRefCounts(): Record<string, number> {
+    const raw = kv.getItem<unknown>(KV_KEY.imageRefCounts)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const counts: Record<string, number> = {}
+    for (const [hash, count] of Object.entries(raw)) {
+      if (/^[a-f0-9]{64}$/.test(hash) && typeof count === 'number' && Number.isSafeInteger(count) && count > 0) counts[hash] = count
+    }
+    return counts
+  }
+
+  /** 持久化当前图片引用计数；空计数时移除键以保持存储精简。 */
+  function saveImageRefCounts(counts: Record<string, number>): void {
+    const valid = Object.fromEntries(Object.entries(counts).filter(([hash, count]) => /^[a-f0-9]{64}$/.test(hash) && Number.isSafeInteger(count) && count > 0))
+    if (Object.keys(valid).length === 0) kv.removeItem(KV_KEY.imageRefCounts)
+    else kv.setItem(KV_KEY.imageRefCounts, valid)
+  }
+
+  /** 图片目录绝对路径;文件存储不可用时为 null（数据页据此改用「存数据库附件」的说明）。 */
   function imageStoreDir(): string | null {
     return files ? files.dir : null
   }
@@ -282,6 +310,8 @@ export function createRepository(platformApi: PlatformApi): Repository {
     storeImageBytes,
     listImageFiles,
     removeImageFile,
+    getImageRefCounts,
+    saveImageRefCounts,
     saveImage,
     loadImage,
     loadImageBytes,
@@ -338,6 +368,15 @@ export function createRepository(platformApi: PlatformApi): Repository {
     },
     clearDraft() {
       kv.removeItem(KV_KEY.draft)
+    },
+    isDraftNoticeDismissed() {
+      return kv.getItem<boolean>(KV_KEY.draftNoticeDismissed) === true
+    },
+    dismissDraftNotice() {
+      kv.setItem(KV_KEY.draftNoticeDismissed, true)
+    },
+    clearDraftNoticeDismissed() {
+      kv.removeItem(KV_KEY.draftNoticeDismissed)
     },
     isSeeded() {
       return kv.getItem<boolean>(KV_KEY.seeded) === true

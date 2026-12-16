@@ -8,7 +8,7 @@ import { platform } from '../platform'
 import type { AppStore } from '../store/appStore'
 import { quickModifierKeyLabel } from '../core/quickKeys'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -22,6 +22,7 @@ interface HelpRow {
   desc: string
 }
 
+/** 随当前修饰键更新帮助，选用 Shift 时说明正文中的序号优先规则。 */
 const sections = computed(() => {
   const quickMod = quickModifierKeyLabel(
     props.store.state.settings.quickKeyModifier,
@@ -55,6 +56,10 @@ const sections = computed(() => {
         { keys: sub(t('help.rowCopy')), desc: t('help.rowCopyDesc') },
         { keys: sub(t('help.rowPin')), desc: t('help.rowPinDesc') },
         { keys: sub(t('help.rowSave')), desc: t('help.rowSaveDesc') },
+        {
+          keys: sub(t('help.rowEditorQuick')),
+          desc: sub(t(props.store.state.settings.quickKeyModifier === 'shift' ? 'help.rowEditorQuickShift' : 'help.rowEditorQuickDesc'))
+        },
         { keys: sub(t('help.rowImagePaste')), desc: t('help.rowImagePasteDesc') },
         { keys: sub(t('help.rowBold')), desc: sub(t('help.rowBoldDesc')) },
         { keys: sub(t('help.rowIndent')), desc: sub(t('help.rowIndentDesc')) },
@@ -193,7 +198,7 @@ function replayTour(): void {
 }
 
 .help {
-  width: 460px;
+  width: min(600px, calc(100% - 32px));
   max-height: 82vh;
   background: var(--sm-surface);
   border: var(--sm-control-border-w) solid var(--sm-border);
@@ -250,7 +255,7 @@ function replayTour(): void {
   padding: 0 6px;
   border: var(--sm-control-border-w) solid var(--sm-border);
   border-bottom-width: 2px;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-surface-2);
   color: var(--sm-text-2);
   font-family: var(--sm-font-mono);
@@ -310,7 +315,6 @@ function replayTour(): void {
   color: var(--sm-text-2);
   font-size: var(--sm-font-s);
   text-align: left;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out), border-color var(--sm-dur-fast) var(--sm-ease-out),
     color var(--sm-dur-fast) var(--sm-ease-out);
 }
@@ -319,6 +323,11 @@ function replayTour(): void {
   background: var(--sm-hover);
   border-color: var(--sm-border-strong);
   color: var(--sm-text);
+}
+
+.help-tour:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 .help-tour-go {

@@ -7,7 +7,7 @@ import { computed, ref } from 'vue'
 import type { AppStore } from '../store/appStore'
 import SmSelect from './SmSelect.vue'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 

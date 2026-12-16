@@ -1,5 +1,5 @@
 /**
- * 下拉弹层的贴视口定位计算（纯函数，供 SmSelect / SmTagSelect 复用）。
+ * 下拉弹层和右键菜单的视口定位计算。
  * 弹层用 fixed 定位展开：编辑器字段弹窗等容器带 overflow 裁切，absolute 弹层会被
  * 裁掉并与弹窗按钮重叠；fixed 贴触发器定位即可完整浮在所有容器之上。
  * 默认贴触发器正下方展开（间距 GAP）；下方放不下且上方更宽裕时上翻（与原 CSS 翻转判定一致）。
@@ -42,4 +42,24 @@ export function computePopupPlacement(
     trigger.top - POPUP_MARGIN > viewportHeight - trigger.bottom
   const top = flip ? trigger.top - POPUP_GAP - popupHeight : trigger.bottom + POPUP_GAP
   return { left: trigger.left, top, flip }
+}
+
+/** 根据指针坐标、菜单未缩放尺寸与视口大小计算固定定位样式，空间不足时翻转展开方向。 */
+export function computeContextMenuPlacement(
+  x: number,
+  y: number,
+  menu: { offsetWidth: number; offsetHeight: number },
+  viewport: { innerWidth: number; innerHeight: number }
+) {
+  const gap = 6
+  const { offsetWidth: width, offsetHeight: height } = menu
+  const maxLeft = viewport.innerWidth - width - gap
+  const maxTop = viewport.innerHeight - height - gap
+  const openLeft = x > maxLeft
+  const openUp = y > maxTop
+  return {
+    left: `${Math.max(gap, Math.min(openLeft ? x - width : x, maxLeft))}px`,
+    top: `${Math.max(gap, Math.min(openUp ? y - height : y, maxTop))}px`,
+    transformOrigin: `${openLeft ? 'right' : 'left'} ${openUp ? 'bottom' : 'top'}`
+  }
 }

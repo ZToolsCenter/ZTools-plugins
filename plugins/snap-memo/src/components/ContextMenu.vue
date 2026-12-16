@@ -11,12 +11,13 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { platform } from '../platform'
+import { computeContextMenuPlacement } from '../core/popupPosition'
 import type { AppStore } from '../store/appStore'
 import { hasSecretMark, parseRich, type RichNode } from '../core/richContent'
 import { SMART_COPY_TYPE_LABEL_KEY } from '../core/smartCopy/types'
 import type { SmartMatch } from '../core/smartCopy/types'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -170,25 +171,16 @@ const items = computed<MenuItem[]>(() => {
 })
 
 const rootRef = ref<HTMLElement | null>(null)
-const pos = ref({ x: 0, y: 0 })
+const menuStyle = ref({ left: '0px', top: '0px', transformOrigin: 'left top' })
 
-/** 菜单显示在指针处，但整体夹在视口内（边缘留 6px）。 */
-function clampToViewport(x: number, y: number, w: number, h: number): { x: number; y: number } {
-  return {
-    x: Math.max(4, Math.min(x, window.innerWidth - w - 6)),
-    y: Math.max(4, Math.min(y, window.innerHeight - h - 6))
-  }
-}
-
+/** 菜单挂载后按实际尺寸确定位置和展开原点，聚焦时保持列表滚动位置。 */
 watch(cm, async (v) => {
   if (!v) return
-  // 先按估算尺寸定位（条目数 × 行高），渲染后按实测尺寸修正，避免首帧闪到视口外
-  pos.value = clampToViewport(v.x, v.y, 160, items.value.length * 30 + 8)
   await nextTick()
   const el = rootRef.value
-  if (!el) return
-  pos.value = clampToViewport(v.x, v.y, el.offsetWidth, el.offsetHeight)
-  el.focus()
+  if (!el || cm.value !== v) return
+  menuStyle.value = computeContextMenuPlacement(v.x, v.y, el, window)
+  el.focus({ preventScroll: true })
 })
 
 function run(item: MenuItem): void {
@@ -232,12 +224,12 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <Transition name="scale">
+  <Transition name="context-pop">
     <div
       v-if="cm && items.length"
       ref="rootRef"
       class="ctx-menu"
-      :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
+      :style="menuStyle"
       role="menu"
       tabindex="-1"
       @contextmenu.prevent
@@ -271,8 +263,6 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   outline: none;
-  /* 缩放入场（scale 预设）以指针位置为原点生长 */
-  transform-origin: top left;
 }
 
 .ctx-item {
@@ -285,7 +275,6 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--sm-text);
   font-size: var(--sm-font-s);
-  cursor: pointer;
   white-space: nowrap;
   text-align: left;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
@@ -294,6 +283,10 @@ onBeforeUnmount(() => {
 .ctx-item:hover,
 .ctx-item:focus-visible {
   background: var(--sm-hover);
+}
+
+.ctx-item:active {
+  background: var(--sm-active);
 }
 
 .ctx-item.danger {

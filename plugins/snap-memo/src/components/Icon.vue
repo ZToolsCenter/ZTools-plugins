@@ -2,7 +2,7 @@
 /**
  * 内联 SVG 图标集：以 Lucide 为主（https://icones.js.org/collection/lucide，ISC 许可）。
  * 24×24 网格、2 描边、圆角端点、currentColor，与 Lucide 官方路径一致（v1.89.0）；
- * 个别语义 Lucide 没有对应图标的（palette 文字颜色 / highlight 底色）取自同规格的 Remix / Tabler，见条目注释。
+ * 文字颜色使用 Remix 图标，底色使用配套的自绘图标，见条目注释。
  * 不使用 emoji 作 UI 图标；新增图标从 icones.js.org 选同线宽的集合，在此登记即可。
  */
 import { computed } from 'vue'
@@ -70,12 +70,11 @@ const ICONS: Record<IconName, string> = {
   'list-ul': '<path d="M3 5h.01"/><path d="M3 12h.01"/><path d="M3 19h.01"/><path d="M8 5h13"/><path d="M8 12h13"/><path d="M8 19h13"/>',
   'list-ol':
     '<path d="M11 5h10"/><path d="M11 12h10"/><path d="M11 19h10"/><path d="M4 4h1v5"/><path d="M4 9h2"/><path d="M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02"/>',
-  // 文字颜色 / 底色：Lucide 没有对应语义的图标，取 Remix「font-color」（A + 色条）与 Tabler「highlight」（荧光笔 + 色块），
-  // 两者同为 24 网格 / 2px 线宽，与 Lucide 并排视觉重量一致；路径自带 fill/stroke，不受外层 svg 属性影响
+  // 文字颜色用 Remix「font-color」（A + 色条），底色用圆角色块镂空 A，随工具栏前景色切换。
   palette:
     '<path fill="currentColor" stroke="none" d="M15.246 14H8.754l-1.6 4H5l6-15h2l6 15h-2.154zm-.8-2L12 5.885L9.554 12zM3 20h18v2H3z"/>',
   highlight:
-    '<path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 19h4L17.5 8.5a2.828 2.828 0 1 0-4-4L3 15zm9.5-13.5l4 4m-12 4l4 4M21 15v4h-8l4-4z"/>',
+    '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M5 2h14a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3ZM6 18h2.4l1.2-3h4.8l1.2 3H18L13.2 6h-2.4ZM10.4 13 12 9l1.6 4Z"/>',
   link: '<path d="m11 6 1.5-1.5a5 5 0 0 1 8.415 3.51A5 5 0 0 1 19.5 11.5L18 13"/><path d="m13 18-1.5 1.5a5 5 0 0 1-8.415-3.51A5 5 0 0 1 4.5 12.5L6 11"/><path d="m9 15 6-6"/>',
   table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
   'code-block':

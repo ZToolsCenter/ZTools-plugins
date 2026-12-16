@@ -9,7 +9,7 @@ import type { AppStore, EditorMetaField } from '../store/appStore'
 import SmSelect from './SmSelect.vue'
 import SmTagSelect from './SmTagSelect.vue'
 import { platform } from '../platform'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore; field: EditorMetaField }>()
 

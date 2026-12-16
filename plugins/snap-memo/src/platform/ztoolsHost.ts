@@ -16,6 +16,7 @@ import type {
   PlatformApi,
   PluginEnterAction
 } from './types'
+import { t } from '../i18n'
 import { parseDataUrl } from '../core/image'
 import { fitFloatWindowSize, FLOAT_WIN_MIN_H, FLOAT_WIN_MIN_W } from '../core/floatWindow'
 import { extractOcrText } from '../core/ocr'
@@ -355,11 +356,12 @@ function cursorWorkArea(): { width: number; height: number } {
   return { width: 1920, height: 1080 }
 }
 
-/** 向悬浮窗注入图片（窗口存活时换图、调整尺寸并置顶展示）。 */
+/** 换图时同步悬浮窗的标题、语言和关闭按钮，复用旧窗口时也能刷新文案。 */
 function showInFloatWindow(fileUrl: string, width: number, height: number): void {
   safe(() => {
     floatWin?.setSize?.(width, height)
-    void floatWin?.webContents?.executeJavaScript?.(`showImage(${JSON.stringify(fileUrl)})`)
+    const labels = { lang: document.documentElement.lang, title: t('files.floatTitle'), close: t('help.close') }
+    void floatWin?.webContents?.executeJavaScript?.(`showImage(${JSON.stringify(fileUrl)}, ${JSON.stringify(labels)})`)
     floatWin?.show?.()
     floatWin?.moveTop?.()
     floatWin?.setAlwaysOnTop?.(true)
@@ -367,7 +369,7 @@ function showInFloatWindow(fileUrl: string, width: number, height: number): void
 }
 
 /**
- * 独立悬浮窗查看图片：写临时文件后，用宿主 createBrowserWindow 打开打包内
+ * 独立悬浮窗查看图片：按当前语言设置窗口文案，写临时文件后，用宿主 createBrowserWindow 打开打包内
  * float-image.html（无边框、置顶、可缩放拖拽的独立 Electron 窗口，主窗口隐藏后仍停留），
  * 加载完成经 executeJavaScript 注入 file:// 图片地址；窗口已存活时复用并换图、调尺寸。
  * 初始尺寸按原图比例适配光标所在屏幕工作区的 80%（最小 360×280、小图最多放大 2 倍），
@@ -412,7 +414,7 @@ async function openImageFloat(dataUrl: string, image: { width: number; height: n
           useContentSize: true,
           autoHideMenuBar: true,
           backgroundColor: '#10131c',
-          title: '图片悬浮窗',
+          title: t('files.floatTitle'),
           skipTaskbar: true,
           // 置顶（构造参数）：api-types 声明的 alwayOnTop 是宿主包装层约定，Electron 原生为 alwaysOnTop，两种都传
           alwaysOnTop: true,
@@ -420,20 +422,15 @@ async function openImageFloat(dataUrl: string, image: { width: number; height: n
           // 不设 max 尺寸约束：初始尺寸按屏幕 80% 适配，用户手动拖拽不受限
           webPreferences: { zoomFactor: 1 }
         },
-        () => {
-          // 加载完成后注入图址并置顶（实例方法兜底，构造参数可能被宿主忽略）
-          safe(() => {
-            void floatWin?.webContents?.executeJavaScript?.(`showImage(${JSON.stringify(fileUrl)})`)
-            floatWin?.setAlwaysOnTop?.(true)
-          }, undefined)
-        }
+        // 首次打开和后续换图走同一入口，确保窗口文案一致。
+        () => showInFloatWindow(fileUrl, width, height)
       ) as unknown as FloatWindowHandle | null,
     null
   )
   return { ok: true }
 }
 
-/** 弹对话框选择图片文件，经 preload 读为 dataURL；浏览器兜底 file input。 */
+/** 用当前语言打开图片选择框，经 preload 读为 dataURL；浏览器兜底 file input。 */
 async function pickImage(): Promise<{ name: string; dataUrl: string } | null> {
   const api = z()
   const extensions = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']
@@ -441,8 +438,8 @@ async function pickImage(): Promise<{ name: string; dataUrl: string } | null> {
     const paths = safe(
       () =>
         api.showOpenDialog({
-          title: '选择图片',
-          filters: [{ name: '图片', extensions }],
+          title: t('files.selectImage'),
+          filters: [{ name: t('files.images'), extensions }],
           properties: ['openFile']
         }),
       undefined
@@ -454,7 +451,7 @@ async function pickImage(): Promise<{ name: string; dataUrl: string } | null> {
     try {
       return { name: path.split(/[\\/]/).pop() ?? path, dataUrl: p.readImageFile(path) }
     } catch (e) {
-      throw new Error(e instanceof Error ? e.message : '读取图片失败')
+      throw new Error(e instanceof Error ? e.message : t('files.readImageFailed'))
     }
   }
   return new Promise((resolve) => {
@@ -478,16 +475,17 @@ async function pickImage(): Promise<{ name: string; dataUrl: string } | null> {
 
 // ---- 文件对话框 + preload 读写 ----
 
+/** 显示本地化导入对话框并按扩展名筛选，取消时返回 null。 */
 async function pickAndReadText(extensions?: string[]): Promise<{ name: string; text: string } | null> {
   const api = z()
   if (api && typeof api.showOpenDialog === 'function') {
     const paths = safe(
       () =>
         api.showOpenDialog({
-          title: '选择导入文件',
+          title: t('files.selectImport'),
           filters: [
             {
-              name: '数据文件',
+              name: t('files.dataFiles'),
               extensions: extensions && extensions.length > 0 ? extensions : ['json', 'txt', 'md', 'csv']
             }
           ],
@@ -502,7 +500,7 @@ async function pickAndReadText(extensions?: string[]): Promise<{ name: string; t
     try {
       return { name: path.split(/[\\/]/).pop() ?? path, text: p.readTextFile(path) }
     } catch (e) {
-      throw new Error(e instanceof Error ? e.message : '读取文件失败')
+      throw new Error(e instanceof Error ? e.message : t('files.readFailed'))
     }
   }
   // 浏览器兜底：input[type=file]
@@ -525,6 +523,7 @@ async function pickAndReadText(extensions?: string[]): Promise<{ name: string; t
   })
 }
 
+/** 用当前界面语言选择导出位置并写入文本，区分保存、取消与失败。 */
 async function pickSaveAndWrite(defaultName: string, content: string): Promise<'saved' | 'cancelled' | 'error'> {
   const api = z()
   if (api && typeof api.showSaveDialog === 'function') {
@@ -535,7 +534,7 @@ async function pickSaveAndWrite(defaultName: string, content: string): Promise<'
     const path = safe(
       () =>
         api.showSaveDialog({
-          title: '保存导出文件',
+          title: t('files.saveExport'),
           defaultPath,
           filters: [{ name: ext.toUpperCase(), extensions: [ext] }]
         }),
@@ -843,11 +842,12 @@ export function createZtoolsPlatform(): PlatformApi {
         async status(): Promise<AddressModelStatus | null> {
           return safeAsync(async () => p.addrModelStatus(dir), null)
         },
+        /** 转发模型下载进度，对空结果提供当前语言的失败提示。 */
         async download(onProgress?: (p: AddressModelProgress) => void): Promise<AddressModelDownloadResult> {
           // preload 与本进程同上下文，回调可直接传（进度不需要跨进程序列化）
           try {
             const result = await p.addrModelDownload(dir, onProgress)
-            return result ?? { ok: false, error: '下载未返回结果' }
+            return result ?? { ok: false, error: t('files.noDownloadResult') }
           } catch (e) {
             return { ok: false, error: e instanceof Error ? e.message : String(e) }
           }
@@ -858,8 +858,9 @@ export function createZtoolsPlatform(): PlatformApi {
         async remove(): Promise<boolean> {
           return safe(() => p.addrModelRemove(dir), false)
         },
+        /** 从文本提取地址，宿主出错时返回空命中和本地化提示。 */
         async extract(text: string): Promise<AddressExtractResult> {
-          return safeAsync(async () => p.addrModelExtract(dir, text), { ok: false, hits: [], error: '调用失败' })
+          return safeAsync(async () => p.addrModelExtract(dir, text), { ok: false, hits: [], error: t('files.callFailed') })
         },
         hosts(): string[] {
           return safe(() => (typeof p.ghProxyHosts === 'function' ? p.ghProxyHosts() : []), [])

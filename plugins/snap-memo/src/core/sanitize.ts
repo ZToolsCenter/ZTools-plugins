@@ -9,6 +9,7 @@ import {
   MAX_TAG_LEN,
   MAX_TAGS,
   QUICK_KEY_MODIFIERS,
+  QUICK_KEY_ORDER,
   SKINS,
   type Group,
   type Memo,
@@ -18,6 +19,7 @@ import {
 } from './types'
 import { MAX_MEMO_IMAGES, isImageOnlyContent, parseImageTokens } from './inlineImage'
 import { SMART_COPY_TYPES } from './smartCopy/types'
+import { ASSIGNABLE_KEYS } from './keyboardLayout'
 import { hasSecretMark, parseRich, plainToRich, richToHtml, secretizeText } from './richContent'
 
 /** UTF-8 字节数（与编辑器侧 new Blob().size 口径一致，避免中文内容绕过上限）。 */
@@ -49,6 +51,26 @@ function asBool(v: unknown, fallback = false): boolean {
 
 function asInt(v: unknown, fallback: number): number {
   return typeof v === 'number' && Number.isFinite(v) ? Math.trunc(v) : fallback
+}
+
+/** 基准字体大小的合法区间（与设置页滑杆范围一致）。 */
+export const BASE_FONT_MIN = 12
+export const BASE_FONT_MAX = 20
+
+/** 动画速度倍率区间（每 0.1 档可调，与设置页滑杆一致）。 */
+export const ANIMATION_SPEED_MIN = 0
+export const ANIMATION_SPEED_MAX = 3
+
+/** 基准字体大小归一化：非法值回退默认，越界值收敛到最近边界。 */
+function clampFontSize(v: unknown, fallback: number): number {
+  const n = asInt(v, fallback)
+  return Math.min(BASE_FONT_MAX, Math.max(BASE_FONT_MIN, n))
+}
+
+/** 动画速度倍率归一化：非法值回退默认，并限制在 0~3、精确到 0.1。 */
+function clampAnimationSpeed(v: unknown, fallback: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback
+  return Math.round(Math.min(ANIMATION_SPEED_MAX, Math.max(ANIMATION_SPEED_MIN, n)) * 10) / 10
 }
 
 function asTimestamp(v: unknown, fallback: number | null): number | null {
@@ -182,8 +204,32 @@ export function sanitizeGroup(raw: unknown): Group | null {
   }
 }
 
+/** 只保留合法的单个数字或字母，统一小写并去重。空数组表示用户主动启用所有键。 */
+function sanitizeDisabledQuickKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [...DEFAULT_SETTINGS.disabledQuickKeys]
+  const disabled = new Set<string>()
+  for (const value of raw) {
+    if (typeof value === 'string' && /^[0-9a-z]$/i.test(value)) disabled.add(value.toLowerCase())
+  }
+  return [...QUICK_KEY_ORDER].filter((key) => disabled.has(key))
+}
+
+/** 保留合法的自定义顺序并去重。旧版只补齐数字和字母，避免升级后自动启用功能键。 */
+function sanitizeQuickKeyOrder(raw: unknown): string[] {
+  const order = new Set<string>()
+  if (Array.isArray(raw)) {
+    for (const value of raw) {
+      if (typeof value !== 'string') continue
+      const key = /^[A-Z]$/.test(value) ? value.toLowerCase() : value
+      if (ASSIGNABLE_KEYS.has(key)) order.add(key)
+    }
+  }
+  return [...new Set([...order, ...QUICK_KEY_ORDER])]
+}
+
 /**
- * 归一化设置：任何坏字段回退默认值，永不返回 null（设置坏了也要能用）。
+ * 归一化设置：缺失或非法的字段回退默认值（含旧版未保存的界面语言），永不返回 null。
+ * 序号禁用名单缺失时保留原版编号，显式配置则只接受数字和字母。
  * smartCopy 为嵌套对象：整体缺失/坏形回退默认；逐类型补全缺省键（旧版本设置无此字段时自动落默认）。
  */
 export function sanitizeSettings(raw: unknown): Settings {
@@ -205,14 +251,22 @@ export function sanitizeSettings(raw: unknown): Settings {
       : base.sortBy,
     density: density === 'compact' ? 'compact' : density === 'comfortable' ? 'comfortable' : base.density,
     listMode: listMode === 'full' ? 'full' : listMode === 'brief' ? 'brief' : base.listMode,
+    // 老版本和不支持的语言统一沿用默认中文。
+    locale: r.locale === 'en-US' || r.locale === 'zh-CN' ? r.locale : base.locale,
     themeMode:
       themeMode === 'light' || themeMode === 'dark' || themeMode === 'system' ? themeMode : base.themeMode,
     // 旧版设置没有皮肤字段：回退默认石墨；未知皮肤名（降级/手改数据）同样回退，不让界面无样式
     skin: (SKINS as readonly string[]).includes(skin) ? (skin as Settings['skin']) : base.skin,
+    // 基准字体大小：合法区间 12~20px，越界/非法值收敛回最近边界或默认值
+    baseFontSize: clampFontSize(r.baseFontSize, base.baseFontSize),
+    // 动画速度倍率：限制在 0~3，按 0.1 档归一化；旧版设置缺失时默认 1
+    animationSpeed: clampAnimationSpeed(r.animationSpeed, base.animationSpeed),
     // 旧版设置没有该字段时回退 Alt；非法值同样回退，避免记忆了一串无效修饰键
     quickKeyModifier: (QUICK_KEY_MODIFIERS as readonly string[]).includes(quickKeyModifier)
       ? (quickKeyModifier as Settings['quickKeyModifier'])
       : base.quickKeyModifier,
+    disabledQuickKeys: sanitizeDisabledQuickKeys(r.disabledQuickKeys),
+    quickKeyOrder: sanitizeQuickKeyOrder(r.quickKeyOrder),
     restoreClipboard: asBool(r.restoreClipboard, base.restoreClipboard),
     recordUsage: asBool(r.recordUsage, base.recordUsage),
     imageOcrEnabled: asBool(r.imageOcrEnabled, base.imageOcrEnabled),

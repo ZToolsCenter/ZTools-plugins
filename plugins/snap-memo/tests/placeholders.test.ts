@@ -3,6 +3,7 @@ import {
   formatDate,
   hasInputPlaceholder,
   parsePlaceholders,
+  previewTemplate,
   resolveSegments,
   resolveTemplate
 } from '../src/core/placeholders'
@@ -35,6 +36,32 @@ describe('parsePlaceholders', () => {
   it('带参数占位符解析 arg', () => {
     const segs = parsePlaceholders('{date:YYYY/MM/DD}')
     expect(segs[0]).toMatchObject({ type: 'ph', name: 'date', arg: 'YYYY/MM/DD' })
+  })
+})
+
+describe('编辑器变量预览', () => {
+  it('普通正文、未知变量和转义变量不占用预览栏', () => {
+    expect(previewTemplate('普通正文 {unknown} \\{date}')).toBeNull()
+  })
+
+  it('按原文定位高亮，跳过转义变量和未知变量', () => {
+    const input = '\\{date} {foo} {date+1} {weekday}'
+    const matches: string[] = []
+    parsePlaceholders(input, (start, end) => matches.push(input.slice(start, end)))
+    expect(matches).toEqual(['{date+1}', '{weekday}'])
+  })
+
+  it('摘要只显示变量值，展开保留原文换行和缩进', () => {
+    expect(previewTemplate('  {date} {weekday} 工作总结\n明日（{date+1}）\n', NOW)).toEqual({
+      summary: '2026-10-24 · 星期六 · 2026-10-25',
+      text: '  2026-10-24 星期六 工作总结\n明日（2026-10-25）\n'
+    })
+  })
+
+  it('随机值只生成一次，未填写的变量保留原文', () => {
+    const result = previewTemplate('{uuid}\n{input:姓名}')
+    expect(result?.summary).toBe(result?.text.replace('\n', ' · '))
+    expect(previewTemplate('{input:姓名}')?.text).toBe('{input:姓名}')
   })
 })
 

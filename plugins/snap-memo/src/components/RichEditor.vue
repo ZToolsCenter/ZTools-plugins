@@ -74,8 +74,11 @@ import {
 } from '../core/richDom'
 import Icon from './Icon.vue'
 import type { IconName } from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 import { flattenBlockText, quoteRangeAt, resolveParts } from '../core/quoteSelect'
+import { parsePlaceholders } from '../core/placeholders'
+import { computeContextMenuPlacement } from '../core/popupPosition'
+import { bindEditorQuickKeys } from '../core/quickKeyBadges'
 
 const props = defineProps<{
   /** 正文的纯文本投影（含行内图片标记 {img:<slotId>}）。 */
@@ -84,15 +87,17 @@ const props = defineProps<{
   html: string
   /** 图片槽 ID → 展示 src（父级响应式；未就绪的槽可缺省，就绪后自动补上）。 */
   imageSources: Record<string, string>
-  /** 暂存一张待保存的图片像素（dataURL → 槽 ID）；非法/超量时由 store 提示并返回 null。 */
+  /** 校验并持久化新图片像素（dataURL → 槽 ID）；非法、超量或存储失败时提示并返回 null。 */
   stageImage: (dataUrl: string) => string | null
   placeholder?: string
+  titleEditing?: boolean
   store: AppStore
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', value: string): void
   (e: 'update:html', value: string): void
+  (e: 'pick-image'): void
 }>()
 
 const wrapRef = ref<HTMLDivElement | null>(null)
@@ -101,9 +106,9 @@ const linkUrlRef = ref<HTMLInputElement | null>(null)
 
 const modLabel = platform.isMac ? '⌘+' : 'Ctrl+'
 
-/** 粘贴的 HTML 里出现这些标签才算「带格式」：终端 / 代码编辑器复制的内容只有换行与着色 span，按纯文本处理。 */
+/** 粘贴的 HTML 里出现这些标签才进入富文本解析；段落标签也要识别，避免浏览器复制块级内容时纯文本分隔被误读为空行。 */
 const RICH_EVIDENCE =
-  /<(?:strong|b|i|em|u|s|strike|del|ins|sub|sup|a|h[1-6]|ul|ol|li|blockquote|pre|table|td|th|code)\b/i
+  /<(?:p|div|strong|b|i|em|u|s|strike|del|ins|sub|sup|a|h[1-6]|ul|ol|li|blockquote|pre|table|td|th|code)\b/i
 
 type BlockKind = 'p' | 'h1' | 'h2' | 'h3' | 'ul' | 'ol' | 'quote'
 
@@ -156,11 +161,12 @@ const INDENT = '  '
 
 const pop = computed(() => props.store.state.editorPop)
 /** 弹层的水平位置：对齐触发按钮的左缘（相对工具栏）；伸出编辑区时往左收，见下方 watch。 */
+const barRef = ref<HTMLElement | null>(null)
+const popTop = ref(0)
 const popLeft = ref(0)
 const popRef = ref<HTMLElement | null>(null)
 const contextOpen = ref(false)
-const contextPosition = ref({ left: 0, top: 0 })
-const contextOrigin = ref('top left')
+const contextStyle = ref({ left: '0px', top: '0px', transformOrigin: 'left top' })
 const contextRef = ref<HTMLElement | null>(null)
 const contextHasSelection = ref(false)
 
@@ -192,6 +198,29 @@ const states = ref({
 const blockKind = ref<BlockKind>('p')
 /** 光标所在的表格（表格操作条据此显示）。 */
 const activeTable = ref<HTMLTableElement | null>(null)
+const tableBarRef = ref<HTMLElement | null>(null)
+
+/** 弹层复用同一容器，切换内容也要在渲染后重新编号。关闭时立即撤销淡出节点的键位。 */
+watch(
+  [barRef, tableBarRef, popRef, pop, props.store.computed.editorQuickKeys],
+  ([bar, tableBar, panel, kind, keys], _, onCleanup) => {
+    if (!bar || (kind && !panel)) return
+    onCleanup(bindEditorQuickKeys(bar, tableBar, keys, kind ? panel : null))
+  },
+  { flush: 'post' }
+)
+
+const linkInputFocused = ref(false)
+/** 正文聚焦时照常显示当前层的序号。链接输入框保留 Shift 输入，不显示对应键帽。 */
+const showToolKeys = computed(() => {
+  const state = props.store.state
+  const typingWithShift = state.settings.quickKeyModifier === 'shift' && pop.value === 'link' && linkInputFocused.value
+  return state.view === 'editor' && state.quickKeysVisible &&
+    props.store.computed.editorQuickKeys.value.length > 0 && !typingWithShift &&
+    !props.titleEditing && !contextOpen.value &&
+    !state.editorMeta && !state.confirm && !state.lightbox && !state.helpVisible &&
+    !state.pendingPaste && !state.contextMenu && state.tourStep === null
+})
 /** 编辑区没有任何内容（显示占位文案；:empty 伪类在浏览器留下 <br> 时靠不住）。 */
 const empty = ref(true)
 
@@ -200,12 +229,14 @@ const linkText = ref('')
 const linkInvalid = ref(false)
 const pick = ref({ rows: 0, cols: 0 })
 
+/** 按界面语言生成内嵌图片和代码块控件的文案。 */
 const domLabels = computed<RichDomLabels>(() => ({
   copy: t('richEditor.codeCopy'),
   edit: t('richEditor.codeEdit'),
   done: t('richEditor.codeDone'),
   delete: t('richEditor.codeDelete'),
   language: t('richEditor.codeLanguage'),
+  plain: t('richEditor.plain'),
   imageHint: t('richEditor.imageHint')
 }))
 
@@ -339,11 +370,31 @@ function sync(): void {
   const html = isRichFormatted(nodes) ? richToHtml(nodes) : ''
   const plain = richToPlain(nodes)
   empty.value = plain === ''
+  refreshVariableHighlights(el)
   if (plain === lastPlain && html === lastHtml) return
   lastPlain = plain
   lastHtml = html
   emit('update:modelValue', plain)
   emit('update:html', html)
+}
+
+/** 用原生高亮绘制变量，保留跨行内格式的文本选区，不向正文和撤销历史插入额外节点。 */
+function refreshVariableHighlights(root: HTMLElement): void {
+  if (!CSS.highlights || typeof Highlight === 'undefined') return
+  const marks = new Highlight()
+  for (const block of root.children) {
+    if (!block.textContent?.includes('{')) continue
+    const { text, parts } = flattenBlockText(block)
+    parsePlaceholders(text, (start, end) => {
+      const hit = resolveParts(parts, start, end)
+      if (!hit) return
+      const range = document.createRange()
+      range.setStart(...hit.start)
+      range.setEnd(...hit.end)
+      marks.add(range)
+    })
+  }
+  CSS.highlights.set('snap-memo-variable', marks)
 }
 
 /** 摘掉光标不在其中的空落点：只含零宽锚点的段落、浏览器留的空列表项。 */
@@ -654,10 +705,12 @@ function togglePop(kind: EditorPop, e: MouseEvent): void {
   openPop(kind, e)
 }
 
+/** 保留选区，在实际工具栏下沿打开弹层，窄窗换行时仍与触发按钮左侧对齐。 */
 function openPop(kind: EditorPop, e?: MouseEvent): void {
   rememberSelection()
   const btn = e?.currentTarget as HTMLElement | null
   popLeft.value = btn?.offsetLeft ?? 0
+  popTop.value = barRef.value?.offsetHeight ?? 0
   props.store.actions.setEditorPop(kind)
 }
 
@@ -665,11 +718,7 @@ function closePop(): void {
   props.store.actions.setEditorPop(null)
 }
 
-/** 在编辑区呼出快捷菜单，并把上下文选区保留下来供格式操作继续使用。 */
-/**
- * 在右键点作为菜单锚点弹出：优先向右下展开，空间不足时翻转到左/上，并将锚点设为对应角。
- * 先以鼠标坐标挂载，让进入动画从指针处开始；测量后再修正方向和最终坐标。
- */
+/** 保留编辑选区，待菜单挂载后按实际尺寸确定右键位置对应的展开方向和原点。 */
 function onRootContextmenu(e: MouseEvent): void {
   e.preventDefault()
   const root = rootRef.value
@@ -684,20 +733,11 @@ function onRootContextmenu(e: MouseEvent): void {
   rememberSelection()
   contextHasSelection.value = Boolean(savedRange && !savedRange.collapsed)
   closePop()
-  contextPosition.value = { left: e.clientX, top: e.clientY }
-  contextOrigin.value = 'top left'
   contextOpen.value = true
   void nextTick(() => {
     const menu = contextRef.value
     if (!menu) return
-    const gap = 6
-    const openLeft = e.clientX + menu.offsetWidth > window.innerWidth - gap
-    const openUp = e.clientY + menu.offsetHeight > window.innerHeight - gap
-    contextOrigin.value = `${openLeft ? 'right' : 'left'} ${openUp ? 'bottom' : 'top'}`
-    contextPosition.value = {
-      left: Math.max(gap, Math.min(openLeft ? e.clientX - menu.offsetWidth : e.clientX, window.innerWidth - menu.offsetWidth - gap)),
-      top: Math.max(gap, Math.min(openUp ? e.clientY - menu.offsetHeight : e.clientY, window.innerHeight - menu.offsetHeight - gap))
-    }
+    contextStyle.value = computeContextMenuPlacement(e.clientX, e.clientY, menu, window)
     menu.focus({ preventScroll: true })
   })
 }
@@ -1144,12 +1184,24 @@ function selectedBlocks(root: HTMLElement, range: Range): HTMLElement[] {
   return hit.filter((el) => !hit.some((other) => other !== el && other.contains(el)))
 }
 
+/** 将菜单选择应用到原选区。空白备忘先补一个光标落点，允许先选标题、列表或引用再输入。 */
 function setBlock(kind: BlockKind): void {
   const root = rootRef.value
+  if (!root) return
+  if (!root.hasChildNodes()) {
+    const slot = caretSlot()
+    root.append(slot)
+    caretInto(slot)
+  }
   const range = focusRange()
-  if (!root || !range) return
-  settleRoot(root)
-  const blocks = selectedBlocks(root, range)
+  if (!range) return
+  // 首次输入的裸文本被包进段落时，保留原光标在文字中的位置。
+  if (range.startContainer.parentNode === root && range.startContainer.nodeType === Node.TEXT_NODE) {
+    withBookmark(() => settleRoot(root))
+  } else {
+    settleRoot(root)
+  }
+  const blocks = selectedBlocks(root, currentRange(root) ?? range)
   if (blocks.length === 0) {
     closePop()
     return
@@ -1336,14 +1388,43 @@ function decorateImages(root: HTMLElement): void {
   }
 }
 
-/** 在光标处插入一段内容（粘贴 / 拖入）：只有一段就并入光标所在块；多块则拆开当前块落在中间。 */
+/** 在光标处插入一段内容（粘贴 / 拖入）：单段并入当前块，多块按块结构插入；替换全文时先清除浏览器留下的空块占位。 */
 function insertNodes(nodes: RichNode[]): void {
   const root = rootRef.value
   if (!root || nodes.length === 0) return
   const range = focusRange()
   if (!range) return
   settleRoot(root)
+  const contentRange = document.createRange()
+  contentRange.selectNodeContents(root)
+  const replacesAll =
+    range.compareBoundaryPoints(Range.START_TO_START, contentRange) <= 0 &&
+    range.compareBoundaryPoints(Range.END_TO_END, contentRange) >= 0
   range.deleteContents()
+  const hasRemainingContent =
+    (root.textContent ?? '').replace(/\u200B/g, '').length > 0 ||
+    root.querySelector('img, table, .code-block, hr, ul, ol') !== null
+  if (replacesAll || !hasRemainingContent) {
+    // 全选或清空最后一段后，Chromium 可能留下空段落 / <br>；清除占位后从根节点开头插入。
+    root.replaceChildren()
+    range.setStart(root, 0)
+    range.collapse(true)
+  } else if (range.startContainer === root) {
+    // 光标处于块边界且相邻位置是空段落时，用该空段落作为粘贴落点，避免多块内容被推到下一行。
+    const offset = range.startOffset
+    const next = root.childNodes[offset]
+    const prev = root.childNodes[offset - 1]
+    const empty = [next, prev].find(
+      (node): node is HTMLElement =>
+        node instanceof HTMLElement && node.matches('p, h1, h2, h3, h4') && isEmptyBlock(node)
+    )
+    if (empty) {
+      const index = Array.prototype.indexOf.call(root.childNodes, empty)
+      empty.remove()
+      range.setStart(root, index)
+      range.collapse(true)
+    }
+  }
   const single = nodes.length === 1 && nodes[0].t === 'el' && nodes[0].tag === 'p' ? nodes[0] : null
   if (single) {
     // 往标题 / 列表项里粘贴一段文字，仍然是标题 / 列表项
@@ -1359,26 +1440,51 @@ function insertNodes(nodes: RichNode[]): void {
   } else {
     const frag = richToDom(nodes, domOpts.value)
     const block = blockAt(range.startContainer, root)
-    const last = frag.lastChild
-    if (!block || block.tagName === 'TD' || block.tagName === 'TH') {
-      range.insertNode(frag)
-      if (last) {
-        range.setStartAfter(last)
+    const firstNode = nodes[0]
+    if (
+      nodes.length > 1 &&
+      firstNode?.t === 'el' &&
+      firstNode.tag === 'p' &&
+      block &&
+      block.tagName !== 'TD' &&
+      block.tagName !== 'TH' &&
+      !isEmptyBlock(block)
+    ) {
+      // 多段粘贴到有内容的块中时，首段从光标处续接；剩余段落插在当前块尾部与原尾文之间。
+      const tail = splitBlockAt(range, block)
+      const firstPart = richToDom(firstNode.children, domOpts.value)
+      const firstPartEnd = firstPart.lastChild
+      range.insertNode(firstPart)
+      if (firstPartEnd) {
+        range.setStartAfter(firstPartEnd)
         range.collapse(true)
         selectRange(range)
       }
-    } else if (isEmptyBlock(block)) {
-      // 光标停在一个空块里：它直接让位，内容后面接一个续写落点
-      const landing = caretSlot()
-      block.replaceWith(frag, landing)
-      caretInto(landing)
-    } else {
-      const tail = splitBlockAt(range, block)
-      // 光标之后的半截（没有则新建一个空落点）承接续写
-      const landing = tail ?? caretSlot()
+      frag.removeChild(frag.firstChild!)
       if (tail) tail.parentNode!.insertBefore(frag, tail)
-      else block.after(frag, landing)
-      caretInto(landing)
+      else block.after(frag, caretSlot())
+    } else {
+      const last = frag.lastChild
+      if (!block || block.tagName === 'TD' || block.tagName === 'TH') {
+        range.insertNode(frag)
+        if (last) {
+          range.setStartAfter(last)
+          range.collapse(true)
+          selectRange(range)
+        }
+      } else if (isEmptyBlock(block)) {
+        // 光标停在一个空块里：它直接让位，内容后面接一个续写落点
+        const landing = caretSlot()
+        block.replaceWith(frag, landing)
+        caretInto(landing)
+      } else {
+        const tail = splitBlockAt(range, block)
+        // 光标之后的半截（没有则新建一个空落点）承接续写
+        const landing = tail ?? caretSlot()
+        if (tail) tail.parentNode!.insertBefore(frag, tail)
+        else block.after(frag, landing)
+        caretInto(landing)
+      }
     }
   }
   decorateImages(root)
@@ -1561,7 +1667,10 @@ function moveCaretOutsideInlineShell(shell: HTMLElement, dir: -1 | 1): void {
   caretTo(drop, dir > 0 ? (drop as Text).length : 0)
 }
 
-/** 正文键盘路由：组合输入期间保留原生行为；在行内原子区块边界显式提供可离开的光标位置。 */
+/**
+ * 正文键盘路由：保留输入法和文本编辑快捷键，在行内原子区块边界提供可离开的光标位置。
+ * 工具序号由全局捕获层统一处理，避免一次按键切换两次格式。
+ */
 function onKeydown(e: KeyboardEvent): void {
   // IME 组合输入期间的按键是输入法自己的，不拦截
   if (e.isComposing || e.keyCode === 229) return
@@ -2042,14 +2151,16 @@ function preferTagsOverCss(): void {
 onMounted(() => {
   preferTagsOverCss()
   renderFromModel()
+  if (rootRef.value) refreshVariableHighlights(rootRef.value)
   document.addEventListener('selectionchange', refresh)
   document.addEventListener('pointerdown', onDocPointerDown, true)
   document.addEventListener('pointerdown', onContextOutsidePointer, true)
 })
 
 onBeforeUnmount(() => {
-  // 卸载时只收尾上抛，不碰选区与焦点，并清除合并输入用的定时器。
+  // 同步最后的输入后清除文档级变量高亮，释放对编辑器节点的引用。
   flushSync(true)
+  CSS.highlights?.delete('snap-memo-variable')
   if (historyTimer !== null) {
     clearTimeout(historyTimer)
     historyTimer = null
@@ -2061,8 +2172,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="wrapRef" class="rich-wrap">
-    <div class="rich-bar" role="toolbar" :aria-label="t('richEditor.toolbar')" @mousedown="onBarMousedown">
+  <div ref="wrapRef" class="rich-wrap" :class="{ 'show-tool-keys': showToolKeys }">
+    <div ref="barRef" class="rich-bar" role="toolbar" :aria-label="t('richEditor.toolbar')" @mousedown="onBarMousedown">
       <button
         type="button"
         class="rich-tool rich-tool--block"
@@ -2139,6 +2250,15 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="rich-tool"
+        :title="t('editor.insertImage')"
+        :aria-label="t('editor.insertImage')"
+        @click="emit('pick-image')"
+      >
+        <Icon name="image" :size="15" />
+      </button>
+      <button
+        type="button"
+        class="rich-tool"
         :class="{ on: states.link }"
         :title="`${t('richEditor.link')}（${modLabel}K）`"
         :aria-label="t('richEditor.link')"
@@ -2211,7 +2331,7 @@ onBeforeUnmount(() => {
 
     <!-- 表格操作条：光标进入表格时出现 -->
     <Transition name="fade">
-      <div v-if="activeTable" class="rich-tablebar" @mousedown="onBarMousedown">
+      <div v-if="activeTable" ref="tableBarRef" class="rich-tablebar" @mousedown="onBarMousedown">
         <span class="rich-tablebar-label">{{ t('richEditor.table') }}</span>
         <button type="button" class="rich-tool rich-tool--text" @click="tableOp('addRow')">
           {{ t('richEditor.tableAddRow') }}
@@ -2261,11 +2381,7 @@ onBeforeUnmount(() => {
         v-if="contextOpen"
         ref="contextRef"
         class="rich-context-menu"
-        :style="{
-          left: `${contextPosition.left}px`,
-          top: `${contextPosition.top}px`,
-          transformOrigin: contextOrigin
-        }"
+        :style="contextStyle"
         :class="{ 'has-selection': contextHasSelection }"
         role="menu"
         tabindex="-1"
@@ -2294,7 +2410,7 @@ onBeforeUnmount(() => {
     </Transition>
 
     <Transition name="fade">
-      <div v-if="pop" ref="popRef" class="rich-pop" :style="{ left: `${popLeft}px` }">
+      <div v-if="pop" ref="popRef" class="rich-pop" :style="{ left: `${popLeft}px`, top: `${popTop}px` }">
         <template v-if="pop === 'block'">
           <button
             v-for="item in BLOCK_ITEMS"
@@ -2355,7 +2471,13 @@ onBeforeUnmount(() => {
           />
         </template>
 
-        <form v-else-if="pop === 'link'" class="rich-form" @submit.prevent="applyLink">
+        <form
+          v-else-if="pop === 'link'"
+          class="rich-form"
+          @focusin="linkInputFocused = ($event.target as HTMLElement).tagName === 'INPUT'"
+          @focusout="linkInputFocused = false"
+          @submit.prevent="applyLink"
+        >
           <input
             ref="linkUrlRef"
             v-model="linkUrl"
@@ -2404,24 +2526,28 @@ onBeforeUnmount(() => {
   position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
 }
 
-/* ---- 工具栏 ---- */
+/* 工具栏窄窗换行，保留所有格式操作和键盘焦点。 */
 .rich-bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 1px;
-  padding: 3px 4px;
-  border: var(--sm-control-border-w) solid var(--sm-border);
-  border-bottom: none;
-  border-radius: var(--sm-radius-s) var(--sm-radius-s) 0 0;
-  background: var(--sm-surface-2);
-  overflow: visible;
+  gap: 2px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--sm-border);
   position: relative;
   z-index: 2;
+}
+
+@media (max-width: 600px) {
+  .rich-bar .rich-sep {
+    display: none;
+  }
 }
 
 .rich-tool {
@@ -2435,10 +2561,9 @@ onBeforeUnmount(() => {
   height: 24px;
   padding: 0 4px;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--sm-radius-s);
   background: transparent;
   color: var(--sm-text-2);
-  cursor: pointer;
   transition:
     background var(--sm-dur-fast) var(--sm-ease-out),
     color var(--sm-dur-fast) var(--sm-ease-out);
@@ -2448,6 +2573,11 @@ onBeforeUnmount(() => {
 .rich-tool.open {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.rich-tool:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 .rich-tool.on {
@@ -2497,19 +2627,18 @@ onBeforeUnmount(() => {
 .rich-editor {
   position: relative;
   flex: 1;
-  min-height: 100px;
+  min-height: 0;
   overflow-y: auto;
-  padding: 8px 10px;
+  padding: 12px 16px;
   outline: none;
-  background: var(--sm-surface);
-  border: var(--sm-control-border-w) solid var(--sm-border);
-  border-radius: 0 0 var(--sm-radius-s) var(--sm-radius-s);
   user-select: text;
   caret-color: var(--sm-accent);
 }
 
-.rich-editor:focus {
-  border-color: var(--sm-accent);
+.rich-editor ::highlight(snap-memo-variable),
+.rich-editor::highlight(snap-memo-variable) {
+  background-color: var(--sm-accent-soft);
+  color: var(--sm-accent-text);
 }
 
 /*
@@ -2539,24 +2668,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.context-pop-enter-active {
-  transition:
-    opacity 140ms var(--sm-ease-out),
-    transform 140ms var(--sm-ease-out);
-}
-
-.context-pop-leave-active {
-  transition:
-    opacity var(--sm-dur-fast) var(--sm-ease-in),
-    transform var(--sm-dur-fast) var(--sm-ease-in);
-}
-
-.context-pop-enter-from,
-.context-pop-leave-to {
-  opacity: 0;
-  transform: scaleX(0.01) scaleY(0.01);
-}
-
 .rich-context-menu {
   position: fixed;
   z-index: 50;
@@ -2579,13 +2690,12 @@ onBeforeUnmount(() => {
   min-height: 30px;
   padding: 0 9px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: transparent;
   color: var(--sm-text);
   text-align: left;
   font: inherit;
   font-size: var(--sm-font-s);
-  cursor: pointer;
 }
 
 .rich-context-menu button :deep(svg) {
@@ -2603,6 +2713,10 @@ onBeforeUnmount(() => {
   background: var(--sm-hover);
 }
 
+.rich-context-menu button:active {
+  background: var(--sm-active);
+}
+
 .rich-context-sep {
   height: 1px;
   margin: 4px 3px;
@@ -2612,8 +2726,8 @@ onBeforeUnmount(() => {
 .rich-editor.is-empty::before,
 .rich-editor:empty::before {
   position: absolute;
-  top: 8px;
-  left: 10px;
+  top: 12px;
+  left: 16px;
   content: attr(data-placeholder);
   color: var(--sm-text-3);
   pointer-events: none;
@@ -2622,7 +2736,6 @@ onBeforeUnmount(() => {
 /* ---- 弹层（左缘对齐触发按钮，位置由组件按宽度夹过） ---- */
 .rich-pop {
   position: absolute;
-  top: 32px;
   z-index: 20;
   display: flex;
   align-items: center;
@@ -2646,7 +2759,6 @@ onBeforeUnmount(() => {
   background: transparent;
   color: var(--sm-text-2);
   font-size: var(--sm-font-s);
-  cursor: pointer;
 }
 
 .rich-opt:hover,
@@ -2655,13 +2767,16 @@ onBeforeUnmount(() => {
   color: var(--sm-text);
 }
 
+.rich-opt:active {
+  background: var(--sm-active);
+}
+
 .rich-swatch {
   width: 22px;
   height: 22px;
   padding: 0;
   border: 2px solid transparent;
   border-radius: 50%;
-  cursor: pointer;
   transition:
     transform var(--sm-dur-fast) var(--sm-ease-out),
     border-color var(--sm-dur-fast) var(--sm-ease-out);
@@ -2714,9 +2829,8 @@ onBeforeUnmount(() => {
   height: 22px;
   padding: 0;
   border: var(--sm-control-border-w) solid var(--sm-border);
-  border-radius: 3px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-surface-2);
-  cursor: pointer;
 }
 
 .rich-grid-cell.on {
@@ -2737,10 +2851,10 @@ onBeforeUnmount(() => {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 1px;
-  padding: 2px 6px;
-  border: var(--sm-control-border-w) solid var(--sm-border);
-  border-top: none;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--sm-border);
   background: var(--sm-surface-2);
 }
 

@@ -12,7 +12,7 @@ import { platform } from '../platform'
 import type { AppStore } from '../store/appStore'
 import { isQuickModifierHeld, type ModifierState } from '../core/quickKeys'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -111,7 +111,7 @@ function openLightbox(): void {
   padding: 0;
   vertical-align: -3px;
   border: var(--sm-control-border-w) solid var(--sm-border);
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-surface-2);
   color: var(--sm-text-3);
   cursor: copy;
@@ -141,9 +141,8 @@ function openLightbox(): void {
   max-height: 260px;
   max-width: 100%;
   margin: 2px 2px;
-  border-radius: 5px;
+  border-radius: var(--sm-radius-xs);
   border: var(--sm-control-border-w) solid var(--sm-border);
-  cursor: pointer;
 }
 
 /* 行内图悬浮操作条：右下角（独立悬浮窗 / 系统打开），触屏常显 */
@@ -175,16 +174,19 @@ function openLightbox(): void {
   align-items: center;
   justify-content: center;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 5px;
+  border-radius: var(--sm-radius-xs);
   background: rgba(15, 19, 28, 0.86);
   color: #fff;
-  cursor: pointer;
   padding: 0;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .inline-btn:hover {
   background: rgba(15, 19, 28, 0.97);
+}
+
+.inline-btn:active {
+  transform: translateY(0.5px);
 }
 
 .inline-img-missing {
@@ -194,7 +196,7 @@ function openLightbox(): void {
   padding: 5px 8px;
   margin: 0 2px;
   border: 1px dashed var(--sm-border-strong);
-  border-radius: 5px;
+  border-radius: var(--sm-radius-xs);
   color: var(--sm-text-3);
 }
 </style>
