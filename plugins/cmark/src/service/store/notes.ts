@@ -39,11 +39,11 @@ interface NoteState {
   activeMarks: Record<string, boolean>
   /** 光标所在的块类型 */
   activeBlock: { type: string; level?: number; checked?: boolean; lang?: string }
-  /** 当前笔记是否只读（locked.txt） */
+  /** 当前笔记是否只读（locked） */
   locked: boolean
   /** 每次 openNote 自增，用于强制编辑器重新灌入（同一 rel 重载时 effect 也要跑） */
   loadRevision: number
-  /** 当前笔记是否已设为全局搜索指令（near.txt） */
+  /** 当前笔记是否已设为全局搜索指令（near） */
   near: boolean
   /** 是否隐藏编辑工具栏 */
   toolbarHidden: boolean
@@ -70,7 +70,7 @@ interface NoteState {
   notesIndex: { rel: string; text: string }[]
   /** 命中表：rel -> 命中字段与片段 */
   searchHits: Record<string, { field: 'title' | 'content'; snippet: string }>
-  /** 命中文件的顺序：严格按目录树（受 order.txt 影响），上下键与默认命中都按它走 */
+  /** 命中文件的顺序：严格按目录树（受 order 影响），上下键与默认命中都按它走 */
   hitOrder: string[]
   /** 打开时磁盘文件的 mtime，用于检测外部改动 */
   diskMtime: number
@@ -195,7 +195,7 @@ export const useNotes = create<NoteState>((set, get) => ({
   },
 
   openNote(relRaw) {
-    // 统一分隔符 / 去掉 ./ 前缀：rel 可能来自 LMDB 里的旧 feature、AI 传的 id、手改的 near.txt，
+    // 统一分隔符 / 去掉 ./ 前缀：rel 可能来自 LMDB 里的旧 feature、AI 传的 id、手改的 near，
     // 格式不一致会让 hitOrder.indexOf(currentRel) 失配，表现为「按↓回到第一条」。
     const rel = String(relRaw ?? '').replace(/\\/g, '/').replace(/^\.\//, '').trim()
     if (!rel) return
@@ -234,7 +234,7 @@ export const useNotes = create<NoteState>((set, get) => ({
         return
       }
 
-      // 只读状态由数据层决定（locked.txt），界面据此禁写
+      // 只读状态由数据层决定（locked），界面据此禁写
       const st = await getPorts().ws.noteState(rel)
       if (get().loadRevision !== rev) return
       set({
@@ -396,7 +396,7 @@ export const useNotes = create<NoteState>((set, get) => ({
         hits[n.rel] = { field: 'content', snippet }
       }
     }
-    // 命中顺序必须跟目录树一致：索引是文件系统遍历序，树是 order.txt 排过的序，
+    // 命中顺序必须跟目录树一致：索引是文件系统遍历序，树是 order 排过的序，
     // 直接用 Object.keys 会出现「上下键跳着走」的问题
     const ordered: string[] = []
     const walk = (list: TreeNode[]) => {
@@ -487,7 +487,7 @@ export const useNotes = create<NoteState>((set, get) => ({
     set({ currentRel: '', content: '', savedContent: '', locked: false, near: false })
   },
 
-  /** 设为全局搜索指令：写 near.txt + 向 ZTools 注册 feature */
+  /** 设为全局搜索指令：写 near + 向 ZTools 注册 feature */
   async toggleNear() {
     const { currentRel, near, setMessage } = get()
     if (!currentRel) return
@@ -521,7 +521,7 @@ export const useNotes = create<NoteState>((set, get) => ({
    *
    * 旧版本把动态指令的 icon 写成 'logo'（没有扩展名），ZTools 拼出来的地址是
    * …/cmark-x.y.z.asar/logo，文件不存在 —— 在「快捷键 → 目标指令」这类列表里就是破图。
-   * 注册记录存在 ZTools 的 LMDB 里，只改代码不会更新它，所以每次启动按 near.txt
+   * 注册记录存在 ZTools 的 LMDB 里，只改代码不会更新它，所以每次启动按 near
    * 重新 setFeature 一遍（同 code 会覆盖），把老记录纠正过来。
    */
   async syncNearFeatures() {

@@ -11,6 +11,7 @@ import { MarkdownPlugin } from '@platejs/markdown'
 import { Code2, Save } from 'lucide-react'
 import { TablePlugin } from '@platejs/table/react'
 import { getTableAbove } from '@platejs/table'
+import { markToPlaceholder, placeholderToMd, protectSyntax } from '../../../core/domain/md-marks'
 import {
   AlignCenter,
   AlignLeft,
@@ -150,7 +151,13 @@ export function TableToolbar({ tableNode, onOpenChange }: { tableNode?: unknown;
       if (!node) {
         md = '（没有定位到表格，请先把光标放到表格里再点）'
       } else {
-        md = String(editor.getApi(MarkdownPlugin).markdown.serialize({ value: [node] as never }) || '')
+        // 必须走和编辑器保存同一条链：protectSyntax → markToPlaceholder → serialize → placeholderToMd。
+        // 直接 serialize 会绕过占位符，{type:'br'} 没有对应的 rule，@platejs/markdown 会 warn 后丢弃，
+        // 用户在表格代码面板点一次「保存」就把单元格里的 <br/> 永久删掉了。
+        const withPh = markToPlaceholder(protectSyntax([node] as never))
+        md = placeholderToMd(
+          String(editor.getApi(MarkdownPlugin).markdown.serialize({ value: withPh as never }) || '')
+        )
         if (!md.trim()) md = '（这个表格没有可序列化的内容）'
       }
     } catch (e) {

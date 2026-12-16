@@ -2,4 +2,7 @@
 node_modules/
 app/
 .tmp/
+release/
+.npm-publish/
+*.asar
 *.tgz

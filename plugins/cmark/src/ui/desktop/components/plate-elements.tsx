@@ -10,6 +10,7 @@
  * 这样 app.css 里那套样式可以直接复用。
  */
 import { KEYS } from 'platejs'
+import { Node as SlateNode } from 'slate'
 import type { PlateElementProps, PlateLeafProps } from 'platejs/react'
 import katex from 'katex'
 import { Diagram } from './plate-diagram'
@@ -23,6 +24,41 @@ import { TableToolbar } from './PlateTableToolbar'
 import { notes } from '../../../runtime/legacy-bridge'
 
 /* ---------------- 基础块 ---------------- */
+
+/**
+ * 行内换行：源码里的 <br/>。
+ *
+ * 渲染成真正的 <br>，不带任何可见标记 —— 独立成行时浏览器会把它显示成一行空白，
+ * 段内时就是一次换行，视觉上和原生换行完全一致。
+ * 刻意**不做成** Slate 的 void 元素：void 会被自动加 contenteditable=false，
+ * 光标只能停在它前后，用户既点不进这一行，Shift+Enter 之后也没法继续输入。
+ * 做成普通行内元素后，caret 能落在它内部的空文本子节点上，退格可以整块删掉它。
+ */
+export function BrElement({ attributes, children, element, editor }: PlateElementProps) {
+  // 这一行是不是「只有换行」（段落里除它之外没有可见文字）。
+  // 只有换行时不能再渲染 <br>：<p><span><br/>​</span></p> 会是两行高，
+  // 用户看到空行间距偏大；直接留空文本即可保持一行高，caret 也还在。
+  let alone = false
+  try {
+    const path = editor.api.findPath(element as never)
+    if (path && path.length > 0) {
+      const parent = SlateNode.get(editor as never, path.slice(0, -1)) as { children?: unknown[] }
+      const kids = (parent && parent.children ? parent.children : []) as { type?: string; text?: string }[]
+      const meaningful = kids.filter((k) => {
+        const t = String(k.type || '')
+        const txt = typeof k.text === 'string' ? k.text : ''
+        return t === 'br' || txt.replace(/​/g, '') !== ''
+      })
+      alone = meaningful.length === 1
+    }
+  } catch (e) {}
+  return (
+    <span {...attributes} className={alone ? 'md-br md-br-alone' : 'md-br'}>
+      {alone ? null : <br />}
+      {children}
+    </span>
+  )
+}
 
 export function ParagraphElement({ attributes, children, element, editor }: PlateElementProps) {
   const el = element as { checked?: boolean }
