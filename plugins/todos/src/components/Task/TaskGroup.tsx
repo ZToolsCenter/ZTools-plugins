@@ -17,6 +17,9 @@ interface TaskGroupProps {
   selectedTaskId?: string | null;
   onHoverTask?: (taskId: string | null) => void;
   onSelectTask?: (taskId: string) => void;
+  tabStopTaskId?: string | null;
+  onFocusTask?: (taskId: string) => void;
+  onOpenDatePicker?: (taskId: string) => void;
 }
 
 export function TaskGroup({
@@ -33,7 +36,10 @@ export function TaskGroup({
   hoveredTaskId,
   selectedTaskId,
   onHoverTask,
-  onSelectTask
+  onSelectTask,
+  tabStopTaskId,
+  onFocusTask,
+  onOpenDatePicker
 }: TaskGroupProps) {
   if (tasks.length === 0) {
     return null;
@@ -51,20 +57,36 @@ export function TaskGroup({
 
   const groupClass = getGroupClass();
 
+  const handleHeaderKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key === 'ArrowLeft' && !collapsed) {
+      event.preventDefault();
+      onToggleCollapse?.();
+    } else if (event.key === 'ArrowRight' && collapsed) {
+      event.preventDefault();
+      onToggleCollapse?.();
+    }
+  };
+
   return (
     <div className={`task-group ${collapsed ? 'collapsed' : ''} ${groupClass}`}>
-      <div
+      <button
+        type="button"
         className="task-group-header"
+        aria-expanded={!collapsed}
         onClick={onToggleCollapse}
+        onKeyDown={handleHeaderKeyDown}
       >
         <span className="task-group-title">
-          <span className="arrow">{collapsed ? '▶' : '▼'}</span>
+          <span className="arrow" aria-hidden="true">{collapsed ? '▶' : '▼'}</span>
           {title}
         </span>
         <span className="task-group-count">{tasks.length}</span>
-      </div>
+      </button>
       {!collapsed && (
-        <div className="task-group-list">
+        <div className="task-group-list" role="list">
           {tasks.map(task => (
             <TaskNode
               key={task.id}
@@ -79,6 +101,9 @@ export function TaskGroup({
               selectedTaskId={selectedTaskId}
               onHoverTask={onHoverTask}
               onSelectTask={onSelectTask}
+              tabStopTaskId={tabStopTaskId}
+              onFocusTask={onFocusTask}
+              onOpenDatePicker={onOpenDatePicker}
             />
           ))}
         </div>

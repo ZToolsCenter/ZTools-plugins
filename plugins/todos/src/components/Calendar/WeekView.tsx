@@ -11,6 +11,7 @@ interface WeekViewProps {
   hoveredTaskId?: string | null;
   onHoverTask?: (taskId: string | null) => void;
   onSelectTask?: (taskId: string) => void;
+  focusedDate?: string | null;
 }
 
 function hexToRgba(hex: string, alpha: number) {
@@ -20,7 +21,7 @@ function hexToRgba(hex: string, alpha: number) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-export function WeekView({ hoveredTaskId, onHoverTask, onSelectTask }: WeekViewProps) {
+export function WeekView({ hoveredTaskId, onHoverTask, onSelectTask, focusedDate }: WeekViewProps) {
   const { state, dispatch } = useAppContext();
   const { getCurrentWeek } = useCalendar();
   const { getCurrentTasks, addDateToTask, removeDateFromTask, completeTask } = useTasks();
@@ -83,6 +84,7 @@ export function WeekView({ hoveredTaskId, onHoverTask, onSelectTask }: WeekViewP
             date={dayDate}
             tasks={dayTasks}
             isToday={isToday(dayDate)}
+            isFocused={focusedDate === dayDate}
             accentColor={accentColor}
             taskViewMode={state.taskViewMode}
             dropTarget={state.dropTargetDate}

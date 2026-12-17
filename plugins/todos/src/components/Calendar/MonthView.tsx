@@ -1,11 +1,12 @@
-import React, { useState, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useCalendar } from '../../hooks/useCalendar';
 import { useTasks } from '../../hooks/useTasks';
 import { useAppContext } from '../../context/AppContext';
-import { DayCell } from './DayCell';
-import { isToday, getWeekStart, formatDate } from '../../utils/dateUtils';
+import { DayCell, DENSITY_ALPHAS } from './DayCell';
+import { isToday } from '../../utils/dateUtils';
 import { sortTasksByCompletion } from '../../utils/taskUtils';
 import { COLOR_SCHEMES } from '../../constants/colorSchemes';
+import { Task } from '../../types';
 
 interface MonthViewProps {
   hoveredTaskId?: string | null;
@@ -21,10 +22,10 @@ function hexToRgba(hex: string, alpha: number) {
   return `rgba(${r},${g},${b},${alpha})`;
 }
 
-export function MonthView({ hoveredTaskId, onHoverTask, onSelectTask, onDateClick }: MonthViewProps) {
+export function MonthView({ hoveredTaskId, onDateClick }: MonthViewProps) {
   const { state, dispatch } = useAppContext();
   const { getCurrentMonth } = useCalendar();
-  const { getCurrentTasks, completeTask, deleteTask, addDateToTask, removeDateFromTask } = useTasks();
+  const { getCurrentTasks, addDateToTask } = useTasks();
 
   const accentColor = useMemo(() => {
     const config = state.workspaceConfigs.find(c => c.id === state.currentWorkspace);
@@ -33,11 +34,45 @@ export function MonthView({ hoveredTaskId, onHoverTask, onSelectTask, onDateClic
     return { primary, border: hexToRgba(primary, 0.3) };
   }, [state.currentWorkspace, state.workspaceConfigs]);
 
-  const [hoveredDate, setHoveredDate] = useState<string | null>(null);
-
   const monthDays = getCurrentMonth();
   // 子任务也是可排期的完整任务，和主任务一样按自己的日期出现在排期里
   const tasks = getCurrentTasks();
+
+  const tasksByDate = useMemo(() => {
+    const map = new Map<string, Task[]>();
+    for (const task of tasks) {
+      for (const date of task.dates) {
+        const list = map.get(date);
+        if (list) list.push(task);
+        else map.set(date, [task]);
+      }
+    }
+    // 已完成的任务保留在当天，但排到最后
+    for (const [date, list] of map) {
+      map.set(date, sortTasksByCompletion(list));
+    }
+    return map;
+  }, [tasks]);
+
+  // 月视图不展示任务标题，改用密度总览：色阶统一按当月单日最大量归一化
+  let maxTaskCount = 1;
+  let monthTotal = 0;
+  let monthDone = 0;
+  let busiestDate = '';
+  let busiestCount = 0;
+  for (const { date, isCurrentMonth } of monthDays) {
+    if (!isCurrentMonth) continue;
+    const count = tasksByDate.get(date)?.length || 0;
+    if (count > maxTaskCount) maxTaskCount = count;
+    if (count > 0) {
+      monthTotal += count;
+      monthDone += tasksByDate.get(date)!.filter(t => t.status === 'done').length;
+      if (count > busiestCount) {
+        busiestCount = count;
+        busiestDate = date;
+      }
+    }
+  }
 
   const handleDrop = (date: string, e: React.DragEvent) => {
     e.preventDefault();
@@ -59,38 +94,34 @@ export function MonthView({ hoveredTaskId, onHoverTask, onSelectTask, onDateClic
     dispatch({ type: 'SET_DRAG_STATE', payload: { taskId: state.draggedTaskId, dropTarget: null } });
   };
 
-  const handleDragStart = (taskId: string) => {
-    dispatch({ type: 'SET_DRAG_STATE', payload: { taskId, dropTarget: null } });
-  };
-
-  const handleDragEnd = () => {
-    dispatch({ type: 'SET_DRAG_STATE', payload: { taskId: null, dropTarget: null } });
-  };
-
-  const handleRemoveDate = (taskId: string, date: string) => {
-    removeDateFromTask(taskId, date);
-  };
-
-  const handleMouseEnter = (date: string) => {
-    setHoveredDate(date);
-  };
-
-  const handleMouseLeave = () => {
-    setHoveredDate(null);
-  };
-
-  const getWeekStartStr = (dateStr: string) => {
-    const [year, month, day] = dateStr.split('-').map(Number);
-    const d = new Date(year, month - 1, day);
-    return formatDate(getWeekStart(d));
-  };
-
-  const isSameWeek = (date1: string, date2: string) => {
-    return getWeekStartStr(date1) === getWeekStartStr(date2);
-  };
-
   return (
     <div className="month-view">
+      <div className="month-summary">
+        <div className="month-stats">
+          {monthTotal > 0 ? (
+            <>
+              <span><strong>{monthTotal}</strong> 项排期</span>
+              <span>已完成 <strong>{monthDone}</strong></span>
+              <span>最忙 {Number(busiestDate.slice(8))}日 · <strong>{busiestCount}</strong> 项</span>
+            </>
+          ) : (
+            <span>本月暂无排期</span>
+          )}
+        </div>
+        <div className="density-legend" title="颜色越深，当天排期越多">
+          <span>少</span>
+          {[1, 2, 3, 4].map(level => (
+            <i
+              key={level}
+              className="legend-swatch"
+              style={{
+                backgroundImage: `linear-gradient(${hexToRgba(accentColor.primary, DENSITY_ALPHAS[level])}, ${hexToRgba(accentColor.primary, DENSITY_ALPHAS[level])})`,
+              }}
+            />
+          ))}
+          <span>多</span>
+        </div>
+      </div>
       <div className="month-header">
         {['一', '二', '三', '四', '五', '六', '日'].map(day => (
           <div key={day} className="header-cell">周{day}</div>
@@ -98,9 +129,7 @@ export function MonthView({ hoveredTaskId, onHoverTask, onSelectTask, onDateClic
       </div>
       <div className="month-grid">
         {monthDays.map(({ date, isCurrentMonth }) => {
-          // 已完成的任务保留在当天，但置灰并排到最后
-          const dayTasks = sortTasksByCompletion(tasks.filter(t => t.dates.includes(date)));
-          const isHoveredWeek = hoveredDate ? isSameWeek(date, hoveredDate) : false;
+          const dayTasks = tasksByDate.get(date) || [];
           return (
             <DayCell
               key={date}
@@ -109,23 +138,14 @@ export function MonthView({ hoveredTaskId, onHoverTask, onSelectTask, onDateClic
               isToday={isToday(date)}
               accentColor={accentColor}
               isCurrentMonth={isCurrentMonth}
+              maxTaskCount={maxTaskCount}
               dropTarget={state.dropTargetDate}
               hoveredTaskId={hoveredTaskId}
               selectedTaskId={state.selectedTaskId}
-              isHoveredWeek={isHoveredWeek}
-              onHoverTask={onHoverTask}
-              onSelectTask={onSelectTask}
-              onComplete={completeTask}
-              onDelete={deleteTask}
-              onDragStart={handleDragStart}
-              onDragEnd={handleDragEnd}
-              onRemoveDate={handleRemoveDate}
               onDragOver={(e) => handleDragOver(date, e)}
               onDragLeave={(e) => handleDragLeave(date, e)}
               onDrop={(e) => handleDrop(date, e)}
               onClick={() => onDateClick?.(date)}
-              onMouseEnter={() => handleMouseEnter(date)}
-              onMouseLeave={handleMouseLeave}
             />
           );
         })}

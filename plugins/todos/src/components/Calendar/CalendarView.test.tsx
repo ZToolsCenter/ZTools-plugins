@@ -1,8 +1,10 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, fireEvent } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { CalendarView } from './CalendarView';
 import { AppProvider } from '../../context/AppContext';
 import { loadData } from '../../utils/storageUtils';
+import { formatDate } from '../../utils/dateUtils';
+import { DEFAULT_WORKSPACE_CONFIGS } from '../../constants/colorSchemes';
 
 jest.mock('../../utils/storageUtils', () => ({
   loadData: jest.fn(),
@@ -42,5 +44,29 @@ describe('CalendarView', () => {
   it('renders week view by default', () => {
     const { container } = render(<CalendarView />, { wrapper });
     expect(container.querySelector('.week-view')).toBeInTheDocument();
+  });
+
+  it('highlights the clicked day after jumping from month to week view', () => {
+    const today = formatDate(new Date());
+    mockedLoadData.mockReturnValue({
+      version: '1.0.0',
+      workspaces: { work: [], life: [], study: [] },
+      currentWorkspace: 'work',
+      workspaceConfigs: DEFAULT_WORKSPACE_CONFIGS,
+      viewMode: 'month',
+      layoutMode: 'split',
+      taskViewMode: 'tag',
+      taskColorMode: 'random',
+      currentDate: today,
+    });
+
+    const { container } = render(<CalendarView />, { wrapper });
+    fireEvent.click(container.querySelector(`.day-cell[data-date="${today}"]`)!);
+
+    const weekView = container.querySelector('.week-view')!;
+    expect(weekView).toBeInTheDocument();
+    const focusedRows = container.querySelectorAll('.day-row.focused');
+    expect(focusedRows).toHaveLength(1);
+    expect(focusedRows[0]).toHaveAttribute('data-date', today);
   });
 });

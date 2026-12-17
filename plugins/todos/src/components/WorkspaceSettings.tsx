@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { TaskColorMode, WorkspaceConfig } from '../types';
 import { COLOR_SCHEMES } from '../constants/colorSchemes';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import './WorkspaceSettings.css';
 
 interface WorkspaceSettingsProps {
@@ -14,6 +15,8 @@ interface WorkspaceSettingsProps {
 }
 
 export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayoutMode, colorMode, onChangeColorMode, onClose }: WorkspaceSettingsProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(dialogRef, { active: true, onClose });
   const [editingConfig, setEditingConfig] = useState<WorkspaceConfig | null>(null);
   const [newName, setNewName] = useState('');
   const [selectedScheme, setSelectedScheme] = useState('teal');
@@ -63,18 +66,26 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
 
   return (
     <div className="workspace-settings-overlay" onClick={onClose}>
-      <div className="workspace-settings" onClick={e => e.stopPropagation()}>
+      <div
+        ref={dialogRef}
+        className="workspace-settings"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="workspace-settings-title"
+        onClick={e => e.stopPropagation()}
+      >
         <div className="settings-header">
-          <h2>工作空间设置</h2>
-          <button className="close-btn" onClick={onClose}>×</button>
+          <h2 id="workspace-settings-title">工作空间设置</h2>
+          <button type="button" className="close-btn" onClick={onClose} aria-label="关闭设置">×</button>
         </div>
 
         {editingConfig ? (
           <div className="edit-form">
             <h3>编辑组</h3>
             <div className="form-group">
-              <label>名称</label>
+              <label htmlFor="workspace-name-input">名称</label>
               <input
+                id="workspace-name-input"
                 type="text"
                 className="app-input"
                 value={newName}
@@ -88,7 +99,9 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
                 {COLOR_SCHEMES.map(scheme => (
                   <button
                     key={scheme.id}
+                    type="button"
                     className={`scheme-option ${selectedScheme === scheme.id ? 'selected' : ''}`}
+                    aria-pressed={selectedScheme === scheme.id}
                     onClick={() => setSelectedScheme(scheme.id)}
                   >
                     <span className="scheme-color" style={{ backgroundColor: scheme.primary }}></span>
@@ -98,8 +111,8 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
               </div>
             </div>
             <div className="form-actions">
-              <button className="cancel-btn" onClick={() => setEditingConfig(null)}>取消</button>
-              <button className="save-btn" onClick={handleSaveEdit}>保存</button>
+              <button type="button" className="cancel-btn" onClick={() => setEditingConfig(null)}>取消</button>
+              <button type="button" className="save-btn" onClick={handleSaveEdit}>保存</button>
             </div>
           </div>
         ) : (
@@ -109,12 +122,12 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
                 <div key={config.id} className="workspace-item">
                   <span className="workspace-color" style={{ backgroundColor: getSchemeColor(config.colorScheme) }}></span>
                   <span className="workspace-name">{config.name}</span>
-                  <button className="edit-btn" onClick={() => handleEdit(config)}>编辑</button>
-                  <button className="delete-btn" onClick={() => handleDelete(config.id)}>删除</button>
+                  <button type="button" className="edit-btn" onClick={() => handleEdit(config)}>编辑</button>
+                  <button type="button" className="delete-btn" onClick={() => handleDelete(config.id)}>删除</button>
                 </div>
               ))}
             </div>
-            <button className="add-btn" onClick={handleAdd} disabled={configs.length >= 5}>
+            <button type="button" className="add-btn" onClick={handleAdd} disabled={configs.length >= 5}>
               + 添加新组
             </button>
 
@@ -124,7 +137,9 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
               <h3>布局模式</h3>
               <div className="layout-options">
                 <button
+                  type="button"
                   className={`layout-option ${layoutMode === 'split' ? 'active' : ''}`}
+                  aria-pressed={layoutMode === 'split'}
                   onClick={() => onChangeLayoutMode('split')}
                 >
                   <span className="layout-icon">
@@ -136,7 +151,9 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
                   <span className="layout-label">日历 + 待办</span>
                 </button>
                 <button
+                  type="button"
                   className={`layout-option ${layoutMode === 'pool-only' ? 'active' : ''}`}
+                  aria-pressed={layoutMode === 'pool-only'}
                   onClick={() => onChangeLayoutMode('pool-only')}
                 >
                   <span className="layout-icon">
@@ -153,7 +170,9 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
               <h3>任务颜色</h3>
               <div className="layout-options">
                 <button
+                  type="button"
                   className={`layout-option ${colorMode === 'status' ? 'active' : ''}`}
+                  aria-pressed={colorMode === 'status'}
                   onClick={() => onChangeColorMode('status')}
                   title="按完成状态取色：一眼看出哪些任务还没完成"
                 >
@@ -167,7 +186,9 @@ export function WorkspaceSettings({ configs, onUpdate, layoutMode, onChangeLayou
                   <span className="layout-label">按完成状态</span>
                 </button>
                 <button
+                  type="button"
                   className={`layout-option ${colorMode === 'random' ? 'active' : ''}`}
+                  aria-pressed={colorMode === 'random'}
                   onClick={() => onChangeColorMode('random')}
                   title="按任务取色：用不同颜色区分多任务，方便总览"
                 >

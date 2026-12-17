@@ -137,7 +137,13 @@
   display: flex;
   align-items: center;
   gap: var(--sp-2);
+  width: 100%;
+  padding: 0;
   margin-bottom: var(--sp-2);
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
   cursor: pointer;
   user-select: none;
 }
@@ -444,6 +450,38 @@
   .task-status-distribution {
     display: none;
   }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   UNDO TOAST
+   ═══════════════════════════════════════════════════════════ */
+.undo-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+  z-index: 1100;
+}
+
+.undo-toast-btn {
+  color: #5eead4;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 0 2px;
+}
+
+.undo-toast-btn:hover {
+  color: #99f6e4;
 }
 
 /* 子任务进度：2/3 */
