@@ -1,0 +1,18 @@
+# 依赖
+node_modules/
+
+# 构建产物
+src-ztools/dist/
+
+# 测试与临时输出
+test-results/
+playwright-report/
+*.log
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 环境变量
+.env
+.env.*
