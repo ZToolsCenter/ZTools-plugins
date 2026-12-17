@@ -10,7 +10,7 @@
 | 轻雪文字识别 | 识别选区文字，首次使用可能需要下载模型 |
 | 轻雪录屏 | 打开录屏工具栏，确认后开始录制 |
 
-这是社区适配插件，与 SnowAir 官方无隶属关系。它调用 [CM-idea 发布的 SnowAir Lite v0.1.33](https://github.com/CM-idea/SnowAir/releases/tag/v0.1.33-lite)，通过单次截图模式与现有托盘程序共存。无需另装轻雪。
+这是社区适配插件，与 SnowAir 官方无隶属关系。它调用 [CM-idea 发布的 SnowAir Lite v0.1.33](https://github.com/CM-idea/SnowAir/releases/tag/v0.1.33-lite)，通过单次截图模式与现有托盘程序共存。无需另装轻雪。启动轻雪后，插件会请求 ZTools 立即释放当前渲染进程。下次使用时重新加载，已打开的轻雪窗口不受影响。
 
 ## 程序与数据
 

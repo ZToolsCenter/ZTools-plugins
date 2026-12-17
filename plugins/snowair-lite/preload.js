@@ -1,6 +1,7 @@
 'use strict'
 const { spawn } = require('node:child_process')
 const path = require('node:path')
+const { setImmediate } = require('node:timers')
 const { executable } = require('./binary.js')
 
 const modes = { capture: [], long: ['--enter=long'], pin: ['--enter=pin'],
@@ -26,8 +27,14 @@ async function launch(args) {
   } catch (error) {
     await api.showNotification('轻雪截图启动失败 · ' + (error.code || error.message))
   } finally {
-    starting = false
-    await api.outPlugin()
+    // Return the headless command result before ZTools destroys its renderer.
+    setImmediate(async () => {
+      try {
+        await api.outPlugin(true)
+      } finally {
+        starting = false
+      }
+    })
   }
 }
 

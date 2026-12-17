@@ -2,7 +2,7 @@
   "name": "snowair-lite",
   "title": "轻雪截图 SnowAir",
   "description": "从 ZTools 直接框选截图、长截图、贴图、识别文字或录屏。基于 SnowAir Lite v0.1.33 的 Windows 社区插件。",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "SnowAir Lite 社区适配",
   "logo": "logo.png",
   "platform": ["win32"],
