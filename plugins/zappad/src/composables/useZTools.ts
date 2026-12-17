@@ -36,24 +36,42 @@ export function isDarkTheme(): boolean {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
 }
 
+// dbStorage 通过 IPC 落盘，无法克隆 Vue 响应式 Proxy（会抛
+// "An object could not be cloned"），写入前必须先转成纯数据。
+function toPlain<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  try {
+    return JSON.parse(JSON.stringify(value)) as T
+  } catch {
+    return value
+  }
+}
+
 // 数据库存储 - 使用 dbStorage
 export const storage = {
   set(key: string, value: any) {
-    const ztools = getZTools()
-    if (ztools?.dbStorage) {
-      ztools.dbStorage.setItem(key, value)
-    } else {
-      // fallback: localStorage
-      localStorage.setItem(`winlaunch:${key}`, JSON.stringify(value))
+    const plain = toPlain(value)
+    try {
+      const ztools = getZTools()
+      if (ztools?.dbStorage) {
+        ztools.dbStorage.setItem(key, plain)
+      } else {
+        // fallback: localStorage
+        localStorage.setItem(`winlaunch:${key}`, JSON.stringify(plain))
+      }
+    } catch (e) {
+      // 单次写库失败不能中断调用方（尤其是后续的外部文件备份）
+      console.error('[ZapPad] storage.set 失败:', e)
     }
   },
 
   get<T = any>(key: string): T | null {
-    const ztools = getZTools()
-    if (ztools?.dbStorage) {
-      const value = ztools.dbStorage.getItem(key)
-      return value as T
-    } else {
+    try {
+      const ztools = getZTools()
+      if (ztools?.dbStorage) {
+        const value = ztools.dbStorage.getItem(key)
+        return (value as T) ?? null
+      }
       // fallback: localStorage
       const raw = localStorage.getItem(`winlaunch:${key}`)
       if (!raw) return null
@@ -62,15 +80,22 @@ export const storage = {
       } catch {
         return null
       }
+    } catch (e) {
+      console.error('[ZapPad] storage.get 失败:', e)
+      return null
     }
   },
 
   remove(key: string) {
-    const ztools = getZTools()
-    if (ztools?.dbStorage) {
-      ztools.dbStorage.removeItem(key)
-    } else {
-      localStorage.removeItem(`winlaunch:${key}`)
+    try {
+      const ztools = getZTools()
+      if (ztools?.dbStorage) {
+        ztools.dbStorage.removeItem(key)
+      } else {
+        localStorage.removeItem(`winlaunch:${key}`)
+      }
+    } catch (e) {
+      console.error('[ZapPad] storage.remove 失败:', e)
     }
   },
 }
