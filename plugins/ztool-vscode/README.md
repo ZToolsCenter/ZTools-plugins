@@ -1,367 +1,210 @@
-# ztool-vscode
+# VS Code 启动器
 
-> A ZTools plugin
+一个 ZTools 插件，快速打开最近使用的 VSCode 项目。
 
-这是一个使用 **React 18 + Vite + TypeScript** 构建的 ZTools 插件。
+## 问题背景
 
-## ✨ 功能特性
+VSCode 用户经常需要在多个项目之间切换。每次打开项目需要：
 
-### 📌 已包含的示例功能
+- 在 VSCode 中通过「文件 → 打开最近的文件」查找
+- 在文件管理器中找到项目文件夹
+- 记住项目路径或使用快捷键 `Ctrl+R`
 
-- **Hello** - 基础功能指令示例
-  - 触发指令：`你好` / `hello`
-  - 展示简单的 React 组件界面
+这种方式效率较低，特别是当项目数量较多时。
 
-- **读文件** - 文件读取功能示例
-  - 功能指令：`读文件`
-  - 匹配指令：支持拖拽文件触发
-  - 演示如何使用 Node.js 能力读取文件内容
+## 解决方案
 
-- **保存为文件** - 文件写入功能示例
-  - 匹配指令：任意文本/图片 → `保存为文件`
-  - 演示如何将剪贴板内容保存为文件
+本插件通过读取 VSCode 的历史数据，提供一个快速访问入口：
 
-## 📁 项目结构
+1. **一键访问** - 输入 `vscode` 命令即可看到所有最近使用的项目
+2. **快速搜索** - 支持模糊搜索，输入项目名或路径即可过滤
+3. **项目置顶** - 常用项目可以置顶，优先显示
+4. **自定义名称** - 为项目设置易记的别名
+5. **远程项目支持** - 自动识别 SSH、WSL、Dev Container 等远程项目
 
+## 安装
+
+在 ZTools 插件市场搜索 "VS Code 启动器" 安装。
+
+## 使用方法
+
+### 基本使用
+
+1. 打开 ZTools 主窗口
+2. 输入命令 `vscode`
+3. 显示最近使用的项目列表
+4. 点击项目或按 `Enter` 键打开
+
+![VS Code 启动器](./docs/images/pic01.png)
+
+### 搜索项目
+
+在插件界面中，直接输入关键词进行搜索：
+
+- 支持项目名称搜索
+- 支持路径搜索
+- 模糊匹配，输入部分字符即可
+
+### 键盘快捷键
+
+| 快捷键 | 功能 |
+| ------ | ------ |
+| `↑` / `↓` | 上下移动选择 |
+| `Enter` | 打开选中的项目 |
+| `Ctrl + Enter` | 置顶/取消置顶项目 |
+| `Esc` | 关闭窗口 |
+
+### 右键菜单
+
+右键点击项目，可以：
+
+- **重命名** - 设置项目别名
+- **重置名称** - 恢复默认名称
+- **置顶/取消置顶** - 固定常用项目
+- **删除记录** - 从列表中移除项目记录
+
+### 项目置顶
+
+置顶的项目会显示在列表最上方，方便快速访问：
+
+- **方法 1**: 右键菜单 → 置顶
+- **方法 2**: 选中项目后按 `Ctrl + Enter`
+
+取消置顶同样操作即可。
+
+### 自定义项目名称
+
+为项目设置易记的别名：
+
+- 右键点击项目 → 重命名
+- 输入自定义名称
+- 按 `Enter` 保存
+
+### 远程项目
+
+自动识别并显示远程项目类型：
+
+- **SSH** - 远程服务器项目
+- **WSL** - Windows Subsystem for Linux 项目
+- **Dev Container** - 容器开发环境
+
+远程项目会显示特殊的图标标识。
+
+## 首次配置
+
+如果插件无法读取 VSCode 历史记录，需要进行配置：
+
+1. 输入命令 `vscode配置`
+2. 设置以下路径（可选）：
+
+   - **Code.exe 路径** - VSCode 可执行文件路径
+   - **state.vscdb 路径** - VSCode 全局数据库文件
+   - **workspaceStorage 目录** - 工作区存储目录
+   - **storage.json 路径** - VSCode 存储配置文件
+
+通常情况下，插件会自动检测默认路径，无需手动配置。
+
+### 默认路径位置
+
+| 文件/目录 | Windows | macOS | Linux |
+| --------- | ------- | ------ | ----- |
+| state.vscdb | `%APPDATA%\Code\User\globalStorage\state.vscdb` | `~/Library/Application Support/Code/User/globalStorage/state.vscdb` | `~/.config/Code/User/globalStorage/state.vscdb` |
+| workspaceStorage | `%APPDATA%\Code\User\workspaceStorage` | `~/Library/Application Support/Code/User/workspaceStorage` | `~/.config/Code/User/workspaceStorage` |
+| storage.json | `%APPDATA%\Code\User\globalStorage\storage.json` | `~/Library/Application Support/Code/User/globalStorage/storage.json` | `~/.config/Code/User/globalStorage/storage.json` |
+
+## 功能特点
+
+### 多数据源支持
+
+插件从多个数据源读取项目历史，确保数据完整性：
+
+- **state.vscdb** - VSCode SQLite 数据库
+- **workspaceStorage** - 工作区存储目录
+- **storage.json** - JSON 存储文件
+
+即使某个数据源缺失，仍能正常工作。
+
+### 智能排序
+
+项目列表按以下顺序排序：
+
+1. 置顶项目（按置顶时间）
+2. 最近访问的项目
+
+### 数据持久化
+
+以下数据会保存在本地：
+
+- 自定义项目名称
+- 置顶项目列表
+
+卸载插件后重新安装，配置仍然保留。
+
+## 常见问题
+
+### Q: 插件显示"读取 VSCode 历史失败"？
+
+A: 可能的原因：
+
+1. VSCode 从未打开过项目 - 先在 VSCode 中打开几个项目
+2. VSCode 使用非标准配置路径 - 使用 `vscode配置` 命令手动设置路径
+3. VSCode 版本过低 - 更新到最新版本
+
+### Q: 远程项目无法打开？
+
+A: 确保：
+
+1. VSCode 已安装对应的远程开发扩展（Remote-SSH、Remote-WSL 等）
+2. 远程连接配置正确
+3. 有访问远程服务器的权限
+
+### Q: 项目列表不完整？
+
+A: VSCode 可能只保留了有限数量的历史记录。可以在 VSCode 设置中调整：
+
+```json
+{
+  "window.restoreWindows": "all",
+  "files.hotExit": "onExitAndWindowClose"
+}
 ```
-.
-├── src-ztools/
-│   ├── logo.png              # 插件图标
-│   ├── plugin.json           # 插件配置文件
-│   └── preload/              # Preload 脚本目录
-│       ├── package.json      # Preload 依赖配置
-│       └── services.js       # Node.js 能力扩展
-├── src/
-│   ├── main.tsx              # 入口文件
-│   ├── main.css              # 全局样式
-│   ├── App.tsx               # 根组件
-│   ├── env.d.ts              # 类型声明
-│   ├── Hello/                # Hello 功能组件
-│   │   ├── index.tsx
-│   │   └── index.css
-│   ├── Read/                 # 读文件功能组件
-│   │   ├── index.tsx
-│   │   └── index.css
-│   └── Write/                # 写文件功能组件
-│       └── index.tsx
-├── index.html                # HTML 模板
-├── vite.config.js            # Vite 配置
-├── tsconfig.json             # TypeScript 配置
-├── package.json              # 项目依赖
-└── README.md                 # 项目文档
-```
 
-## 🚀 快速开始
+### Q: 如何清除置顶和自定义名称？
 
-### 安装依赖
+A: 当前版本暂不支持一键清除，可以：
+
+1. 在配置目录找到插件数据文件删除
+2. 或逐个取消置顶和重置名称
+
+### Q: 支持其他编辑器吗？
+
+A: 当前仅支持 VSCode。如有其他编辑器需求，可以提交 Issue。
+
+## 技术实现
+
+- **前端**: React 18 + TypeScript + Vite
+- **数据读取**: SQL.js 读取 SQLite 数据库
+- **搜索**: Fuse.js 模糊搜索
+- **数据源**: 读取 VSCode 本地存储文件
+
+## 开发
 
 ```bash
+# 安装依赖
 npm install
-```
 
-### 开发模式
-
-```bash
+# 开发模式
 npm run dev
-```
 
-开发服务器将在 `http://localhost:5173` 启动。ZTools 会自动加载开发版本。
-
-### 构建生产版本
-
-```bash
+# 构建
 npm run build
 ```
 
-构建产物将输出到 `src-ztools/dist/` 目录，`src-ztools/` 是完整的 ZTools 插件目录。
-
-## 📖 开发指南
-
-### 1. 修改插件配置
-
-编辑 `src-ztools/plugin.json` 文件：
-
-```json
-{
-  "name": "你的插件名称",
-  "description": "插件描述",
-  "author": "作者名称",
-  "version": "1.0.0",
-  "features": [
-    // 添加你的功能配置
-  ]
-}
-```
-
-### 2. 创建新功能
-
-#### 步骤 1: 创建 React 组件
-
-在 `src/` 目录下创建新的功能组件：
-
-```tsx
-// src/MyFeature/index.tsx
-import React, { useState } from 'react'
-import './index.css'
-
-export default function MyFeature() {
-  const [title, setTitle] = useState('我的新功能')
-
-  return (
-    <div className="my-feature">
-      <h1>{title}</h1>
-      {/* 你的组件内容 */}
-    </div>
-  )
-}
-```
-
-```css
-/* src/MyFeature/index.css */
-.my-feature {
-  padding: 20px;
-}
-```
-
-#### 步骤 2: 注册路由
-
-在 `src/App.tsx` 中添加路由：
-
-```tsx
-import MyFeature from './MyFeature'
-
-function App() {
-  const routes: Record<string, React.ComponentType> = {
-    hello: Hello,
-    read: Read,
-    write: Write,
-    myfeature: MyFeature // 添加新路由
-  }
-
-  // ...
-}
-```
-
-#### 步骤 3: 配置功能
-
-在 `plugin.json` 中添加功能配置：
-
-```json
-{
-  "code": "myfeature",
-  "explain": "我的新功能",
-  "icon": "logo.png",
-  "cmds": ["触发指令"]
-}
-```
-
-### 3. 使用 Node.js 能力
-
-#### 扩展 Preload 服务
-
-编辑 `src-ztools/preload/services.js`：
-
-```javascript
-const fs = require('fs')
-const path = require('path')
-
-module.exports = {
-  // 示例：读取文件
-  readFile: (filePath) => {
-    return fs.readFileSync(filePath, 'utf-8')
-  },
-
-  // 添加你的服务
-  myService: (params) => {
-    // 实现你的逻辑
-    return result
-  }
-}
-```
-
-#### 在 React 组件中调用
-
-```tsx
-import React, { useState } from 'react'
-
-export default function MyComponent() {
-  const [content, setContent] = useState('')
-
-  const handleRead = async () => {
-    try {
-      const result = await window.services.readFile('/path/to/file')
-      setContent(result)
-    } catch (error) {
-      console.error('读取失败:', error)
-    }
-  }
-
-  return (
-    <div>
-      <button onClick={handleRead}>读取文件</button>
-      <pre>{content}</pre>
-    </div>
-  )
-}
-```
-
-### 4. 使用 ZTools API
-
-```tsx
-import React from 'react'
-
-export default function MyComponent() {
-  const handleAction = async () => {
-    // 获取剪贴板内容
-    const text = await window.ztools.getClipboardContent()
-
-    // 隐藏主窗口
-    window.ztools.hideMainWindow()
-
-    // 显示提示
-    window.ztools.showTip('操作成功')
-  }
-
-  return <button onClick={handleAction}>执行操作</button>
-}
-```
-
-### 5. 使用 Hooks
-
-```tsx
-import React, { useState, useEffect } from 'react'
-
-export default function MyComponent() {
-  const [data, setData] = useState(null)
-
-  // 组件挂载时获取数据
-  useEffect(() => {
-    const fetchData = async () => {
-      const result = await window.services.getData()
-      setData(result)
-    }
-
-    fetchData()
-  }, [])
-
-  return <div>{data ? JSON.stringify(data) : 'Loading...'}</div>
-}
-```
-
-## 🎨 样式开发
-
-### 使用 CSS 变量
-
-ZTools 提供了一套 CSS 变量用于主题适配：
-
-```css
-.my-component {
-  background: var(--bg-color);
-  color: var(--text-color);
-  border: 1px solid var(--border-color);
-}
-```
-
-### 使用 CSS Modules
-
-```tsx
-import styles from './MyComponent.module.css'
-
-export default function MyComponent() {
-  return <div className={styles.container}>内容</div>
-}
-```
-
-### 暗色模式支持
-
-```css
-@media (prefers-color-scheme: dark) {
-  .my-component {
-    /* 暗色模式样式 */
-  }
-}
-```
-
-## 📦 构建与发布
-
-### 1. 构建插件
-
-```bash
-npm run build
-```
-
-### 2. 测试构建产物
-
-将 `src-ztools/` 目录作为完整插件目录复制到 ZTools 插件目录进行测试。
-
-### 3. 发布到插件市场
-
-1. 确保 `plugin.json` 中的信息完整准确
-2. 准备好插件截图和详细说明
-3. 访问 ZTools 插件市场提交插件
-
-## 🔧 常用配置
-
-### ESLint 配置
-
-如需添加 ESLint，安装依赖：
-
-```bash
-npm install -D eslint @typescript-eslint/parser @typescript-eslint/eslint-plugin
-npm install -D eslint-plugin-react eslint-plugin-react-hooks
-```
-
-### Prettier 配置
-
-创建 `.prettierrc`：
-
-```json
-{
-  "semi": false,
-  "singleQuote": true,
-  "trailingComma": "es5"
-}
-```
-
-## 📚 相关资源
-
-- [ZTools 官方文档](https://github.com/ztool-center/ztools)
-- [ZTools API 文档](https://github.com/ztool-center/ztools-api-types)
-- [React 文档](https://react.dev/)
-- [Vite 文档](https://vitejs.dev/)
-
-## ❓ 常见问题
-
-### Q: 如何调试插件？
-
-A: 使用 `npm run dev` 启动开发服务器，在插件界面中点击插件头像图标，在弹出的菜单中选择"打开开发者工具"进行调试。
-
-### Q: 如何访问 Node.js 能力？
-
-A: 通过 `src-ztools/preload/services.js` 文件扩展服务，然后在组件中使用 `window.services` 调用。
-
-### Q: 插件图标不显示？
-
-A: 确保 `src-ztools/logo.png` 文件存在，且在 `plugin.json` 中正确配置了 `logo` 字段。
-
-### Q: 如何使用第三方 UI 库？
-
-A: 可以安装任何 React UI 库，如 Ant Design、Material-UI 等：
-
-```bash
-npm install antd
-```
-
-然后在组件中导入使用即可。
-
-### Q: TypeScript 类型错误如何处理？
-
-A: 在 `src/env.d.ts` 中添加类型声明，或者安装对应的 `@types` 包。
-
-## 📄 开源协议
+## 许可证
 
 MIT License
 
----
+## 反馈与贡献
 
-**祝你开发愉快！** 🎉
+- 提交 Issue: [GitHub Issues](https://github.com/ZToolsCenter/ZTools-plugins/issues)
+- 提交 PR: [GitHub Pull Requests](https://github.com/ZToolsCenter/ZTools-plugins/pulls)
