@@ -639,7 +639,7 @@ export function Sidebar({
     })()
   }
 
-  /** 拖到同一目录下的某个条目上：把 src 挪到 target 的位置，写 order.txt */
+  /** 拖到同一目录下的某个条目上：把 src 挪到 target 的位置，写 order */
   const reorder = (srcRel: string, targetRel: string, zone: 'before' | 'after' = 'after') => {
     if (srcRel === targetRel) return
     const clone = structuredClone(tree) as TreeNode[]

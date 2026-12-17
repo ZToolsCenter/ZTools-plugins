@@ -57,13 +57,13 @@ export interface ChangeSet {
   removed: string[]
 }
 
-/** 笔记状态（.cmark/locked.txt、near.txt 的语义视图） */
+/** 笔记状态（.cmark/locked、near 的语义视图） */
 export interface NoteState {
   locked: boolean
   near: boolean
 }
 
-/** 上手引导状态（.cmark/onboard.json） */
+/** 上手引导状态（.cmark/onboard） */
 export type OnboardData = Record<string, unknown>
 
 export interface WorkspacePort {
@@ -103,13 +103,13 @@ export interface WorkspacePort {
   /** 读剪贴板图片（caps.shell.clipboardImage=false 时返回 unsupported） */
   readClipboardImage(): Promise<Result<Uint8Array | null>>
 
-  /** 只读 / 全局搜索标记（.cmark/locked.txt、near.txt 的语义视图） */
+  /** 只读 / 全局搜索标记（.cmark/locked、near 的语义视图） */
   noteState(rel: string): Promise<Result<NoteState>>
   setNoteLocked(rel: string, on: boolean): Promise<Result<void>>
   setNoteNear(rel: string, on: boolean): Promise<Result<void>>
-  /** 保存目录树顺序（.cmark/order.txt），拖拽结果持久化 */
+  /** 保存目录树顺序（.cmark/order），拖拽结果持久化 */
   saveOrder(tree: TreeNode[]): Promise<Result<void>>
-  /** 上手引导状态（.cmark/onboard.json） */
+  /** 上手引导状态（.cmark/onboard） */
   readOnboard(): Promise<OnboardData>
   writeOnboard(data: OnboardData): Promise<Result<void>>
 }

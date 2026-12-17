@@ -13,6 +13,7 @@
  */
 
 import { KEYS } from 'platejs'
+import { flattenAutolinks } from './autolink'
 
 type AnyNode = {
   text?: string
@@ -52,9 +53,9 @@ const RAW_BLOCKS = new Set(['code_block', 'code_line'])
  * 直接解析成 strikethrough。等到节点树阶段再处理就晚了 —— 那时已经没有
  * 「这是下标还是删除线」的信息。所以必须抢在解析之前把它保护起来。
  */
+/** [TOC] 的占位符：remark 会把裸 [TOC] 当引用标签转义成 \[TOC\] */
 /** <br/> 的占位符（不在 stripPlaceholders 的清理区间内） */
 const PH_BR = '\uE009'
-/** [TOC] 的占位符：remark 会把裸 [TOC] 当引用标签转义成 \[TOC\] */
 const PH_TOC = '\uE00A'
 /** [[双链]] 的左右界 */
 const PH_WIKI_O = '\uE00B'
@@ -69,6 +70,7 @@ const PH_WIKI_C = '\uE00C'
 const PH_IMG_O = '\uE010'
 const PH_IMG_C = '\uE011'
 const PH_IMG_RE = new RegExp(PH_IMG_O + '([^' + PH_IMG_C + ']*)' + PH_IMG_C, 'g')
+
 
 type HtmlImgInfo = { url: string; alt: string; width?: number; widthPct?: string }
 
@@ -189,6 +191,11 @@ export function preDeserialize(md: string): string {
         // 所以进 remark 之前，把所有内联 HTML 都换成普通字符或占位符。
         // <br/> 换成占位符而不是换行：换成换行会被 markdown 当段落分隔吃掉，
         // 用户笔记里靠 <br/> 撑出来的空行就没了。占位符原样往返，序列化时还原。
+        // 独立成行的 <br/> 是一个空行：换成占位符段落，编辑器里渲染成真空行，
+        // 光标能进去、退格能删；写回时还原成 <br/>。
+        // 统一口径：所有 <br/> 都换成占位符，交给 postDeserialize 拆成行内换行节点。
+        // 独立成行的 <br/> 是「一个空行」，行内的 <br/> 是「段内换行」，
+        // 两者在编辑器里都是同一个 { type:'br' } 节点，渲染成 <br>。
         .replace(/<br\s*\/?>/gi, PH_BR)
         // [TOC] 和 [[双链]] 不是标准 markdown，remark 会把方括号转义成 \[TOC\]，
         // 保存一次源文件就被污染。进 remark 前换成占位符，出来后原样还原。
@@ -200,10 +207,12 @@ export function preDeserialize(md: string): string {
         // kbd / small / ins / del 这些没有对应 mark，剥掉标签保留内容
         .replace(/<\/?(kbd|small|big|ins|del|font|span)(\s[^>]*)?>/gi, '')
 
-      return out
+      const marked = out
         .replace(/==([^=\n]+?)==/g, (_m, x) => PH[F_HL][0] + x + PH[F_HL][1])
         .replace(/\^([^^\n]+?)\^/g, (_m, x) => PH[F_SUP][0] + x + PH[F_SUP][1])
         .replace(/(?<!~)~([^~\n]+?)~(?!~)/g, (_m, x) => PH[F_SUB][0] + x + PH[F_SUB][1])
+      // 独立行的 <br/> 已经换成占位符段落，这里不需要再做空行处理
+      return marked
     })
     .join('')
 }
@@ -311,6 +320,49 @@ function mergeLeaves(leaves: AnyNode[]): AnyNode[] {
 }
 
 /** 反序列化之后调用：把占位符文本拆成带 mark 的 leaf */
+/**
+ * 只含 <br/> 占位符的段落 → 真空段落。
+ *
+ * 独立成行的 <br/> 在编辑器里就是一个空行：真空段落是 Slate 原生节点，
+ * 光标能落进去、退格能删掉、输入能写字，写完序列化时又会变回 <br/>（walkOut 里处理）。
+ */
+function normalizeBrParagraphs(nodes: AnyNode[]): AnyNode[] {
+  // 把占位符换成真正的行内换行节点：{ type:'br' }（inline void，渲染成 <br>）。
+  //
+  // 为什么不能再用「空段落」或「文本里的 \n」承载 <br/>：
+  //   1. 空段落会被 Plate 的 normalizeNode 当成垃圾清掉——用户按一下回车，
+  //      整篇的 <br/> 就没了（这就是之前丢换行、插表格删 <br/> 的根因）；
+  //   2. 文本里的 \n 会被 Markdown 当软换行，紧跟链接时还会被并进链接。
+  // 行内节点是真实数据，只有用户主动删它才会消失，其它行的编辑碰不到它。
+  //
+  // 关键：必须逐个文本叶子切片，不能用 join 后重建 —— join 会丢掉叶子上
+  // 的 mark（粗体/斜体/高亮/上下标/行内代码），用户打开带格式的笔记就会
+  // 看到格式消失，随后任意一次保存就把源文件里的标记永久删掉。
+  // 也不能只处理「整段都是纯文本」的段落：段落里有链接/公式/图片时同样
+  // 要把 <br/> 变成节点，否则占位符会残留在文本里（看不见、还可能被误删）。
+  const splitLeaf = (leaf: AnyNode): AnyNode[] => {
+    const txt = typeof leaf.text === 'string' ? leaf.text : ''
+    if (txt.indexOf(PH_BR) < 0) return [leaf]
+    const parts = txt.split(PH_BR)
+    const out: AnyNode[] = []
+    parts.forEach((p, i) => {
+      if (p) out.push({ ...leaf, text: p })
+      if (i < parts.length - 1) out.push({ type: 'br', children: [{ text: '' }] })
+    })
+    return out
+  }
+  const walk = (list: AnyNode[]): AnyNode[] =>
+    list.flatMap((n) => {
+      if (!n || typeof n !== 'object') return [n]
+      if (typeof n.text === 'string') return splitLeaf(n)
+      if (!Array.isArray(n.children)) return [n]
+      // 代码块里的内容是源码，不做任何拆解
+      if (RAW_BLOCKS.has(String(n.type || ''))) return [n]
+      return [{ ...n, children: walk(n.children as AnyNode[]) }]
+    })
+  return walk(nodes)
+}
+
 export function postDeserialize<T>(nodes: T[]): T[] {
   if (!Array.isArray(nodes)) return nodes
   const out: AnyNode[] = []
@@ -320,6 +372,10 @@ export function postDeserialize<T>(nodes: T[]): T[] {
   const cleaned = flattenMdx(out).map(stripPlaceholders)
   // 每个容器的 children 做一次合并/去空
   const tidy = (n: AnyNode): AnyNode => {
+    // Plate 的 markdown 反序列化会把段内换行拆成 { type: 'break' } 节点，
+    // 但编辑器没给这个类型注册渲染：界面上不换行、写回时也会丢。
+    // 这里还原成文本里的换行（显示靠 pre-wrap，写回由 walkOut 变 <br/>）。
+    if (n && n.type === 'break') return { text: '\n' }
     if (typeof n.text === 'string') return n
     if (!Array.isArray(n.children)) return n
     const kids = n.children.map(tidy)
@@ -333,8 +389,20 @@ export function postDeserialize<T>(nodes: T[]): T[] {
     return { ...n, children: merged }
   }
   const base = cleaned.map(tidy).map(restoreSyntaxText)
+  // 裸 URL 就地降级成纯文本：remark-gfm 会把 www.xxx / https://xxx 解析成链接节点，
+  // 编辑器里就变成可点击的超链接（用户写的是纯文本，不该被擅自改样式）。
+  // 手写的 [文字](url) 因为文字与地址不同，不受影响。
+  const flat = flattenAutolinks(base)
+  const expanded = normalizeBrParagraphs(flat)
+  // 兜底：任何元素的 children 不能为空（Slate 取值/定位时会崩）。
+  // stripPlaceholders、mergeLeaves 都可能把空文本叶子滤掉，留下 children: []。
+  const ensureKids = (n: AnyNode): AnyNode => {
+    if (!n || typeof n !== 'object' || !Array.isArray(n.children)) return n
+    const kids = (n.children as AnyNode[]).map(ensureKids)
+    return { ...n, children: kids.length ? kids : [{ text: '' }] }
+  }
   // 最后一步：把 <img ...> 占位符还原成真正的图片节点（否则编辑器里会显示一串乱码）
-  return restoreHtmlImgs(base) as unknown as T[]
+  return restoreHtmlImgs(expanded).map(ensureKids) as unknown as T[]
 }
 
 function markLeafToPlaceholder(leaf: AnyNode): AnyNode {
@@ -366,19 +434,65 @@ function markLeafToPlaceholder(leaf: AnyNode): AnyNode {
     dirty = true
   }
 
+  // 段内换行不在这里处理：\n 是 Markdown 的软换行，原样写回（用户没编辑的行不能被改写）。
+  // 真正的硬换行由 br 节点承载，walkOut 里已经把它转成 PH_BR → <br/>。
   if (!dirty) return leaf
   keep.text = txt
   return keep
 }
 
-function walkOut(node: AnyNode): AnyNode {
+/** 这些块容器里的段落是编辑器自动补的，里面的空段落不能写成 <br/>（会破坏结构） */
+const BLOCK_CONTAINERS = new Set(['table', 'tr', 'td', 'th', 'li', 'blockquote', 'callout'])
+
+
+function isParaNode(n: AnyNode): boolean {
+  const t = String((n && n.type) || '')
+  // Plate 的段落 type 是 'p'，ndb/旧数据里可能写作 'paragraph'
+  return t === '' || t === 'p' || t === 'paragraph'
+}
+
+function isEmptyPara(n: AnyNode): boolean {
+  if (!isParaNode(n) || !Array.isArray(n.children)) return false
+  // children 为空数组也算空段落：mergeLeaves 会把空文本叶子滤掉
+  if (n.children.length === 0) return true
+  return (n.children as AnyNode[]).every(
+    (k) => typeof k.text === 'string' && k.text.replace(/\u200b/g, '') === ''
+  )
+}
+
+function walkOut(node: AnyNode, inBlock = false): AnyNode {
+  // 换行节点（行内元素，渲染成 <br>）：写回成 <br/> 占位符。
+  // 兜底：如果用户把文字输进了这个节点内部（Slate 的 inline 允许 caret 进去），
+  // 文字必须跟在 <br/> 后面一起写出去，否则就是静默丢内容。
+  if (node && (node.type === 'break' || node.type === 'br')) {
+    const kids = (Array.isArray(node.children) ? node.children : []) as AnyNode[]
+    const inner = kids.map((c) => (typeof c.text === 'string' ? c.text : '')).join('')
+    return { text: inner ? PH_BR + inner : PH_BR }
+  }
   if (typeof node.text === 'string') return markLeafToPlaceholder(node)
   // 必须返回新对象：传进来的是 Plate 的 live 文档（editor.children），
   // 就地改会让编辑器里的高亮/上下标真的变成占位符字符，界面上显示豆腐块。
-  if (Array.isArray(node.children)) {
-    return { ...node, children: node.children.map(walkOut) }
+  if (!Array.isArray(node.children)) return node
+  const type = String(node.type || '')
+  // 代码块原样返回：里面的空行和换行是内容，变成占位符会写坏源码
+  if (RAW_BLOCKS.has(type)) return node
+  const nextInBlock = inBlock || BLOCK_CONTAINERS.has(type)
+  // 节点自身是空段落（文档顶层的空行走这条）→ 一行 <br/>。
+  // 用户在编辑器里按出来的每一个空行都要留住，否则切到源码模式再切回来，
+  // 多个空行会被 Markdown 合并成一个（空行本身不表达「空了几行」）。
+  if (!inBlock && isParaNode(node) && isEmptyPara(node)) {
+    return { ...node, children: [{ text: PH_BR }] }
   }
-  return node
+  const kids = node.children as AnyNode[]
+  const out = kids.map((k) => {
+    // 用 nextInBlock：blockquote / callout 的 children 直接就是段落，
+    // 里面的空段落是编辑器补的噪音，不能写成 <br/>
+    if (!nextInBlock && isParaNode(k) && isEmptyPara(k)) {
+      return { ...k, children: [{ text: PH_BR }] }
+    }
+    return walkOut(k, nextInBlock)
+  })
+  return { ...node, children: out }
 }
 
 /** 序列化之前调用：把 mark 换成私用区占位符，序列化器不会动它们 */
@@ -388,7 +502,7 @@ export function protectSyntax<T>(nodes: T[]): T[] {
 
 export function markToPlaceholder<T>(nodes: T[]): T[] {
   if (!Array.isArray(nodes)) return nodes
-  return (nodes as unknown as AnyNode[]).map(walkOut) as unknown as T[]
+  return (nodes as unknown as AnyNode[]).map((n) => walkOut(n)) as unknown as T[]
 }
 
 /** 序列化之后调用：把占位符换回真正的 markdown 标记 */
@@ -407,6 +521,7 @@ export function placeholderToMd(md: string): string {
     out = out.replace(re, (_m, inner) => left + inner + right)
   }
   // 兜底：万一有落单的占位符，直接清掉，不留在正文里
+  // [TOC] / [[双链]] / <img> 的占位符还原
   // <br/> 占位符还原成 HTML（Obsidian / GitHub 都认）
   out = out.split(PH_BR).join('<br/>')
   out = out.split(PH_TOC).join('[TOC]')
@@ -415,11 +530,17 @@ export function placeholderToMd(md: string): string {
   // 兜底：整行只有零宽字符时清成空行
   out = out.split('\n').map((l) => (/^[\u200b\s]*\u200b[\u200b\s]*$/.test(l) ? '' : l)).join('\n')
 
+  // 零宽空格一律清掉：表格序列化会往空单元格里塞 U+200B（`| \u200b |`），
+  // 只清「整行只有零宽」的规则匹配不到这种带竖线的行，脏字符就写进文件了
+  out = out.split('\u200b').join('')
+
   // remark-stringify 会把行内代码后面的空格转义成 &#x20;（它担心空格连着反引号被误解析），
   // 但行内代码后跟空格本来就是安全的，还原成普通空格，别污染源文件
   out = out.replace(/&#x20;/g, ' ')
 
-  return out.replace(/[\uE000-\uE007]/g, '')
+  // 末尾再兜一次：mark 占位符（E000-E007）与 <img> 占位符（E010/E011）都不能留在正文里。
+  // 图片占位符正常会被 restoreHtmlImgs 消费掉，走到这里说明解析失败，宁可丢掉也不能写进文件。
+  return out.replace(/[\uE000-\uE007]/g, '').replace(/[\uE010\uE011]/g, '')
 }
 
 /**

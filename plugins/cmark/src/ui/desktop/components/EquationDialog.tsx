@@ -120,7 +120,6 @@ export function EquationDialogHost() {
         </div>
 
         <div className="eq-preview" dangerouslySetInnerHTML={{ __html: preview }} />
-        {tex.trim() ? null : <div className="eq-empty">上方会实时显示公式效果</div>}
 
         <textarea
           ref={areaRef}

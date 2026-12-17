@@ -61,6 +61,9 @@ export type ImageElement = {
 /** 公式块：$$ ... $$ */
 export type MathElement = { type: 'math'; value: string; children: LeafFormat[] }
 
+/** 行内换行：源码里的 <br/>。渲染成真正的换行，不带任何可见标记 */
+export type BrElement = { type: 'br'; children: LeafFormat[] }
+
 export type CMarkElement =
   | ParagraphElement
   | HeadingElement
@@ -74,6 +77,7 @@ export type CMarkElement =
   | HrElement
   | ImageElement
   | MathElement
+  | BrElement
 
 declare module 'slate' {
   interface CustomTypes {
