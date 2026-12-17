@@ -1,8 +1,7 @@
-const {MsEdgeTTS,OUTPUT_FORMAT}=require('../../vendor/ms-edge-tts/english-speech-vendor.cjs');
 const {voices}=require('./english-core.js');
 const inflight=new Map();let active=0,cooldownUntil=0;const waiting=[];
 const idle=[];
-function acquire(voice){let i=idle.findIndex(x=>x.voice===voice);if(i>=0){const item=idle.splice(i,1)[0];clearTimeout(item.timer);return item.tts}if(idle.length){const old=idle.shift();clearTimeout(old.timer);old.tts.close()}return new MsEdgeTTS({connectionTimeoutMs:12000,synthesisTimeoutMs:30000})}
+function acquire(voice,MsEdgeTTS){let i=idle.findIndex(x=>x.voice===voice);if(i>=0){const item=idle.splice(i,1)[0];clearTimeout(item.timer);return item.tts}if(idle.length){const old=idle.shift();clearTimeout(old.timer);old.tts.close()}return new MsEdgeTTS({connectionTimeoutMs:12000,synthesisTimeoutMs:30000})}
 function release(tts,voice){const item={tts,voice};item.timer=setTimeout(()=>{const i=idle.indexOf(item);if(i>=0)idle.splice(i,1);tts.close()},30000);item.timer.unref?.();idle.push(item);while(idle.length>2){const old=idle.shift();clearTimeout(old.timer);old.tts.close()}}
 const escape=s=>s.replace(/[<>&"']/g,c=>({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;',"'":'&apos;'}[c]));
 module.exports=async function speech(text,voice='andrew'){
@@ -13,7 +12,8 @@ module.exports=async function speech(text,voice='andrew'){
  if(inflight.has(key))return inflight.get(key);
  const run=(async()=>{if(active>=2)await new Promise(r=>waiting.push(r));else active++;
  let tts,deadline,failed=false;
- try{tts=acquire(voice);if(Date.now()<cooldownUntil)throw Error('429');return await Promise.race([(async()=>{await tts.setMetadata(selected.id,OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
+ try{const {MsEdgeTTS,OUTPUT_FORMAT}=require('../../vendor/ms-edge-tts/english-speech-vendor.cjs');
+  tts=acquire(voice,MsEdgeTTS);if(Date.now()<cooldownUntil)throw Error('429');return await Promise.race([(async()=>{await tts.setMetadata(selected.id,OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3);
   const {audioStream}=tts.toStream(escape(text));return await new Promise((resolve,reject)=>{const chunks=[];let size=0;audioStream.on('data',b=>{size+=b.length;if(size>2000000){reject(Error('音频超过大小限制'));tts.close()}else chunks.push(b)});audioStream.on('error',reject);audioStream.on('end',()=>size>100?resolve(Buffer.concat(chunks).toString('base64')):reject(Error('未生成有效音频')))});
  })(),new Promise((_,reject)=>{deadline=setTimeout(()=>reject(Error('语音超时，请重试')),45000)})])}
  catch(e){failed=true;if(/429|Too Many Requests/i.test(e.message)){cooldownUntil=Date.now()+60000;throw Error('微软语音请求过于频繁，请一分钟后重试。')}throw Error(selected.label+'：'+speechError(e))}

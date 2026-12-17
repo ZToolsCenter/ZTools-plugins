@@ -14,6 +14,7 @@
   function buffer(kind){
    const key=kind==='key'?kind+':'+config.keySound:kind;if(buffers.has(key))return buffers.get(key);
    const rate=context.sampleRate,duration=kind==='key'?({soft:.045,mechanical:.065,typewriter:.085,bubble:.10}[config.keySound]):{correct:.36,incorrect:.30}[kind],b=context.createBuffer(1,Math.ceil(rate*duration),rate),data=b.getChannelData(0);
+   const notes=kind==='correct'?[[0,659.25],[.075,830.61],[.15,987.77]]:[[0,293.66],[.095,246.94]];
    let seed=8191,low=0;
    for(let i=0;i<data.length;i++){
     const t=i/rate;
@@ -24,25 +25,37 @@
      if(config.keySound==='typewriter'){const tap=t-.028;data[i]=.26*noise*Math.exp(-t/.007)+.18*Math.sin(2*Math.PI*1700*t)*Math.exp(-t/.016)+(tap>0?.18*noise*Math.exp(-tap/.006):0);data[i]*=Math.min(1,t/.001)*Math.min(1,(duration-t)/.005)}
      if(config.keySound==='bubble')data[i]=.24*Math.sin(2*Math.PI*(700*t-2000*t*t))*Math.min(1,t/.005)*Math.exp(-t/.024)*Math.min(1,(duration-t)/.01);
     }else{
-     const notes=kind==='correct'?[[0,659.25],[.075,830.61],[.15,987.77]]:[[0,293.66],[.095,246.94]];
      for(const[start,freq]of notes){const age=t-start;if(age<0||age>.19)continue;const envelope=Math.min(1,age/.008)*Math.exp(-age/.055)*Math.min(1,(.19-age)/.025);data[i]+=.2*envelope*(Math.sin(2*Math.PI*freq*age)+.15*Math.sin(4*Math.PI*freq*age))}
     }
    }
    buffers.set(key,b);return b;
+  }
+  function open(){
+   if(context)return true;
+   const AudioContext=root.AudioContext||root.webkitAudioContext;
+   if(!AudioContext)return false;
+   context=new AudioContext();master=context.createGain();master.gain.value=config.volume/100;master.connect(context.destination);
+   return true;
+  }
+  function prepare(){
+   if(!config.enabled||!config.volume)return;
+   const warm=()=>{try{if(!open())return;if(config.typing)buffer('key');if(config.feedback){buffer('correct');buffer('incorrect')}}catch{}};
+   if(root.requestIdleCallback)root.requestIdleCallback(warm,{timeout:300});
+   else root.setTimeout(warm,0);
   }
   async function play(kind){
    if(!['key','correct','incorrect'].includes(kind)||!config.enabled||!config.volume||!(kind==='key'?config.typing:config.feedback))return false;
    const now=Date.now(),gap=kind==='key'?28:180;if(now-(last[kind]||0)<gap)return false;last[kind]=now;
    const ticket=epoch;
    try{
-    if(!context){const AudioContext=root.AudioContext||root.webkitAudioContext;if(!AudioContext)return false;context=new AudioContext();master=context.createGain();master.gain.value=config.volume/100;master.connect(context.destination)}
+    if(!open())return false;
     if(context.state==='suspended')await context.resume();
     if(ticket!==epoch||context.state!=='running')return false;
     if(sources.size>=8)return false;
     const source=context.createBufferSource();source.buffer=buffer(kind);source.connect(master);sources.add(source);source.onended=()=>{sources.delete(source);source.disconnect()};source.start();return true;
    }catch{return false} // Sound feedback must never block answering or playback.
   }
-  return {configure,play,stop};
+  return {configure,play,stop,prepare};
  }
  root.EnglishSounds={create};
 })(typeof window==='undefined'?globalThis:window);

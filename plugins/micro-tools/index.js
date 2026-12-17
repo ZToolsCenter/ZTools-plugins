@@ -41,6 +41,8 @@ function showView(view) {
   if (window.ResearchUI) window.ResearchUI.onView(currentView)
   if (window.EnglishUI) window.EnglishUI.onView(currentView)
 
+  if (currentView === 'settings') refreshOptimizationSummary()
+  if (previousView === 'journal' && currentView !== 'journal') clearTimeout(jTimer)
   if (currentView === 'journal') initJournal()
   if (currentView === 'database') {
     renderDbGrid()
@@ -71,6 +73,65 @@ function openExternal(url) {
     window.ztools.shellOpenExternal(url)
   } else {
     window.open(url, '_blank')
+  }
+}
+
+/* ================= 存储与性能 ================= */
+const optimizationButton = $('#optimizePlugin')
+const optimizationSummary = $('#optimizationSummary')
+const optimizationStatus = $('#optimizationStatus')
+let optimizationBusy = false
+let usageRequest = 0
+
+function cacheSize(bytes) {
+  if (bytes < 1024) return bytes + ' B'
+  const units = ['KB', 'MB', 'GB']
+  let value = bytes / 1024, unit = 0
+  while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++ }
+  return Number(value.toFixed(1)) + ' ' + units[unit]
+}
+
+async function refreshOptimizationSummary() {
+  if (optimizationBusy || currentView !== 'settings') return
+  if (!window.EnglishUI && document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', refreshOptimizationSummary, { once: true })
+    return
+  }
+  const request = ++usageRequest
+  optimizationSummary.textContent = '正在统计本机缓存…'
+  try {
+    const { count, bytes } = await window.EnglishUI.playbackCache()
+    if (request !== usageRequest || currentView !== 'settings') return
+    const records = window.journalApi?.allTotal || 0
+    optimizationSummary.textContent = '朗读缓存 ' + cacheSize(bytes) + '（' + count + ' 条） · ' +
+      (records ? '期刊索引已加载 ' + records.toLocaleString('zh-CN') + ' 条' : '期刊索引未加载')
+  } catch {
+    if (request === usageRequest) optimizationSummary.textContent = '暂时无法统计朗读缓存'
+  }
+}
+
+optimizationButton.onclick = async () => {
+  if (optimizationBusy) return
+  optimizationBusy = true
+  usageRequest++
+  optimizationButton.disabled = true
+  optimizationSummary.textContent = ''
+  optimizationStatus.textContent = '正在优化…'
+  const records = window.journalApi?.releaseIndex?.() || 0
+  journalInited = false
+  els.jResults.replaceChildren()
+  try {
+    const { count, bytes } = await window.EnglishUI.playbackCache(true)
+    const changes = []
+    if (count) changes.push('已清理 ' + count + ' 条朗读缓存（' + cacheSize(bytes) + '）')
+    if (records) changes.push('已释放 ' + records.toLocaleString('zh-CN') + ' 条期刊索引')
+    optimizationStatus.textContent = changes.length ? changes.join('，') + '。' : '当前无需清理。'
+  } catch (error) {
+    optimizationStatus.textContent = (records ? '期刊索引已释放。' : '') + '朗读缓存清理失败，可重试。' + (error.message || '')
+  } finally {
+    optimizationButton.disabled = false
+    optimizationBusy = false
+    refreshOptimizationSummary()
   }
 }
 
@@ -198,6 +259,7 @@ function initJournal() {
   }
   els.jHint.textContent = '正在加载期刊与 CCF 数据…'
   setTimeout(() => {
+    if (currentView !== 'journal') return
     const info = api.ensureLoaded()
     if (!info.ok) {
       els.jHint.textContent = '数据加载失败：' + info.error
