@@ -165,4 +165,17 @@ describe('DayRow', () => {
     fireEvent.dragLeave(container.querySelector('.day-row')!);
     expect(handleDragLeave).toHaveBeenCalledTimes(1);
   });
+
+  it('applies focused class when isFocused is true', () => {
+    const { container } = render(
+      <DayRow
+        date="2026-07-08"
+        tasks={[]}
+        isToday={false}
+        isFocused={true}
+        taskViewMode="tag"
+      />
+    );
+    expect(container.querySelector('.day-row')).toHaveClass('focused');
+  });
 });

@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
 import { render, screen, fireEvent } from '@testing-library/react';
+import { useEffect } from 'react';
 import { TaskPool } from './TaskPool';
 import { AppProvider, useAppContext } from '../../context/AppContext';
 import { getWeekStart, formatDate } from '../../utils/dateUtils';
@@ -172,6 +172,23 @@ describe('TaskPool', () => {
       const unscheduledGroup = screen.getByText('未安排任务').closest('.task-group');
       expect(unscheduledGroup?.querySelector('.task-group-count')).toHaveTextContent('1');
       expect(screen.queryByText('已完成任务')).not.toBeInTheDocument();
+    });
+
+    it('puts completed subtasks after incomplete ones while keeping order within each group', () => {
+      seedStorage([
+        makeTask('p1', '主任务', []),
+        { ...makeTask('s1', '已完成子任务', []), parentId: 'p1' as const, status: 'done' as const },
+        { ...makeTask('s2', '待办子任务 A', []), parentId: 'p1' as const },
+        { ...makeTask('s3', '已完成子任务 B', []), parentId: 'p1' as const, status: 'done' as const },
+        { ...makeTask('s4', '待办子任务 B', []), parentId: 'p1' as const },
+      ]);
+      renderWithProvider(<TaskPool />);
+
+      const titles = Array.from(
+        document.querySelectorAll('.subtask-list .task-item')
+      ).map(item => item.getAttribute('data-task-id'));
+
+      expect(titles).toEqual(['s2', 's4', 's1', 's3']);
     });
 
     it('shows subtask progress on the parent', () => {

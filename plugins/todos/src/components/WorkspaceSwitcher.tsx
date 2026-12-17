@@ -21,8 +21,10 @@ export function WorkspaceSwitcher({ configs, currentWorkspace, onChange }: Works
       {sortedConfigs.map(config => (
         <button
           key={config.id}
+          type="button"
           className={`ws-tab ${currentWorkspace === config.id ? 'active' : ''}`}
           data-ws={config.id}
+          aria-current={currentWorkspace === config.id ? 'true' : undefined}
           onClick={() => onChange(config.id)}
         >
           <span

@@ -2,10 +2,13 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react'
 import { useTasks } from '../../hooks/useTasks';
 import { useAppContext } from '../../context/AppContext';
 import { TaskGroup } from './TaskGroup';
+import { DatePickerDialog } from './DatePickerDialog';
+import { UndoToast } from './UndoToast';
 import { EmptyState } from '../Common/EmptyState';
 import { isToday, isThisWeek } from '../../utils/dateUtils';
 import { getTaskStatus, getTopLevelTasks, groupSubtasksByParent, searchTasks } from '../../utils/taskUtils';
 import { FileText, Search } from 'lucide-react';
+import { Task } from '../../types';
 import './Task.css';
 
 interface TaskPoolProps {
@@ -15,7 +18,15 @@ interface TaskPoolProps {
 
 export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
   const { state, dispatch } = useAppContext();
-  const { addTask, completeTask, deleteTask, getCurrentTasks } = useTasks();
+  const {
+    addTask,
+    completeTask,
+    deleteTask,
+    updateTask,
+    addDateToTask,
+    removeDateFromTask,
+    getCurrentTasks
+  } = useTasks();
   const [inputValue, setInputValue] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -38,7 +49,26 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
     completed: false
   });
 
+  // 键盘焦点：任务列表使用 roving tabindex，同一时间只有一个任务在 Tab 序列里
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
+  const focusedTaskIdRef = useRef<string | null>(null);
+  const [tabStopTaskId, setTabStopTaskId] = useState<string | null>(null);
+  const pendingFocusRef = useRef<{ candidates: string[] } | null>(null);
+  const [datePickerTaskId, setDatePickerTaskId] = useState<string | null>(null);
+
+  interface UndoState {
+    message: string;
+    workspace: string;
+    taskId: string;
+    removed: Array<{ task: Task; index: number }>;
+  }
+  const [undoState, setUndoState] = useState<UndoState | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   const tasks = getCurrentTasks();
+  const datePickerTask = datePickerTaskId
+    ? tasks.find(task => task.id === datePickerTaskId) ?? null
+    : null;
   // 子任务只跟在主任务下面展示，不单独参与分组
   const parentTasks = useMemo(() => getTopLevelTasks(tasks), [tasks]);
   const subtasksByParent = useMemo(() => groupSubtasksByParent(tasks), [tasks]);
@@ -98,8 +128,187 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
     return () => document.removeEventListener('keydown', handleGlobalKeyDown);
   }, []);
 
-  // 处理提交任务
-  const handleSubmit = (e: React.KeyboardEvent) => {
+  const updateFocusedTaskId = useCallback((taskId: string | null) => {
+    focusedTaskIdRef.current = taskId;
+    setFocusedTaskId(taskId);
+  }, []);
+
+  const getVisibleTaskElements = useCallback(() => {
+    const container = contentRef.current;
+    if (!container) {
+      return [];
+    }
+    return Array.from(container.querySelectorAll<HTMLElement>('.task-item[data-task-id]'));
+  }, []);
+
+  const findTaskElement = useCallback((taskId: string) => {
+    return getVisibleTaskElements().find(el => el.getAttribute('data-task-id') === taskId) ?? null;
+  }, [getVisibleTaskElements]);
+
+  // 当前唯一进入 Tab 序列的任务：优先最近聚焦的任务，其次选中的任务，最后第一个可见任务
+  useEffect(() => {
+    const rows = getVisibleTaskElements();
+    if (rows.length === 0) {
+      if (tabStopTaskId !== null) {
+        setTabStopTaskId(null);
+      }
+      return;
+    }
+    const ids = rows
+      .map(el => el.getAttribute('data-task-id'))
+      .filter((id): id is string => !!id);
+    const candidate = focusedTaskId ?? state.selectedTaskId;
+    const next = candidate && ids.includes(candidate) ? candidate : ids[0] ?? null;
+    if (next !== tabStopTaskId) {
+      setTabStopTaskId(next);
+    }
+  });
+
+  // 完成 / 删除 / 撤销 / 关闭日期弹层后统一恢复焦点
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    if (!pending) {
+      return;
+    }
+    pendingFocusRef.current = null;
+    const rows = getVisibleTaskElements();
+    for (const candidateId of pending.candidates) {
+      const target = rows.find(el => el.getAttribute('data-task-id') === candidateId);
+      if (target) {
+        target.focus();
+        target.scrollIntoView?.({ block: 'nearest' });
+        return;
+      }
+    }
+    rows[0]?.focus();
+  }, [tasks, expandedGroups, datePickerTaskId, getVisibleTaskElements]);
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) {
+        clearTimeout(undoTimerRef.current);
+      }
+    };
+  }, []);
+
+  const jumpToTaskDeadline = useCallback((taskId: string) => {
+    const task = tasks.find(t => t.id === taskId);
+    if (!task || task.dates.length === 0) {
+      return;
+    }
+    const deadline = [...task.dates].sort().pop() as string;
+    dispatch({ type: 'SET_CURRENT_DATE', payload: { date: deadline } });
+  }, [dispatch, tasks]);
+
+  // 键盘聚焦任务行（Tab 进入 / 方向键移动）：焦点即选中，并同步日历日期
+  const handleFocusTask = useCallback((taskId: string) => {
+    updateFocusedTaskId(taskId);
+    if (state.selectedTaskId === taskId) {
+      return;
+    }
+    skipScrollRef.current = true;
+    dispatch({ type: 'FOCUS_TASK', payload: { taskId } });
+    jumpToTaskDeadline(taskId);
+  }, [state.selectedTaskId, dispatch, jumpToTaskDeadline, updateFocusedTaskId]);
+
+  const handleOpenDatePicker = useCallback((taskId: string) => {
+    setDatePickerTaskId(taskId);
+  }, []);
+
+  const handleCloseDatePicker = useCallback(() => {
+    const taskId = datePickerTaskId;
+    setDatePickerTaskId(null);
+    if (taskId) {
+      pendingFocusRef.current = { candidates: [taskId] };
+    }
+  }, [datePickerTaskId]);
+
+  const pendingCandidateIds = useCallback((taskId: string, removedIds?: Set<string>) => {
+    const rows = getVisibleTaskElements();
+    const index = rows.findIndex(el => el.getAttribute('data-task-id') === taskId);
+    if (index === -1) {
+      return [];
+    }
+    const isRemoved = (el: HTMLElement) => {
+      const id = el.getAttribute('data-task-id') || '';
+      return id === taskId || !!removedIds?.has(id);
+    };
+    const before = rows.slice(0, index).filter(el => !isRemoved(el));
+    const after = rows.slice(index + 1).filter(el => !isRemoved(el));
+    const candidates: string[] = [];
+    const nextId = after[0]?.getAttribute('data-task-id');
+    const prevId = before[before.length - 1]?.getAttribute('data-task-id');
+    if (nextId) {
+      candidates.push(nextId);
+    }
+    if (prevId) {
+      candidates.push(prevId);
+    }
+    return candidates;
+  }, [getVisibleTaskElements]);
+
+  const handleCompleteTask = useCallback((taskId: string) => {
+    const neighbors = pendingCandidateIds(taskId);
+    pendingFocusRef.current = { candidates: [taskId, ...neighbors] };
+    completeTask(taskId);
+  }, [completeTask, pendingCandidateIds]);
+
+  const clearUndoTimer = () => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  };
+
+  const showUndo = (next: UndoState) => {
+    clearUndoTimer();
+    setUndoState(next);
+    undoTimerRef.current = setTimeout(() => {
+      setUndoState(null);
+      undoTimerRef.current = null;
+    }, 5000);
+  };
+
+  const handleDeleteTask = useCallback((taskId: string) => {
+    const workspace = state.currentWorkspace;
+    const workspaceTasks = state.workspaces[workspace] || [];
+    const removed: UndoState['removed'] = [];
+    workspaceTasks.forEach((task, index) => {
+      if (task.id === taskId || task.parentId === taskId) {
+        removed.push({ task, index });
+      }
+    });
+    const removedIds = new Set(removed.map(item => item.task.id));
+    const neighbors = pendingCandidateIds(taskId, removedIds);
+    pendingFocusRef.current = { candidates: neighbors };
+    const target = workspaceTasks.find(task => task.id === taskId);
+    deleteTask(taskId);
+    if (removed.length > 0) {
+      showUndo({
+        message: `已删除「${target?.title ?? '任务'}」`,
+        workspace,
+        taskId,
+        removed
+      });
+    }
+  }, [state.currentWorkspace, state.workspaces, deleteTask, pendingCandidateIds]);
+
+  const handleUndo = () => {
+    if (!undoState) {
+      return;
+    }
+    const target = undoState;
+    clearUndoTimer();
+    setUndoState(null);
+    pendingFocusRef.current = { candidates: [target.taskId] };
+    dispatch({
+      type: 'RESTORE_TASKS',
+      payload: { workspace: target.workspace, tasks: target.removed }
+    });
+  };
+
+  // 处理提交任务 / Esc 退出输入框
+  const handleComposerKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (inputValue.trim()) {
@@ -109,7 +318,59 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
           textareaRef.current.style.height = 'auto';
         }
       }
+      return;
     }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setInputValue('');
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+      const lastFocused = focusedTaskIdRef.current;
+      const target = (lastFocused ? findTaskElement(lastFocused) : null)
+        ?? getVisibleTaskElements()[0]
+        ?? null;
+      target?.focus();
+    }
+  };
+
+  // 任务列表方向键：在可见任务之间移动焦点
+  const handleContentKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented) {
+      return;
+    }
+    const target = event.target as HTMLElement;
+    if (target.closest('input, textarea, select, [contenteditable="true"]')) {
+      return;
+    }
+    if (event.ctrlKey || event.metaKey || event.altKey) {
+      return;
+    }
+    if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') {
+      return;
+    }
+    const row = target.closest('.task-item[data-task-id]') as HTMLElement | null;
+    if (!row) {
+      return;
+    }
+    const rows = getVisibleTaskElements();
+    const index = rows.indexOf(row);
+    if (index === -1) {
+      return;
+    }
+    const nextIndex = event.key === 'ArrowDown'
+      ? Math.min(rows.length - 1, index + 1)
+      : Math.max(0, index - 1);
+    if (nextIndex === index) {
+      event.preventDefault();
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    const nextRow = rows[nextIndex];
+    nextRow.focus();
+    nextRow.scrollIntoView?.({ block: 'nearest' });
   };
 
   // 处理拖拽
@@ -122,17 +383,14 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
   };
 
   const handleSelectTask = useCallback((taskId: string) => {
+    updateFocusedTaskId(taskId);
     skipScrollRef.current = true;
     dispatch({ type: 'SET_SELECTED_TASK', payload: { taskId } });
 
     if (taskId === state.selectedTaskId) return;
 
-    const task = tasks.find(t => t.id === taskId);
-    if (!task || task.dates.length === 0) return;
-
-    const deadline = [...task.dates].sort().pop() as string;
-    dispatch({ type: 'SET_CURRENT_DATE', payload: { date: deadline } });
-  }, [dispatch, state.selectedTaskId, tasks]);
+    jumpToTaskDeadline(taskId);
+  }, [dispatch, state.selectedTaskId, jumpToTaskDeadline, updateFocusedTaskId]);
 
   const isPoolOnly = state.layoutMode === 'pool-only';
 
@@ -181,7 +439,7 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
       setExpandedGroups(prev => ({ ...prev, [groupType]: true }));
       
       // Scroll into view
-      ref.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      ref.current.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
     }
   }, []);
 
@@ -214,7 +472,7 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
       if (!container) return false;
       const el = container.querySelector(`[data-task-id="${taskId}"]`) as HTMLElement | null;
       if (!el) return false;
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
       return true;
     };
 
@@ -328,7 +586,7 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
         )}
       </div>
 
-      <div className="task-pool-content" ref={contentRef}>
+      <div className="task-pool-content" ref={contentRef} onKeyDown={handleContentKeyDown}>
         {hasSearch && !hasSearchResults ? (
           <EmptyState
             icon={Search}
@@ -351,8 +609,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="待办"
                 tasks={pendingTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -360,6 +618,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 showDates={false}
               />
             </div>
@@ -367,8 +628,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="已完成"
                 tasks={completedTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -377,6 +638,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, completed: !prev.completed }))}
                 showDates={false}
               />
@@ -388,8 +652,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="逾期任务"
                 tasks={overdueTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -397,6 +661,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, overdue: !prev.overdue }))}
                 showDates
                 collapsed={!expandedGroups.overdue}
@@ -406,8 +673,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="今天的任务"
                 tasks={todayTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -415,6 +682,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, today: !prev.today }))}
                 showDates
                 collapsed={!expandedGroups.today}
@@ -424,8 +694,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="本周任务"
                 tasks={thisWeekTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -433,6 +703,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, week: !prev.week }))}
                 showDates
                 collapsed={!expandedGroups.week}
@@ -442,8 +715,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="未安排任务"
                 tasks={unscheduledTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -451,6 +724,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, unscheduled: !prev.unscheduled }))}
                 showDates={false}
                 collapsed={!expandedGroups.unscheduled}
@@ -460,8 +736,8 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
               <TaskGroup
                 title="已完成任务"
                 tasks={completedTasks}
-                onComplete={completeTask}
-                onDelete={deleteTask}
+                onComplete={handleCompleteTask}
+                onDelete={handleDeleteTask}
                 onDragStart={handleDragStart}
                 onDragEnd={handleDragEnd}
                 subtasksByParent={subtasksByParent}
@@ -470,6 +746,9 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
                 selectedTaskId={state.selectedTaskId}
                 onHoverTask={onHoverTask}
                 onSelectTask={handleSelectTask}
+                tabStopTaskId={tabStopTaskId}
+                onFocusTask={handleFocusTask}
+                onOpenDatePicker={handleOpenDatePicker}
                 onToggleCollapse={() => setExpandedGroups(prev => ({ ...prev, completed: !prev.completed }))}
                 showDates
               />
@@ -484,11 +763,25 @@ export function TaskPool({ hoveredTaskId, onHoverTask }: TaskPoolProps) {
           className="app-input"
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
-          onKeyDown={handleSubmit}
+          onKeyDown={handleComposerKeyDown}
           placeholder="输入任务名称...&#10;Ctrl+Enter 提交"
           rows={2}
         />
       </div>
+
+      {datePickerTask && (
+        <DatePickerDialog
+          task={datePickerTask}
+          onClose={handleCloseDatePicker}
+          onAddDate={addDateToTask}
+          onRemoveDate={removeDateFromTask}
+          onClearDates={(taskId) => updateTask(taskId, { dates: [] })}
+        />
+      )}
+
+      {undoState && (
+        <UndoToast message={undoState.message} onUndo={handleUndo} />
+      )}
     </div>
   );
 }

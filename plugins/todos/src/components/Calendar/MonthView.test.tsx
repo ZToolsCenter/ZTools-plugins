@@ -40,7 +40,7 @@ describe('MonthView', () => {
     mockedLoadData.mockReturnValue(null);
   });
 
-  it('keeps completed tasks in the day cell and puts them last', () => {
+  it('summarizes day density instead of rendering task titles', () => {
     const today = formatDate(new Date());
     mockedLoadData.mockReturnValue({
       version: '1.0.0',
@@ -63,10 +63,26 @@ describe('MonthView', () => {
 
     const { container } = render(<MonthView />, { wrapper });
     const cell = container.querySelector(`.day-cell[data-date="${today}"]`)!;
-    const titles = Array.from(cell.querySelectorAll('.chip-title')).map(el => el.textContent);
 
-    expect(titles).toEqual(['没做完的', '做完的']);
-    expect(cell.querySelector('.task-chip.done')).toBeInTheDocument();
+    expect(cell.querySelectorAll('.cell-pip')).toHaveLength(2);
+    expect(cell.querySelectorAll('.cell-pip.pending')).toHaveLength(1);
+    expect(cell.querySelectorAll('.cell-pip.done')).toHaveLength(1);
+    expect(cell.querySelector('.task-chip')).toBeNull();
+    expect(cell.querySelector('.chip-title')).toBeNull();
+    // 标题仍保留在原生悬浮提示里，需要时仍能查到当天有哪些任务
+    expect(cell.getAttribute('title')).toContain('做完的');
+    expect(cell.getAttribute('title')).toContain('没做完的');
+
+    const summary = container.querySelector('.month-summary')!;
+    expect(summary).toHaveTextContent('2 项排期');
+    expect(summary).toHaveTextContent('已完成 1');
+  });
+
+  it('renders a density legend and keeps empty months quiet', () => {
+    const { container } = render(<MonthView />, { wrapper });
+    expect(container.querySelector('.density-legend')).toBeInTheDocument();
+    expect(container.querySelectorAll('.legend-swatch')).toHaveLength(4);
+    expect(container.querySelector('.month-stats')).toHaveTextContent('本月暂无排期');
   });
 
   it('renders month header with week days', () => {

@@ -83,6 +83,8 @@ export type AppAction =
   | { type: 'REMOVE_WORKSPACE'; payload: { id: string } }
   | { type: 'UPDATE_WORKSPACE'; payload: { id: string; updates: Partial<WorkspaceConfig> } }
   | { type: 'SET_SELECTED_TASK'; payload: { taskId: string | null } }
+  | { type: 'FOCUS_TASK'; payload: { taskId: string | null } }
+  | { type: 'RESTORE_TASKS'; payload: { workspace: Workspace; tasks: Array<{ task: Task; index: number }> } }
   | { type: 'SET_LAYOUT_MODE'; payload: { layoutMode: 'split' | 'pool-only' } }
   | { type: 'SET_TASK_COLOR_MODE'; payload: { taskColorMode: TaskColorMode } };
 

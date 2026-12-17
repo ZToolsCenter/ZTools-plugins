@@ -8,6 +8,7 @@ interface SearchInputProps {
   placeholder?: string
   debounceMs?: number
   onClear?: () => void
+  onEscape?: () => void
   className?: string
 }
 
@@ -17,6 +18,7 @@ export function SearchInput({
   placeholder = '搜索任务...',
   debounceMs = 300,
   onClear,
+  onEscape,
   className
 }: SearchInputProps) {
   const [localValue, setLocalValue] = useState(value)
@@ -46,10 +48,20 @@ export function SearchInput({
         type="text"
         value={localValue}
         onChange={(e) => setLocalValue(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            setLocalValue('')
+            onChange('')
+            onEscape?.()
+          }
+        }}
         placeholder={placeholder}
+        aria-label={placeholder}
       />
       {localValue && (
-        <button className="clear-btn" onClick={handleClear}>
+        <button type="button" className="clear-btn" onClick={handleClear} aria-label="清空搜索">
           <X size={14} />
         </button>
       )}

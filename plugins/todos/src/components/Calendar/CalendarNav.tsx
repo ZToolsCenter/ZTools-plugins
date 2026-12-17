@@ -41,10 +41,12 @@ export function CalendarNav({ currentDate, viewMode, onPrev, onNext, onToday }: 
       </div>
       <div className="cal-nav-right">
         {viewMode === 'week' && (
-          <button 
+          <button
+            type="button"
             className={`task-view-toggle ${state.taskViewMode}`}
             onClick={handleTaskViewToggle}
             title={state.taskViewMode === 'tag' ? '切换到详细视图' : '切换到紧凑视图'}
+            aria-label={state.taskViewMode === 'tag' ? '切换到详细视图' : '切换到紧凑视图'}
           >
             {state.taskViewMode === 'tag' ? (
               <LayoutList size={16} />
@@ -53,11 +55,23 @@ export function CalendarNav({ currentDate, viewMode, onPrev, onNext, onToday }: 
             )}
           </button>
         )}
-        <button className="nav-btn" onClick={onPrev} title="上一周">
+        <button
+          type="button"
+          className="nav-btn"
+          onClick={onPrev}
+          title={viewMode === 'week' ? '上一周' : '上一月'}
+          aria-label={viewMode === 'week' ? '上一周' : '上一月'}
+        >
           <ChevronLeft size={18} />
         </button>
-        <button className="today-btn" onClick={onToday}>今天</button>
-        <button className="nav-btn" onClick={onNext} title="下一周">
+        <button type="button" className="today-btn" onClick={onToday}>今天</button>
+        <button
+          type="button"
+          className="nav-btn"
+          onClick={onNext}
+          title={viewMode === 'week' ? '下一周' : '下一月'}
+          aria-label={viewMode === 'week' ? '下一周' : '下一月'}
+        >
           <ChevronRight size={18} />
         </button>
       </div>

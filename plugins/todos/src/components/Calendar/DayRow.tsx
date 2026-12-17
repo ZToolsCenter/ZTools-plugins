@@ -7,6 +7,8 @@ interface DayRowProps {
   date: string;
   tasks: Task[];
   isToday: boolean;
+  /** 从月视图点选跳转过来的日期，需要高亮提醒 */
+  isFocused?: boolean;
   accentColor?: { primary: string; border: string };
   taskViewMode: 'tag' | 'block';
   dropTarget?: string | null;
@@ -23,7 +25,7 @@ interface DayRowProps {
   onDrop?: (e: React.DragEvent) => void;
 }
 
-export function DayRow({ date, tasks, isToday, accentColor, taskViewMode, dropTarget, hoveredTaskId, selectedTaskId, onHoverTask, onSelectTask, onDragStart, onDragEnd, onRemoveDate, onComplete, onDragOver, onDragLeave, onDrop }: DayRowProps) {
+export function DayRow({ date, tasks, isToday, isFocused, accentColor, taskViewMode, dropTarget, hoveredTaskId, selectedTaskId, onHoverTask, onSelectTask, onDragStart, onDragEnd, onRemoveDate, onComplete, onDragOver, onDragLeave, onDrop }: DayRowProps) {
   const dayNames = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
   const dateObj = new Date(date);
   const dayName = dayNames[dateObj.getDay()];
@@ -35,12 +37,14 @@ export function DayRow({ date, tasks, isToday, accentColor, taskViewMode, dropTa
 
   return (
     <div
-      className={`day-row ${isToday ? 'today' : ''} ${dropTarget === date ? 'drag-over' : ''}`}
+      className={`day-row ${isToday ? 'today' : ''} ${isFocused ? 'focused' : ''} ${dropTarget === date ? 'drag-over' : ''}`}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       data-date={date}
-      style={isToday && accentColor ? {
+      role="group"
+      aria-label={`${date}${isToday ? '，今天' : ''}${isFocused ? '，已选中' : ''}${tasks.length > 0 ? `，${tasks.length} 项任务` : ''}`}
+      style={accentColor ? {
         '--accent': accentColor.primary,
         '--accent-border': accentColor.border,
       } as React.CSSProperties : undefined}
