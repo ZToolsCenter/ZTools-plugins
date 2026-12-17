@@ -1,0 +1,19 @@
+{
+  "name": "snowair-lite",
+  "title": "轻雪截图 SnowAir",
+  "description": "从 ZTools 直接框选截图、长截图、贴图、识别文字或录屏。基于 SnowAir Lite v0.1.33 的 Windows 社区插件。",
+  "version": "1.0.0",
+  "author": "SnowAir Lite 社区适配",
+  "logo": "logo.png",
+  "platform": ["win32"],
+  "categories": ["productivity", "media"],
+  "preload": "preload.js",
+  "unpack": "bin/**",
+  "features": [
+    {"code":"capture","explain":"框选屏幕区域，标注、复制或保存","mainHide":true,"cmds":["轻雪截图","SnowAir","截图","轻雪","SnowAir截图"]},
+    {"code":"long","explain":"框选需要滚动截取的区域","mainHide":true,"cmds":["轻雪长截图","长截图","SnowAir Long"]},
+    {"code":"pin","explain":"框选区域并贴在桌面上","mainHide":true,"cmds":["轻雪贴图","贴图","SnowAir Pin"]},
+    {"code":"ocr","explain":"框选区域后识别文字","mainHide":true,"cmds":["轻雪文字识别","轻雪OCR","SnowAir OCR"]},
+    {"code":"video","explain":"框选区域后打开录屏工具栏","mainHide":true,"cmds":["轻雪录屏","SnowAir Video"]}
+  ]
+}
