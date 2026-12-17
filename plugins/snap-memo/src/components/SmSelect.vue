@@ -12,7 +12,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { computePopupPlacement } from '../core/popupPosition'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 interface SmSelectOption {
   /** 提交值；null 表示「未分组」这类可选择的空值。 */
@@ -384,12 +384,15 @@ onBeforeUnmount(() => {
   background: var(--sm-surface);
   color: var(--sm-text);
   text-align: left;
-  cursor: pointer;
   transition: border-color var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .select-trigger:hover:not(:disabled) {
   border-color: var(--sm-border-strong);
+}
+
+.select-trigger:active:not(:disabled) {
+  background: var(--sm-active);
 }
 
 /* 焦点态与输入框一致：描边点亮而非外圈 outline */
@@ -478,13 +481,17 @@ onBeforeUnmount(() => {
   border-radius: var(--sm-radius-s);
   font-size: var(--sm-font-s);
   color: var(--sm-text);
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .select-option.active,
 .select-create.active {
   background: var(--sm-hover);
+}
+
+.select-option:active,
+.select-create:active {
+  background: var(--sm-active);
 }
 
 .select-option.selected {

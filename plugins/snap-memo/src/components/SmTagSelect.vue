@@ -10,7 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import { computePopupPlacement } from '../core/popupPosition'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = withDefaults(
   defineProps<{
@@ -340,7 +340,6 @@ onBeforeUnmount(() => {
   background: transparent;
   color: inherit;
   opacity: 0.7;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out), opacity var(--sm-dur-fast) var(--sm-ease-out);
 }
 
@@ -348,6 +347,11 @@ onBeforeUnmount(() => {
 .chip-remove:focus-visible {
   opacity: 1;
   background: var(--sm-hover);
+}
+
+.chip-remove:active {
+  background: var(--sm-active);
+  opacity: 1;
 }
 
 .tag-input {
@@ -394,13 +398,17 @@ onBeforeUnmount(() => {
   border-radius: var(--sm-radius-s);
   font-size: var(--sm-font-s);
   color: var(--sm-text);
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .select-option.active,
 .select-add.active {
   background: var(--sm-hover);
+}
+
+.select-option:active,
+.select-add:active {
+  background: var(--sm-active);
 }
 
 .select-add {

@@ -186,6 +186,9 @@ export const DEFAULT_ADDRESS_MODEL_STATE: AddressModelState = {
   error: ''
 }
 
+/** 默认数字行与字母的顺序；附加按键须由用户主动加入。 */
+export const QUICK_KEY_ORDER = '1234567890abcdefghijklmnopqrstuvwxyz'
+
 export interface Settings {
   schemaVersion: number
   /** 回车默认行为；Shift+回车恒为反向动作（粘贴↔仅复制）。 */
@@ -194,12 +197,22 @@ export interface Settings {
   density: Density
   /** 列表条目展示模式：brief 简洁（标题 + 两行摘要），full 完整（条目内平铺全部内容）。 */
   listMode: ListMode
+  /** 界面语言独立于备忘内容，旧版设置默认沿用简体中文。 */
+  locale: 'zh-CN' | 'en-US'
   /** 主题模式：跟随系统 / 亮色 / 暗色。 */
   themeMode: ThemeMode
   /** 界面皮肤（配色与材质方案），与 themeMode 正交：皮肤决定色板与形状，明暗决定深浅。 */
   skin: SkinId
+  /** 基准字体大小（px，12~20）：全局字号令牌按此缩放，列表/编辑/设置同步变化。 */
+  baseFontSize: number
+  /** 全局动画时长倍率（0~3，1 为默认；0 关闭过渡动画）。 */
+  animationSpeed: number
   /** 序号快贴修饰键（Alt / Ctrl / Shift / Win-⌘）；同一修饰键也用于「修饰键+单击」直接粘贴。 */
   quickKeyModifier: QuickKeyModifier
+  /** 首页与编辑页共用的禁用序号字符。主键盘和小键盘的同名数字共用一个开关。 */
+  disabledQuickKeys: string[]
+  /** 数字和字母保留完整顺序，其他物理键仅在用户主动加入后写入。 */
+  quickKeyOrder: string[]
   /** 粘贴后恢复原剪贴板内容。 */
   restoreClipboard: boolean
   /** 记录使用次数与最近使用时间。 */
@@ -222,9 +235,15 @@ export const DEFAULT_SETTINGS: Settings = {
   sortBy: 'smart',
   density: 'comfortable',
   listMode: 'brief',
+  locale: 'zh-CN',
   themeMode: 'system',
   skin: 'graphite',
+  baseFontSize: 14,
+  animationSpeed: 1,
   quickKeyModifier: 'alt',
+  // 保留原来的 1~9、A~Z 顺序，避免升级后第十个快捷键从 A 变成 0。
+  disabledQuickKeys: ['0'],
+  quickKeyOrder: [...QUICK_KEY_ORDER],
   restoreClipboard: false,
   recordUsage: true,
   imageOcrEnabled: false,
@@ -247,6 +266,10 @@ export const DOC_PREFIX = {
 /** dbStorage 轻量键。 */
 export const KV_KEY = {
   draft: 'sm/draft',
+  /** 内容寻址图片的引用计数索引；启动及图片引用变更时由仓库重算。 */
+  imageRefCounts: 'sm/image-ref-counts',
+  /** 未保存草稿提示的手动关闭状态；与草稿分开保存，直到生成新草稿时重置。 */
+  draftNoticeDismissed: 'sm/draft-notice-dismissed',
   seeded: 'sm/seeded',
   /** 新手引导已看过（看完或跳过）：只在本机记一次，不随同步扩散到其他设备。 */
   tourDone: 'sm/tour-done',

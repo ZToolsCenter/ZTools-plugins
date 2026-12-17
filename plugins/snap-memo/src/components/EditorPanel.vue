@@ -2,7 +2,7 @@
 /**
  * 新建/编辑面板：顶栏一行放下 标题 + 分组/标签/触发词 徽片；
  * 标题为点击进入编辑的下划线输入（占位标题展示，Enter 跳正文、Esc 还原、失焦提交），
- * 分组/标签/触发词以各自展示形态（色点分组名 / #标签 / 虚线徽标）跟在标题后，
+ * 分组/标签/触发词（色点分组名 / #标签 / 键帽）在顶栏靠右，窄窗时另起一行，
  * 点击分别弹出 EditorMetaDialog 单独设置（修改即时写回表单，落库仍走「保存」）；
  * 正文为富文本编辑器（RichEditor）：段落 / 标题 / 引用 / 列表、行内格式、代码块、表格与行内图片；
  * 图片在编辑器里与文字混排，工具栏插入图片文件、Ctrl/⌘+V 粘贴图片、拖入图片文件即插入光标处；
@@ -10,21 +10,23 @@
  * 触发词冲突在弹窗内实时提示；重复内容提示（文字或图片指纹，可跳转已有条目）；
  * Mod+Enter 保存、Esc 取消（脏状态先确认）。
  */
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AppStore } from '../store/appStore'
 import { platform } from '../platform'
-import { resolveTemplate } from '../core/placeholders'
+import { previewTemplate } from '../core/placeholders'
 import { fnv1aHash } from '../core/image'
 import { stripImageTokens, uniqueImageIds } from '../core/inlineImage'
+import HintBar from './HintBar.vue'
 import RichEditor from './RichEditor.vue'
 import EditorMetaDialog from './EditorMetaDialog.vue'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
 const editorRef = ref<InstanceType<typeof RichEditor> | null>(null)
 const keywordAvailable = computed(() => platform.features !== null)
+const saveShortcut = platform.isMac ? '⌘+↵' : 'Ctrl+↵'
 
 const editor = computed(() => props.store.state.editor)
 
@@ -41,21 +43,73 @@ const duplicate = computed(() => {
   return props.store.actions.findDuplicate(form.content, form.memoId) ?? null
 })
 
-/** 占位符预览基于纯文字视图（图片标记不参与解析）。 */
-const resolvedPreview = computed(() => {
-  const form = editor.value
-  const text = form ? stripImageTokens(form.content).trim() : ''
-  if (!text) return ''
-  return resolveTemplate(text, {}).text
+/** 图片不参与变量解析，折叠摘要和展开正文共用同一份结果。 */
+const preview = computed(() => previewTemplate(stripImageTokens(editor.value?.content ?? '')))
+const previewExpanded = ref(false)
+const PREVIEW_HEIGHT_KEY = 'editor.previewHeight'
+const PREVIEW_HEIGHT_DEFAULT = 160
+const PREVIEW_HEIGHT_MIN = 72
+const previewHeight = ref(readPreviewHeight())
+const previewHeightMax = computed(() => Math.max(PREVIEW_HEIGHT_MIN, window.innerHeight - 360))
+const previewResizing = ref(false)
+let previewResizeStart: { pointerId: number; y: number; height: number } | null = null
+
+/** 从平台键值设置读取预览高度；旧值或异常数据会回退到可读的默认高度。 */
+function readPreviewHeight(): number {
+  const saved = platform.kv.getItem<number>(PREVIEW_HEIGHT_KEY)
+  return clampPreviewHeight(
+    typeof saved === 'number' && Number.isFinite(saved) ? saved : PREVIEW_HEIGHT_DEFAULT
+  )
+}
+
+/** 按窗口剩余空间夹住预览高度，避免拖动后挤掉编辑器底栏。 */
+function clampPreviewHeight(height: number): number {
+  const max = Math.max(PREVIEW_HEIGHT_MIN, window.innerHeight - 360)
+  return Math.min(max, Math.max(PREVIEW_HEIGHT_MIN, Math.round(height)))
+}
+
+/** 开始拖动预览区上沿，记录指针起点并捕获指针，避免拖出分隔条后丢失事件。 */
+function onPreviewResizeStart(e: PointerEvent): void {
+  if (e.button !== 0) return
+  e.preventDefault()
+  previewResizeStart = { pointerId: e.pointerId, y: e.clientY, height: previewHeight.value }
+  previewResizing.value = true
+  ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+}
+
+/** 拖动期间实时更新展开高度；持久化延后到指针释放，避免高频写设置。 */
+function onPreviewResizeMove(e: PointerEvent): void {
+  const start = previewResizeStart
+  if (!start || start.pointerId !== e.pointerId) return
+  previewHeight.value = clampPreviewHeight(start.height - (e.clientY - start.y))
+}
+
+/** 拖动结束时保存最终高度，供之后展开预览时直接动画到该尺寸。 */
+function onPreviewResizeEnd(e: PointerEvent): void {
+  if (!previewResizeStart || previewResizeStart.pointerId !== e.pointerId) return
+  previewResizeStart = null
+  previewResizing.value = false
+  platform.kv.setItem(PREVIEW_HEIGHT_KEY, previewHeight.value)
+}
+
+/** 键盘聚焦分隔条时用方向键微调预览高度，操作规则与鼠标拖动一致。 */
+function onPreviewResizeKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return
+  e.preventDefault()
+  previewHeight.value = clampPreviewHeight(previewHeight.value + (e.key === 'ArrowUp' ? 16 : -16))
+  platform.kv.setItem(PREVIEW_HEIGHT_KEY, previewHeight.value)
+}
+
+// 编辑时保留展开状态，移除最后一个变量后恢复默认折叠。
+watch(preview, (value) => {
+  if (!value) previewExpanded.value = false
 })
 
-const hasPlaceholderEffect = computed(() => {
-  const form = editor.value
-  if (!form) return false
-  return resolvedPreview.value !== stripImageTokens(form.content).trim()
+onBeforeUnmount(() => {
+  previewResizeStart = null
 })
 
-/** 行内图片的展示 src：暂存像素直接 dataURL，既有图走缩略图管线（小图）。 */
+/** 行内图片的展示 src：已持久化的新图用 dataURL 缓存，既有图走缩略图管线（小图）。 */
 const imageSources = computed<Record<string, string>>(() => {
   const form = editor.value
   const map: Record<string, string> = {}
@@ -218,7 +272,7 @@ function stepRowFocus(e: KeyboardEvent, row: HTMLElement | null): void {
 }
 
 /**
- * 顶栏方向键导航：←/→ 在 标题/分组/标签/触发词/工具按钮 间切换，↓ 进正文编辑器。
+ * 顶栏方向键导航：←/→ 在标题、分组、标签和触发词间切换，↓ 进正文编辑器。
  * 标题编辑态（INPUT）的方向键是移动光标，不劫持；↑ 在顶栏无上一行，忽略。
  */
 function onHeadKeydown(e: KeyboardEvent): void {
@@ -258,7 +312,7 @@ watch(
   }
 )
 
-// 内容变化即自动保存草稿（防进程退出丢数据；图片像素不进草稿）
+// 内容变化即自动保存草稿（防进程退出丢数据；图片像素独立持久化，草稿保存槽元数据）
 let draftTimer: ReturnType<typeof setTimeout> | null = null
 watch(
   () =>
@@ -278,7 +332,7 @@ watch(
 <template>
   <section v-if="editor" class="editor" :aria-label="t('editor.ariaPanel')">
     <header ref="headRef" class="editor-head" @keydown="onHeadKeydown">
-      <span class="mode-badge">{{ editor.mode === 'new' ? t('editor.badgeNew') : t('editor.badgeEdit') }}</span>
+      <span v-if="editor.mode === 'new'" class="mode-badge">{{ t('editor.badgeNew') }}</span>
 
       <!-- 标题：展示态为占位标题，点击进入下划线编辑 -->
       <input
@@ -331,39 +385,68 @@ watch(
         :title="t('editor.keywordTitle')"
         @click="store.actions.setEditorMeta('keyword')"
       >
-        <span class="chip-text">{{ editor.keyword.trim() || t('editor.addKeyword') }}</span>
+        <span>{{ t('editor.addKeyword') }}</span>
+        <span v-if="editor.keyword.trim()" class="chip-text keyword-value">{{ editor.keyword.trim() }}</span>
       </button>
-
-      <span class="spacer" />
-      <button class="sm-icon-btn" :title="t('editor.insertImage')" :aria-label="t('editor.insertImage')" @click="pickImage">
-        <Icon name="image" />
-      </button>
-      <!--
-        顶栏只留「插入图片」：关闭动作收敛到底行的取消/保存（同一动作单一 Tab 停靠点，
-        原来「取消」在顶栏与底行各有一个 Tab 停靠，键盘遍历要在同一动作上停两次）。Esc 同样可关。
-      -->
     </header>
 
     <div class="editor-body">
-      <div class="field-row grow">
-        <div class="content-col">
-          <RichEditor
-            ref="editorRef"
-            v-model="editor.content"
-            v-model:html="editor.html"
-            :image-sources="imageSources"
-            :stage-image="onStageImage"
-            :placeholder="t('editor.contentMixed')"
-            :store="store"
-          />
-        </div>
-        <!-- 占位符解析预览与重复警告：出现/消失淡入淡出 -->
-        <Transition name="fade">
-          <div v-if="hasPlaceholderEffect" class="resolve-preview selectable">
+      <div class="editor-sheet">
+        <RichEditor
+          ref="editorRef"
+          :title-editing="titleEditing"
+          v-model="editor.content"
+          v-model:html="editor.html"
+          :image-sources="imageSources"
+          :stage-image="onStageImage"
+          :placeholder="t('editor.contentMixed')"
+          :store="store"
+          @pick-image="pickImage"
+        />
+        <div
+          v-if="preview"
+          class="resolve-preview"
+          :style="{ '--preview-height': `${previewHeight}px` }"
+          :class="{ resizing: previewResizing }"
+        >
+          <button
+            type="button"
+            class="preview-toggle"
+            :aria-expanded="previewExpanded"
+            aria-controls="editor-preview-body"
+            @click="previewExpanded = !previewExpanded"
+          >
             <span class="preview-label">{{ t('editor.previewLabel') }}</span>
-            <pre>{{ resolvedPreview }}</pre>
+            <span v-if="!previewExpanded" class="preview-summary">{{ preview.summary }}</span>
+            <Icon class="preview-chevron" name="chevron-right" :size="16" />
+          </button>
+          <div
+            v-if="previewExpanded"
+            class="preview-resize"
+            role="separator"
+            aria-orientation="horizontal"
+            :aria-label="t('editor.previewResize')"
+            :aria-valuenow="previewHeight"
+            :aria-valuemin="PREVIEW_HEIGHT_MIN"
+            :aria-valuemax="previewHeightMax"
+            tabindex="0"
+            @pointerdown="onPreviewResizeStart"
+            @pointermove="onPreviewResizeMove"
+            @pointerup="onPreviewResizeEnd"
+            @pointercancel="onPreviewResizeEnd"
+            @keydown="onPreviewResizeKeydown"
+          />
+          <div
+            id="editor-preview-body"
+            class="preview-body"
+            :class="{ expanded: previewExpanded }"
+            :inert="!previewExpanded"
+          >
+            <div class="preview-clip">
+              <pre class="selectable" tabindex="0">{{ preview.text || t('editor.previewEmpty') }}</pre>
+            </div>
           </div>
-        </Transition>
+        </div>
       </div>
 
       <Transition name="fade">
@@ -373,11 +456,19 @@ watch(
           <button class="sm-btn small" @click="goToDuplicate">{{ t('editor.duplicateGoTo') }}</button>
         </div>
       </Transition>
+    </div>
 
+    <div class="editor-footer">
+      <HintBar class="editor-hints" :store="store" />
       <div ref="toggleRowRef" class="toggle-row" @keydown="onToggleRowKeydown">
-        <span class="spacer" />
-        <button class="sm-btn" @click="store.actions.closeEditor()">{{ t('editor.cancel') }}</button>
-        <button class="sm-btn primary" @click="store.actions.saveEditor()">{{ t('editor.save') }}</button>
+        <button class="sm-btn small cancel" title="Esc" @click="store.actions.closeEditor()">
+          {{ t('editor.cancel') }}
+          <span class="kbd" aria-hidden="true">Esc</span>
+        </button>
+        <button class="sm-btn small primary" :title="saveShortcut" @click="store.actions.saveEditor()">
+          {{ t('editor.save') }}
+          <span class="kbd" aria-hidden="true">{{ saveShortcut }}</span>
+        </button>
       </div>
     </div>
 
@@ -392,7 +483,7 @@ watch(
   flex: 1;
   display: flex;
   flex-direction: column;
-  padding: 12px 16px;
+  padding-top: 12px;
   min-height: 0;
 }
 
@@ -400,8 +491,9 @@ watch(
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
   min-width: 0;
+  flex: none;
 }
 
 .mode-badge {
@@ -462,27 +554,38 @@ watch(
   font-weight: 400;
 }
 
-/* 顶栏徽片：分组（色点+名）/ 标签（#名）/ 触发词，点击弹窗设置；小按钮用 6px 圆角而非胶囊 */
+/* 标题靠左，分组、标签和触发词靠右，窄窗优先保留标题空间。 */
+.title-display,
+.title-input {
+  margin-right: auto;
+}
+
 .meta-chip {
-  flex: none;
+  flex: 0 1 auto;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  max-width: 130px;
-  padding: 3px 8px;
-  border: var(--sm-control-border-w) solid var(--sm-border);
+  gap: 4px;
+  min-width: 0;
+  max-width: min(20%, 144px);
+  min-height: 28px;
+  padding: 4px;
+  border: none;
   border-radius: var(--sm-radius-s);
-  background: var(--sm-surface);
+  background: transparent;
   font-size: var(--sm-font-xs);
   line-height: 16px;
+  white-space: nowrap;
   color: var(--sm-text-2);
-  cursor: pointer;
-  transition: border-color var(--sm-dur-fast) var(--sm-ease-out), background var(--sm-dur-fast) var(--sm-ease-out);
+  transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .meta-chip:hover {
-  border-color: var(--sm-accent);
   background: var(--sm-hover);
+}
+
+.meta-chip:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 .meta-chip .chip-text {
@@ -496,16 +599,39 @@ watch(
   color: var(--sm-text-3);
 }
 
-/* 无值时的「添加」态：虚线弱化，提示可补 */
 .meta-chip.ghost {
-  border-style: dashed;
   color: var(--sm-text-3);
 }
 
-/* 触发词沿用列表 kw-badge 的虚线语言 */
 .meta-chip.kw {
-  border-style: dashed;
-  color: var(--sm-text-3);
+  flex: none;
+  max-width: 120px;
+}
+
+.keyword-value {
+  padding: 0 4px;
+  font-family: var(--sm-font-mono);
+  border: 1px solid var(--sm-border);
+  border-radius: var(--sm-radius-s);
+  background: var(--sm-surface);
+}
+
+@media (max-width: 480px) {
+  .editor-head {
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-bottom: 8px;
+  }
+
+  .title-display,
+  .title-input {
+    flex-basis: 100%;
+    order: -1;
+  }
+
+  .meta-chip {
+    max-width: 26%;
+  }
 }
 
 .dot {
@@ -515,68 +641,157 @@ watch(
   border-radius: 50%;
 }
 
-.spacer {
-  flex: 1;
+.editor-head,
+.editor-body {
+  margin-inline: 16px;
 }
 
 .editor-body {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-height: 0;
-}
-
-.field-row.grow {
-  flex: 1;
-  display: flex;
-  gap: 10px;
-  min-height: 140px;
-}
-
-/* 正文列：富文本编辑器（工具栏 + 编辑区）撑满整列 */
-.content-col {
-  flex: 1;
   min-width: 0;
+}
+
+/* 正文和预览共享一张纸，预览展开时只占用纵向空间。 */
+.editor-sheet {
+  flex: 1;
   display: flex;
+  flex-direction: column;
   min-height: 0;
+  min-width: 0;
+  border: var(--sm-control-border-w) solid var(--sm-border);
+  border-radius: var(--sm-radius-m);
+  background: var(--sm-surface);
 }
 
-.editor-hint {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 6px;
-  font-size: var(--sm-font-xs);
-  color: var(--sm-text-3);
-}
-
-.hint-sep {
-  color: var(--sm-border-strong);
+.editor-sheet:focus-within {
+  border-color: var(--sm-accent);
 }
 
 .resolve-preview {
-  width: 42%;
-  border: 1px dashed var(--sm-border);
-  border-radius: var(--sm-radius-s);
-  padding: 8px 10px;
-  overflow: auto;
+  flex: none;
+  min-width: 0;
+  border-top: 1px solid var(--sm-border);
+  border-radius: 0 0 var(--sm-radius-m) var(--sm-radius-m);
   background: var(--sm-surface-2);
+  color: var(--sm-text-2);
+}
+
+.preview-toggle {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 8px 16px;
+  min-height: 36px;
+  border: none;
+  border-radius: inherit;
+  background-color: transparent;
+  font-size: var(--sm-font-xs);
+  transition: background-color var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.preview-toggle:hover,
+.preview-toggle:focus-visible {
+  background-color: color-mix(in srgb, var(--sm-text) 8%, transparent);
+}
+
+.preview-toggle:active {
+  background-color: color-mix(in srgb, var(--sm-text) 12%, transparent);
+}
+
+.resolve-preview :focus-visible {
+  outline-offset: -2px;
 }
 
 .preview-label {
-  font-size: var(--sm-font-xs);
-  color: var(--sm-text-3);
-  display: block;
-  margin-bottom: 4px;
+  flex: none;
+  font-weight: 500;
+}
+
+.preview-summary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  color: var(--sm-accent-text);
+}
+
+.preview-chevron {
+  flex: none;
+  margin-left: auto;
+  transition: transform var(--sm-dur-slow) var(--sm-ease-out);
+}
+
+.preview-toggle[aria-expanded='true'] .preview-chevron {
+  transform: rotate(90deg);
+}
+
+/* 高度收展按用户记录的尺寸过渡；内容继续由内层裁切，折叠时不占位。 */
+.preview-body {
+  height: 0;
+  overflow: hidden;
+  transition: height var(--sm-dur-slow) var(--sm-ease-out);
+}
+
+.resolve-preview.resizing .preview-body {
+  transition: none;
+}
+
+.preview-body.expanded {
+  height: var(--preview-height);
+}
+
+.preview-resize {
+  position: relative;
+  height: 8px;
+  margin-top: -4px;
+  cursor: ns-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.preview-resize::after {
+  position: absolute;
+  top: 3px;
+  left: 50%;
+  width: 32px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--sm-text-3);
+  opacity: 0.5;
+  content: '';
+  transform: translateX(-50%);
+  transition: background-color var(--sm-dur-fast) var(--sm-ease-out), opacity var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.preview-resize:hover::after,
+.preview-resize:focus-visible::after,
+.preview-resize:active::after {
+  background: var(--sm-accent);
+  opacity: 1;
+}
+
+.preview-clip {
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .resolve-preview pre {
-  font-family: inherit;
+  box-sizing: border-box;
+  height: 100%;
+  overflow: auto;
+  padding: 0 16px 12px;
+  font: inherit;
   font-size: var(--sm-font-s);
   white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.5;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--sm-text);
 }
 
 .dup-warning {
@@ -590,17 +805,46 @@ watch(
   font-size: var(--sm-font-s);
 }
 
-.toggle-row {
+/* 底栏与正文两侧对齐，只有提示区横向滚动，操作始终可见。 */
+.editor-footer {
+  flex: none;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
+  margin-top: 8px;
+  padding: 6px 16px;
+  border-top: 1px solid var(--sm-border);
+  background: var(--sm-surface);
 }
 
-.toggle {
-  display: inline-flex;
+.editor-footer .editor-hints {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: none;
+}
+
+.toggle-row {
+  flex: none;
+  display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: var(--sm-font-s);
+  gap: 8px;
+}
+
+.toggle-row .sm-btn {
+  min-height: 28px;
+  padding: 2px 12px;
+  gap: 8px;
+}
+
+.toggle-row .cancel {
+  border-color: transparent;
   color: var(--sm-text-2);
+}
+
+@media (max-width: 560px) {
+  .toggle-row .kbd {
+    display: none;
+  }
 }
 </style>

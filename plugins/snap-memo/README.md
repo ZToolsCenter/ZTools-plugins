@@ -8,22 +8,21 @@
 
 _拼音搜索 · 图文混排 · OCR 检索 · 序号快贴 · 占位符 · 富文本编辑_
 
-[![Version](https://img.shields.io/badge/version-1.0.0-blue)](CHANGELOG.md)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](#-平台与安装)
-[![ZTools](https://img.shields.io/badge/ZTools-%E6%8F%92%E4%BB%B6-orange)](https://github.com/ZToolsCenter/ZTools)
+[![版本 1.1.0](https://img.shields.io/badge/v-1.1.0-blue)](CHANGELOG.md) [![Windows、macOS 和 Linux](https://img.shields.io/badge/OS-Win%2FmacOS%2FLinux-blue)](#平台与安装) [![ZTools 插件](https://img.shields.io/badge/ZTools-%E6%8F%92%E4%BB%B6-orange)](https://github.com/ZToolsCenter/ZTools)
 
 </div>
 
 ## 📸 界面
 
 <div align="center">
-  <img src=".github/assets/preview-list.png" alt="深色主题主界面" width="49%">
-  <img src=".github/assets/preview-list-light.png" alt="浅色主题主界面" width="49%">
-  <p><i>深 / 浅两套主题 · 分组徽片与置顶 · 链接、手机号、地址等自动识别为可复制片段</i></p>
-  <img src=".github/assets/preview-search.png" alt="拼音搜索" width="49%">
-  <p><i>输入 <code>shouhuo</code> 直接命中「收货地址」——全拼、首字母、OCR 文字都能检索</i></p>
-  <video src=".github/assets/preview-tutorial-real.mp4" autoplay muted loop playsinline width="100%"></video>
-  <p><i>完整演示：呼出 → 拼音检索 → 回车即贴 → Alt 序号快贴 → 占位符</i></p>
+  <video src="https://github.com/user-attachments/assets/270f605d-ba69-4dc6-8786-43f9498ae490" autoplay muted loop playsinline controls width="100%"></video>
+  <p><i>完整演示 · 呼出速贴备忘 → 拼音检索 → 回车即贴 → 序号快贴 → 填写占位符</i></p>
+  <img src=".github/assets/preview-list.png" alt="ZTools 中的速贴备忘主界面，显示分组、置顶模板和常用命令" width="100%">
+  <p><i>备忘列表 · 按分组浏览，置顶常用模板，点击命令片段即可复制。</i></p>
+  <img src=".github/assets/preview-search.png" alt="在 ZTools 搜索栏输入 zj 后的备忘列表" width="100%">
+  <p><i>拼音检索 · 在 ZTools 搜索栏输入 <code>zj</code>，找到「今日工作总结模板」，按回车粘贴。</i></p>
+  <img src=".github/assets/preview-quick.png" alt="按住 Alt 后，可粘贴的片段上方显示序号，git push 对应数字 6" width="100%">
+  <p><i>序号快贴 · 按住 <code>Alt</code> 查看序号。图中按 <code>Alt + 6</code> 就能单独粘贴 <code>git push</code>。</i></p>
 </div>
 
 ## 它解决什么问题

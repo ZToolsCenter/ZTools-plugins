@@ -1,5 +1,6 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import { t } from './i18n'
 import { ensureAppFonts } from './core/fonts'
 import { platform } from './platform'
 import './styles/theme.css'
@@ -14,6 +15,7 @@ import './styles/rich.css'
  */
 const app = createApp(App)
 
+/** 首屏渲染失败时按当前界面语言提示，并保留原始诊断信息便于反馈。 */
 function showFatalError(message: string): void {
   console.error('[snap-memo] 渲染异常', message)
   const host = document.getElementById('app')
@@ -21,7 +23,7 @@ function showFatalError(message: string): void {
     const box = document.createElement('pre')
     box.style.cssText =
       'margin:16px;padding:12px;border:1px solid #ccc;border-radius:8px;font-size:12px;white-space:pre-wrap;user-select:text;'
-    box.textContent = `插件发生异常（可复制以下信息反馈）：\n${message}`
+    box.textContent = `${t('fatalError')}\n${message}`
     host.appendChild(box)
   }
 }

@@ -17,7 +17,7 @@ import type { Memo } from '../core/types'
 import MemoItem from './MemoItem.vue'
 import Icon from './Icon.vue'
 import { scheduleQuickKeysPaint } from '../core/quickKeyBadges'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -48,7 +48,7 @@ const activeRowId = computed(() => {
 })
 
 /** 快贴修饰键按住态：可复制内容前显示序号键帽（编号由 DOM 顺序生成，见 core/quickKeyBadges）。 */
-const quickKeysVisible = computed(() => props.store.state.quickKeysVisible)
+const quickKeysVisible = computed(() => props.store.state.view === 'list' && props.store.state.quickKeysVisible)
 
 // ---- 动态行高：实测优先、估算兜底 ----
 
@@ -112,10 +112,10 @@ const canDrag = computed(
     !props.store.state.batchMode
 )
 
+/** 滚动时记录虚拟窗口位置，按当前启用的序号重绘可见片段。 */
 function onScroll(): void {
   scrollTop.value = scroller.value?.scrollTop ?? 0
-  // 虚拟滚动换了渲染窗口：键帽按屏幕顺序重新编号（快贴修饰键按住期间才有开销）
-  if (quickKeysVisible.value) scheduleQuickKeysPaint()
+  if (quickKeysVisible.value) scheduleQuickKeysPaint(props.store.computed.listQuickKeys.value)
 }
 
 // ---- 行高实测（ResizeObserver）----
@@ -227,7 +227,7 @@ watch(
     windowed.value.map((m) => m.id).join(',')
   ],
   () => {
-    if (quickKeysVisible.value) scheduleQuickKeysPaint()
+    if (quickKeysVisible.value) scheduleQuickKeysPaint(props.store.computed.listQuickKeys.value)
   },
   { flush: 'post' }
 )

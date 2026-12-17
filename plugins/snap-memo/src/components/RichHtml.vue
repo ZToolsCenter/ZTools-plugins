@@ -24,7 +24,7 @@ import SecretSpan from './SecretSpan.vue'
 import SmartCopySpan from './SmartCopySpan.vue'
 import { copyOrPasteSnippet } from './snippetCopy'
 import { createSmartSplitter, highlightPieces, type SmartContext, type TextSegment } from './textSegments'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 /** 规范 AST 里的行内标签（其余按块级处理）。 */
 const INLINE_TAGS = new Set(['strong', 'em', 'u', 's', 'sub', 'sup', 'code', 'a', 'span', 'img', 'br'])
@@ -214,15 +214,16 @@ export default defineComponent({
       }
     }
 
-    /** 代码块：语言标签 + 复制按钮 + 着色后的正文（类名与编辑器部件共用，见 styles/rich.css）。 */
+    /** 渲染代码块和复制按钮，缺失或未知的语言使用本地化的纯文本标签。 */
     function renderCodeBlock(node: RichEl): VNode {
       const lang = node.attrs?.['data-lang'] ?? 'plain'
+      const languageLabel = lang !== 'plain' && CODE_LANGS[lang] ? CODE_LANGS[lang] : t('richEditor.plain')
       const code = resolveTemplate(textOf(node.children), {}).text
       const copy = (e: ModifierState): Promise<void> =>
         copyOrPasteSnippet(props.store, code, e, t('toasts.copiedCode'))
       return h('div', { class: 'code-block' }, [
         h('div', { class: 'code-block__bar' }, [
-          h('span', { class: 'code-block__lang-label' }, CODE_LANGS[lang] ?? CODE_LANGS.plain!),
+          h('span', { class: 'code-block__lang-label' }, languageLabel),
           h('span', { class: 'code-block__spacer' }),
           h(
             'button',

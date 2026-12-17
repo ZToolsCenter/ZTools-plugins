@@ -48,7 +48,7 @@ import RichHtml from './RichHtml.vue'
 import HoverImage from './HoverImage.vue'
 import Icon from './Icon.vue'
 import { highlightPieces } from './textSegments'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -1753,7 +1753,6 @@ function hoverDelete(): void {
   border: 1.5px solid var(--sm-border-strong);
   border-radius: var(--sm-radius-xs);
   background: var(--sm-surface);
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1792,7 +1791,6 @@ function hoverDelete(): void {
 
 /* 可展开条目的标题行：整行可点击切换展开/收起 */
 .line-main.clickable {
-  cursor: pointer;
   border-radius: var(--sm-radius-s);
 }
 
@@ -1904,7 +1902,6 @@ function hoverDelete(): void {
   border-radius: var(--sm-radius-s);
   background: transparent;
   color: var(--sm-text-3);
-  cursor: pointer;
   transition:
     background var(--sm-dur-fast) var(--sm-ease-out),
     color var(--sm-dur-fast) var(--sm-ease-out);
@@ -1913,6 +1910,11 @@ function hoverDelete(): void {
 .expand-toggle:hover {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.expand-toggle:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 /*
@@ -1961,13 +1963,16 @@ function hoverDelete(): void {
   border-radius: var(--sm-radius-xs);
   background: transparent;
   color: var(--sm-text-3);
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .hover-btn:hover {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.hover-btn:active {
+  background: var(--sm-active);
 }
 
 .hover-btn.danger:hover {
@@ -2049,12 +2054,15 @@ function hoverDelete(): void {
   border-radius: var(--sm-radius-xs);
   background: rgba(15, 19, 28, 0.86);
   color: #fff;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .thumb-btn:hover {
   background: rgba(15, 19, 28, 0.97);
+}
+
+.thumb-btn:active {
+  transform: translateY(0.5px);
 }
 
 /* 生成中的占位块：与缩略图同一块 80×80 方格，呼吸动画（sm-pulse）提示加载中 */
@@ -2120,7 +2128,6 @@ function hoverDelete(): void {
   border-radius: var(--sm-radius-s);
   background: var(--sm-surface);
   color: var(--sm-text-2);
-  cursor: pointer;
   transition:
     background var(--sm-dur-fast) var(--sm-ease-out),
     color var(--sm-dur-fast) var(--sm-ease-out);
@@ -2129,6 +2136,10 @@ function hoverDelete(): void {
 .peek-btn:hover {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.peek-btn:active {
+  background: var(--sm-active);
 }
 
 /* 完整模式平铺区：全部内容/大图 */
@@ -2324,7 +2335,6 @@ function hoverDelete(): void {
   flex: none;
   padding: 1px 2px;
   border-radius: var(--sm-radius-xs);
-  cursor: pointer;
   color: var(--sm-text-3);
   transition: color var(--sm-dur-fast) var(--sm-ease-out);
 }
@@ -2382,12 +2392,11 @@ function hoverDelete(): void {
   align-items: center;
   justify-content: center;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   padding: 0;
   margin-left: 0;
   background: transparent;
   color: var(--sm-text-3);
-  cursor: pointer;
   flex: none;
 }
 
@@ -2405,7 +2414,7 @@ function hoverDelete(): void {
 .meta-tag-del:hover .meta-tag-del-inner {
   background: var(--sm-hover);
   color: var(--sm-danger);
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
 }
 
 /* 键盘可达：Tab 聚焦删除钮时槽位强制展开、内容常显——键盘用户无需先等悬浮流光 */
@@ -2419,7 +2428,7 @@ function hoverDelete(): void {
   opacity: 1;
   outline: 1.5px solid var(--sm-accent);
   outline-offset: 1px;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
 }
 
 /* 触屏无 hover：光边与删除钮常显，保证可达 */

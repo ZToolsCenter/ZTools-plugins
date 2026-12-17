@@ -9,7 +9,7 @@ import type { AppStore } from '../store/appStore'
 import type { GroupFilter } from '../core/types'
 import Icon from './Icon.vue'
 import ManageGroups from './ManageGroups.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 const emit = defineEmits<{ (e: 'focusSearch'): void }>()
@@ -200,17 +200,17 @@ function select(filter: GroupFilter): void {
             :aria-label="t('toolbar.more')"
             @keydown="onMenuKeydown"
           >
-            <button class="menu-item" role="menuitem" @click="runMenu(() => store.actions.toggleHelp(true))">
-              <Icon name="keyboard" :size="14" />
-              <span>{{ t('help.title') }}</span>
+            <button class="menu-item" role="menuitem" @click="runMenu(() => store.actions.switchView('settings'))">
+              <Icon name="settings" :size="14" />
+              <span>{{ t('settings') }}</span>
             </button>
             <button class="menu-item" role="menuitem" @click="runMenu(() => store.actions.switchView('data'))">
               <Icon name="transfer" :size="14" />
               <span>{{ t('dataPage.title') }}</span>
             </button>
-            <button class="menu-item" role="menuitem" @click="runMenu(() => store.actions.switchView('settings'))">
-              <Icon name="settings" :size="14" />
-              <span>{{ t('settings') }}</span>
+            <button class="menu-item" role="menuitem" @click="runMenu(() => store.actions.toggleHelp(true))">
+              <Icon name="keyboard" :size="14" />
+              <span>{{ t('help.title') }}</span>
             </button>
             <span class="menu-sep" aria-hidden="true" />
             <button class="menu-item" role="menuitem" @click="runMenu(() => toggleManage(true))">
@@ -327,7 +327,6 @@ function select(filter: GroupFilter): void {
   background: transparent;
   color: var(--sm-text);
   font-size: var(--sm-font-s);
-  cursor: pointer;
   white-space: nowrap;
   text-align: left;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
@@ -337,6 +336,10 @@ function select(filter: GroupFilter): void {
 .menu-item:focus-visible {
   background: var(--sm-hover);
   outline: none;
+}
+
+.menu-item:active {
+  background: var(--sm-active);
 }
 
 /* 菜单键盘导航的当前项：悬停同款底色即可（焦点在容器上，用 :focus 显示焦点环） */
