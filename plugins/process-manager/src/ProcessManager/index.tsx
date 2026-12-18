@@ -1,8 +1,10 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
-import { FiRefreshCw, FiLock, FiUnlock, FiAlertTriangle, FiCheck } from 'react-icons/fi'
+import { FiLock, FiUnlock, FiAlertTriangle, FiCheck, FiChevronRight } from 'react-icons/fi'
 import './index.css'
 import { searchProcesses } from './search'
-import { useProcessData, CACHE_TTL } from './useProcessData'
+import { groupProcesses, type ProcessGroup } from './groupProcesses'
+import { useProcessData } from './useProcessData'
+import { useProcessIcons, iconInitial } from './useProcessIcons'
 import { basename, isPathLike, normalizePath } from './fileLock'
 
 interface Props {
@@ -28,6 +30,14 @@ interface StateBlockProps {
   actions: ReactNode
 }
 
+function ProcessIcon({ name, path, icons }: { name: string; path?: string; icons: Record<string, string> }) {
+  const icon = path ? icons[path.toLowerCase()] : undefined
+  if (icon) {
+    return <img className="pm-icon" src={icon} alt="" draggable={false} />
+  }
+  return <span className="pm-icon pm-icon-fallback" aria-hidden="true">{iconInitial(name)}</span>
+}
+
 function StateBlock({ kind, icon, title, text, actions }: StateBlockProps) {
   return (
     <div className="pm-state">
@@ -41,9 +51,14 @@ function StateBlock({ kind, icon, title, text, actions }: StateBlockProps) {
 
 export default function ProcessManager({ keyword }: Props) {
   const { processes, loading, refresh, lastUpdated } = useProcessData()
+  const icons = useProcessIcons(processes)
   const [toast, setToast] = useState('')
   const [killModal, setKillModal] = useState<KillTarget | null>(null)
   const [killing, setKilling] = useState(false)
+  const [groupOverrides, setGroupOverrides] = useState<{ keyword: string; keys: Set<string> }>({
+    keyword: '',
+    keys: new Set()
+  })
 
   const [lockView, setLockView] = useState(false)
   const [lockStatus, setLockStatus] = useState<LockStatus>('idle')
@@ -61,27 +76,7 @@ export default function ProcessManager({ keyword }: Props) {
   const lockRequest = useRef(0)
   const lockKeyword = useRef('')
 
-  const barRef = useRef<HTMLDivElement>(null)
-  const startRef = useRef(0)
-  const rafRef = useRef(0)
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
-
-  useEffect(() => {
-    const fill = barRef.current
-    if (!fill) return
-    const tick = () => {
-      const pct = Math.min((Date.now() - startRef.current) / CACHE_TTL * 100, 100)
-      fill.style.width = pct + '%'
-      rafRef.current = requestAnimationFrame(tick)
-    }
-    startRef.current = Date.now()
-    rafRef.current = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(rafRef.current)
-  }, [])
-
-  useEffect(() => {
-    startRef.current = Date.now()
-  }, [lastUpdated])
 
   // 宿主搜索词一变，占用视图就回到进程列表
   useEffect(() => {
@@ -239,6 +234,128 @@ export default function ProcessManager({ keyword }: Props) {
   }, [confirmKill])
 
   const filtered = searchProcesses(keyword, processes)
+  const groups = groupProcesses(filtered)
+  const searching = keyword.trim().length > 0
+  const overrideKeys = groupOverrides.keyword === keyword ? groupOverrides.keys : null
+
+  const isGroupOpen = (key: string) => {
+    const overridden = overrideKeys ? overrideKeys.has(key) : false
+    return searching ? !overridden : overridden
+  }
+
+  const toggleGroup = (key: string) => {
+    setGroupOverrides(prev => {
+      const base = prev.keyword === keyword ? prev.keys : new Set<string>()
+      const next = new Set(base)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return { keyword, keys: next }
+    })
+  }
+
+  const renderProcessRow = (p: ProcessInfo, child = false) => (
+    <div
+      className={`pm-item${child ? ' pm-item-child' : ''}`}
+      key={p.pid}
+      onContextMenu={(e) => handleContextMenu(e, p.pid, p.name)}
+    >
+      <div className="pm-item-top">
+        <div className="pm-item-info">
+          <div className="pm-item-row1">
+            <span className="pm-name-cell">
+              <span className="pm-lead" aria-hidden="true" />
+              <ProcessIcon name={p.name} path={p.path} icons={icons} />
+              <span className="pm-tag pm-tag-name" title={p.name} onClick={() => copy(p.name)}>{p.name}</span>
+            </span>
+            <span className="pm-tag pm-tag-pid" onClick={() => copy(String(p.pid))}>{p.pid}</span>
+            {p.path ? (
+              <span className="pm-path" onClick={() => copy(p.path)} title={p.path}>{p.path}</span>
+            ) : null}
+          </div>
+          {p.ports.length > 0 && (
+            <div className="pm-tags">
+              {p.ports.map(port => (
+                <span key={port} className="pm-tag pm-tag-port" onClick={() => copy(String(port))}>{port}</span>
+              ))}
+            </div>
+          )}
+        </div>
+        {p.path ? (
+          <button
+            className="pm-row-lock"
+            title="查看文件占用"
+            aria-label={`查看 ${p.name} 的文件占用`}
+            onClick={() => runWhoLocks(p.path, 'row')}
+          >
+            <FiLock size={14} />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  )
+
+  const renderGroupHead = (group: ProcessGroup, open: boolean) => {
+    const count = group.items.length
+    return (
+      <div
+        className={`pm-item pm-group-head${open ? ' open' : ''}`}
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={() => toggleGroup(group.key)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            toggleGroup(group.key)
+          }
+        }}
+      >
+        <div className="pm-item-top">
+          <div className="pm-item-info">
+            <div className="pm-item-row1">
+              <span className="pm-name-cell">
+                <span className={`pm-lead pm-group-chevron${open ? ' open' : ''}`} aria-hidden="true">
+                  <FiChevronRight size={14} />
+                </span>
+                <ProcessIcon name={group.name} path={group.path} icons={icons} />
+                <span
+                  className="pm-tag pm-tag-name"
+                  title={group.name}
+                  onClick={(e) => { e.stopPropagation(); copy(group.name) }}
+                >
+                  {group.name}
+                </span>
+              </span>
+              <span className="pm-group-count" title={`${count} 个进程`}>{count} 个</span>
+              {group.path ? (
+                <span
+                  className="pm-path"
+                  onClick={(e) => { e.stopPropagation(); copy(group.path) }}
+                  title={group.path}
+                >
+                  {group.path}
+                </span>
+              ) : null}
+            </div>
+            {group.ports.length > 0 && (
+              <div className="pm-tags">
+                {group.ports.map(port => (
+                  <span
+                    key={port}
+                    className="pm-tag pm-tag-port"
+                    onClick={(e) => { e.stopPropagation(); copy(String(port)) }}
+                  >
+                    {port}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   const pathLike = isPathLike(keyword)
   const holderViews = holders.map(holder => ({
     holder,
@@ -246,7 +363,10 @@ export default function ProcessManager({ keyword }: Props) {
   }))
 
   const footerCount = (() => {
-    if (!lockView) return `共 ${filtered.length} 个结果`
+    if (!lockView) {
+      if (filtered.length === 0) return '共 0 个结果'
+      return searching ? `共 ${filtered.length} 个结果` : `${groups.length} 组 · ${filtered.length} 个进程`
+    }
     const isDirectory = lockKind === 'directory'
     if (lockStatus === 'loading') return '正在检测…'
     if (lockStatus === 'error') return '检查失败'
@@ -486,14 +606,18 @@ export default function ProcessManager({ keyword }: Props) {
                   <div className="pm-item-top">
                     <div className="pm-item-info">
                       <div className="pm-item-row1">
-                        <span className="pm-tag pm-tag-name" title={proc?.path} onClick={() => copy(name)}>{name}</span>
+                        <span className="pm-name-cell">
+                          <span className="pm-lead" aria-hidden="true" />
+                          <ProcessIcon name={name} path={proc?.path} icons={icons} />
+                          <span className="pm-tag pm-tag-name" title={name} onClick={() => copy(name)}>{name}</span>
+                        </span>
                         <span className="pm-tag pm-tag-pid" onClick={() => copy(String(holder.pid))}>{holder.pid}</span>
-                        <span className="pm-tag pm-tag-handle">{filesMode ? '文件句柄' : '目录句柄'}</span>
                         {handlePath ? (
                           <span className="pm-path" onClick={() => copy(handlePath)} title={handlePath}>{handlePath}</span>
                         ) : null}
                       </div>
                       <div className="pm-tags">
+                        <span className="pm-tag pm-tag-handle">{filesMode ? '文件句柄' : '目录句柄'}</span>
                         <span className="pm-friendly">
                           {pathCount > 1 ? `${pathCount} 个句柄路径` : (filesMode ? '持有目录内文件句柄' : '持有目录/子目录句柄')}
                         </span>
@@ -516,6 +640,7 @@ export default function ProcessManager({ keyword }: Props) {
               ? holder.name
               : ''
             const ports = proc?.ports || []
+            const hasTags = !!holder.service || ports.length > 0 || !!friendly || !proc
 
             return (
               <div
@@ -526,24 +651,28 @@ export default function ProcessManager({ keyword }: Props) {
                 <div className="pm-item-top">
                   <div className="pm-item-info">
                     <div className="pm-item-row1">
-                      <span className="pm-tag pm-tag-name" onClick={() => copy(name)}>{name}</span>
+                      <span className="pm-name-cell">
+                        <span className="pm-lead" aria-hidden="true" />
+                        <ProcessIcon name={name} path={proc?.path} icons={icons} />
+                        <span className="pm-tag pm-tag-name" title={name} onClick={() => copy(name)}>{name}</span>
+                      </span>
                       <span className="pm-tag pm-tag-pid" onClick={() => copy(String(holder.pid))}>{holder.pid}</span>
-                      {holder.service ? (
-                        <span className="pm-tag pm-tag-service" title={holder.service}>服务</span>
-                      ) : null}
                       {proc?.path ? (
                         <span className="pm-path" onClick={() => copy(proc.path)} title={proc.path}>{proc.path}</span>
                       ) : null}
                     </div>
-                    <div className="pm-tags">
-                      {ports.length > 0
-                        ? ports.map(port => (
-                            <span key={port} className="pm-tag pm-tag-port" onClick={() => copy(String(port))}>{port}</span>
-                          ))
-                        : <span className="pm-tag pm-tag-none">无端口占用</span>}
-                      {friendly ? <span className="pm-friendly">{friendly}</span> : null}
-                      {!proc ? <span className="pm-missing">进程信息未在列表中，可能已退出或列表缓存过期</span> : null}
-                    </div>
+                    {hasTags && (
+                      <div className="pm-tags">
+                        {holder.service ? (
+                          <span className="pm-tag pm-tag-service" title={holder.service}>服务</span>
+                        ) : null}
+                        {ports.map(port => (
+                          <span key={port} className="pm-tag pm-tag-port" onClick={() => copy(String(port))}>{port}</span>
+                        ))}
+                        {friendly ? <span className="pm-friendly">{friendly}</span> : null}
+                        {!proc ? <span className="pm-missing">进程信息未在列表中，可能已退出或列表缓存过期</span> : null}
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -629,16 +758,10 @@ export default function ProcessManager({ keyword }: Props) {
   return (
     <div className="pm">
       <div className="pm-header">
-        <div className="pm-hints">
-          <span className="pm-hint pm-hint-name">进程名</span>
-          <span className="pm-hint pm-hint-pid">PID</span>
-          <span className="pm-hint pm-hint-port">端口号</span>
-          <span className={`pm-hint pm-hint-path${pathLike && !lockView ? ' active' : ''}`}>文件路径</span>
-        </div>
-        <span className="pm-hint pm-hint-tip">
+        <span className="pm-header-tip">
           {lockView
             ? (lockMode === 'handles' ? '右键 Kill 会释放句柄' : '右键 Kill 会解除占用')
-            : '右键 Kill · 粘贴路径查占用'}
+            : '点击字段复制 · 右键 Kill · 粘贴路径查占用'}
         </span>
       </div>
 
@@ -667,40 +790,16 @@ export default function ProcessManager({ keyword }: Props) {
               </div>
             )}
 
-            {filtered.map(p => (
-              <div
-                className="pm-item"
-                key={p.pid}
-                onContextMenu={(e) => handleContextMenu(e, p.pid, p.name)}
-              >
-                <div className="pm-item-top">
-                  <div className="pm-item-info">
-                    <div className="pm-item-row1">
-                      <span className="pm-tag pm-tag-name" onClick={() => copy(p.name)}>{p.name}</span>
-                      <span className="pm-tag pm-tag-pid" onClick={() => copy(String(p.pid))}>{p.pid}</span>
-                      <span className="pm-path" onClick={() => copy(p.path)} title={p.path}>{p.path}</span>
-                    </div>
-                    <div className="pm-tags">
-                      {p.ports.length > 0
-                        ? p.ports.map(port => (
-                            <span key={port} className="pm-tag pm-tag-port" onClick={() => copy(String(port))}>{port}</span>
-                          ))
-                        : <span className="pm-tag pm-tag-none">无端口占用</span>}
-                    </div>
-                  </div>
-                  {p.path ? (
-                    <button
-                      className="pm-row-lock"
-                      title="查看文件占用"
-                      aria-label={`查看 ${p.name} 的文件占用`}
-                      onClick={() => runWhoLocks(p.path, 'row')}
-                    >
-                      <FiLock size={14} />
-                    </button>
-                  ) : null}
+            {groups.map(group => {
+              if (group.items.length === 1) return renderProcessRow(group.items[0])
+              const open = isGroupOpen(group.key)
+              return (
+                <div className="pm-group" key={group.key}>
+                  {renderGroupHead(group, open)}
+                  {open && group.items.map(p => renderProcessRow(p, true))}
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </>
         )}
       </div>
@@ -708,13 +807,26 @@ export default function ProcessManager({ keyword }: Props) {
       <div className="pm-footer">
         <span>{footerCount}</span>
         <span className="pm-footer-right">
-          <span className="pm-updated">{lastUpdated || '--:--:--'}</span>
-          <span className="pm-progress-tag"><span className="pm-progress-fill" ref={barRef} /></span>
-          <button className="pm-refresh" onClick={() => refresh(true)}>
-            <FiRefreshCw size={13} />
+          <span className="pm-updated" title={`上次刷新 ${lastUpdated || '--:--:--'}`}>
+            <span className="pm-updated-label">上次刷新</span>
+            <span className="pm-updated-time">{lastUpdated || '--:--:--'}</span>
+          </span>
+          <button
+            type="button"
+            className={`pm-refresh${loading ? ' is-loading' : ''}`}
+            onClick={() => refresh(true)}
+            aria-label="立即刷新进程列表"
+            title="点击立即刷新"
+          >
+            <svg className="pm-ring" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+              <circle className="pm-ring-track" cx="8" cy="8" r="6" />
+              <circle className="pm-ring-arc" cx="8" cy="8" r="6" />
+            </svg>
           </button>
         </span>
       </div>
+
+      {toast && <div className="pm-toast" role="status">{toast}</div>}
 
       {killModal && (
         <div className="pm-modal-overlay" onClick={killing ? undefined : cancelKill}>
