@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { useToast } from 'ztools-ui'
+import UiIcon from '../components/UiIcon.vue'
 import { toCandidates, isMostlyAscii, type CaseCandidate, type CaseStyleKey } from '../composables/useCaseConvert'
 
 /**
@@ -257,7 +258,25 @@ function scrollSelectedIntoView(): void {
   })
 }
 
+/** 保存选中的命名，不隐藏窗口或改变原应用的输入内容。 */
+function copySelected(): void {
+  const current = candidates.value[selectedIndex.value]
+  if (!current) return
+  try {
+    window.ztools.copyText(current.value)
+    success('已复制命名')
+  } catch { errorToast('复制失败，请重试') }
+}
+
+/** 在独立候选面板中处理导航、排序、复制、粘贴与取消。 */
 function onKeydown(e: KeyboardEvent): void {
+  if (e.isComposing) return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && !window.getSelection()?.toString()) {
+    e.preventDefault()
+    copySelected()
+    return
+  }
+  if (e.target instanceof HTMLButtonElement && e.key === 'Enter') return
   switch (e.key) {
     case 'ArrowDown':
       e.preventDefault()
@@ -323,12 +342,12 @@ function onItemClick(index: number): void {
           {{ usedFallback ? '原文（翻译失败）' : '译文' }}
         </span>
         <span class="ct-text" :title="translated">{{ phase === 'translating' ? '翻译中…' : translated || '—' }}</span>
-        <span v-if="usedFallback && errorMsg" class="ct-err" :title="errorMsg">⚠</span>
+        <span v-if="usedFallback && errorMsg" class="ct-err" :title="errorMsg">使用原文生成</span>
       </div>
     </div>
 
     <!-- 候选列表 -->
-    <div class="ct-list">
+    <div class="ct-list fp-sheet" tabindex="0" role="listbox" aria-label="命名候选" :aria-activedescendant="hasCandidates ? `candidate-${selectedIndex}` : undefined">
       <div v-if="phase === 'translating' && !hasCandidates" class="ct-empty">翻译中…</div>
       <div v-else-if="!hasCandidates" class="ct-empty">无候选</div>
       <template v-else>
@@ -336,8 +355,9 @@ function onItemClick(index: number): void {
           v-for="(c, i) in candidates"
           :key="c.key"
           :ref="(el) => { if (el) itemRefs[i] = el as HTMLDivElement }"
+          :id="`candidate-${i}`" role="option" :aria-selected="i === selectedIndex"
           class="ct-item"
-          :class="{ active: i === selectedIndex }"
+          :class="{ 'fp-locator': i === selectedIndex }"
           @click="onItemClick(i)"
           @mouseenter="selectedIndex = i"
         >
@@ -354,6 +374,7 @@ function onItemClick(index: number): void {
       <span class="ct-hint"><kbd>Shift</kbd>+<kbd>↑</kbd><kbd>↓</kbd> 调整顺序</span>
       <span class="ct-hint"><kbd>Enter</kbd> 粘贴</span>
       <span class="ct-hint"><kbd>Esc</kbd> 取消</span>
+      <button class="fp-btn secondary fp-end" :disabled="!hasCandidates" title="Ctrl / ⌘ + C" @click="copySelected"><UiIcon name="copy" />复制命名</button>
     </div>
   </div>
 </template>
@@ -364,8 +385,8 @@ function onItemClick(index: number): void {
   flex-direction: column;
   height: 100vh;
   box-sizing: border-box;
-  padding: 16px 20px;
-  gap: 12px;
+  padding: var(--fp-gutter);
+  gap: 8px;
   outline: none;
 }
 
@@ -374,10 +395,8 @@ function onItemClick(index: number): void {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  padding: 10px 14px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 10px;
-  background: var(--hover-bg, rgba(0, 0, 0, 0.02));
+  padding: 8px 12px 12px;
+  border-bottom: 1px solid var(--fp-line);
 }
 .ct-text-line {
   display: flex;
@@ -385,19 +404,8 @@ function onItemClick(index: number): void {
   gap: 8px;
   min-width: 0;
 }
-.ct-tag {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-secondary, #999);
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 4px;
-  padding: 1px 6px;
-}
-.ct-tag-fallback {
-  color: #e53935;
-  border-color: color-mix(in srgb, #e53935, transparent 50%);
-}
+.ct-tag { flex-shrink: 0; min-width: 32px; font-size: 12px; color: var(--fp-muted); }
+.ct-tag-fallback { color: var(--fp-error); }
 .ct-text {
   font-size: 13px;
   white-space: nowrap;
@@ -407,9 +415,8 @@ function onItemClick(index: number): void {
 }
 .ct-err {
   flex-shrink: 0;
-  color: #e53935;
-  font-size: 13px;
-  cursor: help;
+  color: var(--fp-error);
+  font-size: 12px;
 }
 
 /* ── 候选列表 ── */
@@ -420,6 +427,7 @@ function onItemClick(index: number): void {
   flex-direction: column;
   gap: 4px;
   min-height: 0;
+  padding: 4px;
 }
 .ct-empty {
   padding: 24px;
@@ -431,43 +439,35 @@ function onItemClick(index: number): void {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 10px;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-  background: var(--card-bg, transparent);
+  padding: 8px 12px;
+  border-radius: 8px;
+  cursor: default;
+  transition: background-color var(--fp-ease);
 }
-.ct-item:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-}
-.ct-item.active {
-  background: var(--primary-color, #1976d2);
-  border-color: var(--primary-color, #1976d2);
-  color: #fff;
-}
+.ct-item:not(.fp-locator):hover { background: var(--fp-hover); }
+.ct-item.fp-locator { transition-duration: 0s; }
 .ct-index {
   flex-shrink: 0;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   border-radius: 6px;
   background: var(--hover-bg, rgba(0, 0, 0, 0.06));
   color: var(--text-secondary, #999);
 }
-.ct-item.active .ct-index {
-  background: rgba(255, 255, 255, 0.25);
-  color: #fff;
+.ct-item.fp-locator .ct-index {
+  background: var(--fp-sheet);
+  color: var(--fp-ink);
 }
 .ct-value {
   flex: 1;
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-family: var(--fp-mono);
   font-size: 16px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -479,15 +479,16 @@ function onItemClick(index: number): void {
   color: var(--text-secondary, #999);
   white-space: nowrap;
 }
-.ct-item.active .ct-style {
-  color: rgba(255, 255, 255, 0.85);
+.ct-item.fp-locator .ct-style {
+  color: var(--fp-ink);
 }
 
 /* ── 底部提示 ── */
 .ct-footer {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 18px;
+  gap: 8px 12px;
   padding-top: 4px;
   font-size: 12px;
   color: var(--text-secondary, #999);
@@ -497,17 +498,12 @@ function onItemClick(index: number): void {
   align-items: center;
   gap: 4px;
 }
-kbd {
-  display: inline-block;
-  min-width: 18px;
-  padding: 1px 5px;
-  font-size: 11px;
-  font-family: inherit;
-  text-align: center;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-bottom-width: 2px;
-  border-radius: 4px;
-  background: var(--card-bg, transparent);
-  color: inherit;
+.ct-item:active { background: var(--fp-down); }
+.ct-index { font-variant-numeric: tabular-nums; }
+@media (max-width: 520px), (max-height: 460px) {
+  .ct-wrap { padding: 8px; gap: 8px; }
+  .ct-item { padding: 6px 8px; gap: 8px; }
+  .ct-value { font-size: 14px; }
+  .ct-header { padding: 4px 8px 8px; }
 }
 </style>

@@ -117,6 +117,15 @@ function removeHistory(id: string): void {
   persist()
 }
 
+/** 按原时间恢复刚删除的记录，继续遵守当前保留策略，避免重复插入。 */
+function restoreHistory(item: HistoryItem): void {
+  if (historyList.value.some(row => row.id === item.id)) return
+  const index = historyList.value.findIndex(row => row.ts < item.ts)
+  historyList.value.splice(index < 0 ? historyList.value.length : index, 0, item)
+  prune()
+  persist()
+}
+
 /** 清空全部历史记录。 */
 function clearHistory(): void {
   historyList.value = []
@@ -135,6 +144,7 @@ export function useHistory() {
     loadHistory,
     pushHistory,
     removeHistory,
+    restoreHistory,
     clearHistory
   }
 }

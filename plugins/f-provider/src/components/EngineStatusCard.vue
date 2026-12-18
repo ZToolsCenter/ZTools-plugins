@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ZButton, ZPopover } from 'ztools-ui'
+import { ZPopover } from 'ztools-ui'
+import UiIcon from './UiIcon.vue'
 import { useNativeEngine } from '../composables/useNativeEngine'
 import { useLatexEngine } from '../composables/useLatexEngine'
 
@@ -142,35 +143,29 @@ defineExpose({
   <div class="engine-card">
     <!-- 检查中 -->
     <template v-if="state === 'checking'">
-      <div class="status-icon checking">⟳</div>
+      <UiIcon class="status-icon checking" name="loader" :size="24" />
       <div class="status-text">正在检查{{ engineLabel }}引擎…</div>
     </template>
 
     <!-- 待下载 -->
     <template v-else-if="state === 'missing'">
-      <div class="status-icon">⬇</div>
       <div class="card-desc">
         {{ engineDesc }}
         <span v-if="version">（版本 {{ version }}）</span>
       </div>
-      <div v-if="missing.length" class="card-missing">
-        缺失：{{ missing.join('、') }}
-      </div>
+      <details v-if="missing.length" class="card-missing">
+        <summary>查看缺失文件（{{ missing.length }}）</summary>{{ missing.join('、') }}
+      </details>
       <ZPopover trigger="hover" placement="bottom" :keep-alive-on-hover="true">
         <template #trigger>
-          <ZButton type="primary" @click="handleDownload()">下载{{ engineLabel }}引擎</ZButton>
+          <button class="fp-btn primary" @click="handleDownload()">下载{{ engineLabel }}引擎</button>
         </template>
         <div class="host-menu">
-          <div class="host-item" @click="handleDownload()">自动竞速</div>
-          <div
-            v-for="(_, i) in proxyHosts"
-            :key="i"
-            class="host-item"
-            @click="handleDownload(i)"
-          >
+          <button class="host-item" @click="handleDownload()">自动竞速</button>
+          <button v-for="(_, i) in proxyHosts" :key="i" class="host-item" @click="handleDownload(i)">
             加速点{{ i + 1 }}
-          </div>
-          <div class="host-item" @click="handleDownload(-1)">直连 GitHub</div>
+          </button>
+          <button class="host-item" @click="handleDownload(-1)">直连 GitHub</button>
         </div>
       </ZPopover>
       <div class="card-hint">下载完成后将自动解压并启用</div>
@@ -180,12 +175,12 @@ defineExpose({
     <template v-else-if="state === 'downloading'">
       <div class="status-text">下载中… {{ percent }}%</div>
       <div class="progress-bar">
-        <div class="progress-fill" :style="{ width: percent + '%' }"></div>
+        <div class="progress-fill" :style="{ transform: `scaleX(${percent / 100})` }"></div>
       </div>
       <div class="progress-text">
         {{ bytes(loaded) }}<span v-if="total"> / {{ bytes(total) }}</span>
       </div>
-      <ZButton size="small" @click="handleCancel">取消</ZButton>
+      <button class="fp-btn secondary" @click="handleCancel">取消</button>
     </template>
 
     <!-- 解压中 -->
@@ -203,19 +198,14 @@ defineExpose({
       <div class="error-detail">{{ error }}</div>
       <ZPopover trigger="hover" placement="bottom" :keep-alive-on-hover="true">
         <template #trigger>
-          <ZButton type="primary" @click="handleDownload()">重试</ZButton>
+          <button class="fp-btn primary" @click="handleDownload()">重试</button>
         </template>
         <div class="host-menu">
-          <div class="host-item" @click="handleDownload()">自动竞速</div>
-          <div
-            v-for="(_, i) in proxyHosts"
-            :key="i"
-            class="host-item"
-            @click="handleDownload(i)"
-          >
+          <button class="host-item" @click="handleDownload()">自动竞速</button>
+          <button v-for="(_, i) in proxyHosts" :key="i" class="host-item" @click="handleDownload(i)">
             加速点{{ i + 1 }}
-          </div>
-          <div class="host-item" @click="handleDownload(-1)">直连 GitHub</div>
+          </button>
+          <button class="host-item" @click="handleDownload(-1)">直连 GitHub</button>
         </div>
       </ZPopover>
     </template>
@@ -229,22 +219,17 @@ defineExpose({
       <div v-if="showActions" class="ready-actions">
         <ZPopover trigger="hover" placement="bottom" :keep-alive-on-hover="true" :show="busy ? false : undefined">
           <template #trigger>
-            <ZButton size="small" :disabled="busy" @click="handleDownload()">重新下载</ZButton>
+            <button class="fp-btn secondary" :disabled="busy" @click="handleDownload()">重新下载</button>
           </template>
           <div class="host-menu">
-            <div class="host-item" @click="handleDownload()">自动竞速</div>
-            <div
-              v-for="(_, i) in proxyHosts"
-              :key="i"
-              class="host-item"
-              @click="handleDownload(i)"
-            >
+            <button class="host-item" @click="handleDownload()">自动竞速</button>
+            <button v-for="(_, i) in proxyHosts" :key="i" class="host-item" @click="handleDownload(i)">
               加速点{{ i + 1 }}
-            </div>
-            <div class="host-item" @click="handleDownload(-1)">直连 GitHub</div>
+            </button>
+            <button class="host-item" @click="handleDownload(-1)">直连 GitHub</button>
           </div>
         </ZPopover>
-        <ZButton size="small" :disabled="busy" @click="handleRemove">删除引擎</ZButton>
+        <button class="fp-btn secondary" :disabled="busy" @click="handleRemove">删除引擎</button>
       </div>
     </template>
   </div>
@@ -255,17 +240,15 @@ defineExpose({
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
-  padding: 28px 20px;
+  gap: 8px;
+  padding: 12px 16px;
   text-align: center;
-  border-radius: 12px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  background: var(--card-bg, transparent);
+  border-radius: var(--fp-panel);
+  background: var(--fp-sheet);
 }
 
 .status-icon {
-  font-size: 40px;
-  color: var(--primary-color, #1976d2);
+  color: var(--fp-mark);
   line-height: 1;
 }
 
@@ -303,14 +286,14 @@ defineExpose({
 }
 
 .error-title {
-  color: #e53935;
-  font-weight: bold;
+  color: var(--fp-error);
+  font-weight: 500;
   font-size: 14px;
 }
 
 .error-detail {
   font-size: 13px;
-  color: #e53935;
+  color: var(--fp-error);
   max-width: 360px;
   word-break: break-all;
 }
@@ -323,19 +306,22 @@ defineExpose({
 }
 
 .host-item {
-  padding: 6px 14px;
-  font-size: 13px;
-  cursor: pointer;
+  min-height: var(--fp-control);
+  padding: 6px 12px;
+  font: inherit;
+  cursor: default;
+  border: 0;
+  background: transparent;
   white-space: nowrap;
-  text-align: center;
-  border-radius: 6px;
-  color: var(--text-color, inherit);
-  transition: background 0.12s;
+  text-align: left;
+  border-radius: var(--fp-radius);
+  color: var(--fp-ink);
+  transition: background-color var(--fp-ease);
 }
 
-.host-item:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-}
+.host-item:hover, .card-missing summary:hover { background: var(--fp-hover); }
+.host-item:active, .card-missing summary:active { background: var(--fp-down); }
+.card-missing summary { padding: 4px 8px; border-radius: var(--fp-radius); }
 
 .ready-row {
   display: flex;
@@ -347,7 +333,7 @@ defineExpose({
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #4caf50;
+  background: var(--fp-ok);
 }
 
 .ready-actions {
@@ -367,9 +353,10 @@ defineExpose({
 
 .progress-fill {
   height: 100%;
-  background: var(--primary-color, #1976d2);
+  background: var(--fp-focus);
+  transform-origin: left center;
+  transition: transform var(--fp-enter);
   border-radius: 4px;
-  transition: width 0.2s ease;
 }
 
 .progress-indeterminate {
@@ -378,12 +365,8 @@ defineExpose({
 }
 
 @keyframes progress-slide {
-  0% {
-    margin-left: -40%;
-  }
-  100% {
-    margin-left: 100%;
-  }
+  from { transform: translateX(-100%); }
+  to { transform: translateX(250%); }
 }
 
 .progress-text {

@@ -1,11 +1,11 @@
-import { reactive } from 'vue'
+import { reactive, ref } from 'vue'
 
 /**
  * 插件行为设置单例：跨组件共享同一份设置对象。
  *
  * - 设置页（views/Settings.vue）读写本单例，改动即时保存到
  *   window.ztools.dbStorage（key: `plugin.settings`）。
- * - SettingLayout（底部导航常驻）、Recognize（OCR 结果聚合段落）、
+ * - App（插件内容高度）、Recognize（默认聚合段落）、
  *   useHistory（条数上限 / 存留天数）直接读本单例，改设置立即生效，无需重启插件。
  *
  * 与 useHistory 同构的「模块级单例」模式。dbStorage 为同步 API，故在模块加载时
@@ -14,6 +14,10 @@ import { reactive } from 'vue'
 
 /** dbStorage 中存储插件行为设置的 key。 */
 const STORAGE_KEY = 'plugin.settings'
+
+/** 限制内容区高度，给识别和翻译的上下分栏保留操作空间。 */
+export const PLUGIN_HEIGHT_MIN = 420
+export const PLUGIN_HEIGHT_MAX = 1200
 
 /** 历史条数设置的下限（0 会让历史记录不可用，故至少 1 条）。 */
 export const HISTORY_MAX_ITEMS_MIN = 1
@@ -31,9 +35,11 @@ export const HISTORY_RETENTION_OPTIONS: { label: string; value: number }[] = [
   { label: '365 天', value: 365 }
 ]
 
-/** 默认设置（保持引入本设置页之前的行为）：导航栏自动隐藏、聚合段落开启、100 条、永久保留。 */
+/** 默认进入识别，开启段落聚合，保留最近 100 条且不按日期过期。 */
 export const DEFAULT_PLUGIN_SETTINGS: PluginSettings = {
+  pluginHeight: 660,
   dockAlwaysVisible: false,
+  rememberWorkPage: false,
   ocrMergeParagraphs: true,
   historyMaxItems: 100,
   historyRetentionDays: 0
@@ -41,6 +47,9 @@ export const DEFAULT_PLUGIN_SETTINGS: PluginSettings = {
 
 /** 设置单例：全局唯一，读写同一对象，改动对所有读取方即时可见。 */
 const settings = reactive<PluginSettings>({ ...DEFAULT_PLUGIN_SETTINGS })
+
+/** 滑杆预览只参与宿主调高，不随其它偏好一起写入存储。 */
+const previewHeight = ref<number | null>(null)
 
 /**
  * 把历史条数夹到合法范围。
@@ -57,6 +66,14 @@ export function clampHistoryMaxItems(
   return Math.min(Math.max(n, HISTORY_MAX_ITEMS_MIN), HISTORY_MAX_ITEMS_MAX)
 }
 
+/** 将输入或旧配置转成整数像素，空值和非数值沿用指定的高度。 */
+export function clampPluginHeight(value: unknown, fallback = DEFAULT_PLUGIN_SETTINGS.pluginHeight): number {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return fallback
+  const height = Math.round(Number(value))
+  if (!Number.isFinite(height)) return fallback
+  return Math.min(PLUGIN_HEIGHT_MAX, Math.max(PLUGIN_HEIGHT_MIN, height))
+}
+
 /** 存留天数：仅接受 >= 0 的整数（0 = 永久），非法输入回落默认值。 */
 function normalizeRetentionDays(value: unknown): number {
   const n = Math.round(Number(value))
@@ -71,10 +88,12 @@ function normalizeRetentionDays(value: unknown): number {
 function normalize(raw: unknown): PluginSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<PluginSettings>
   return {
+    pluginHeight: clampPluginHeight(r.pluginHeight),
     dockAlwaysVisible:
       typeof r.dockAlwaysVisible === 'boolean'
         ? r.dockAlwaysVisible
         : DEFAULT_PLUGIN_SETTINGS.dockAlwaysVisible,
+    rememberWorkPage: r.rememberWorkPage === true,
     ocrMergeParagraphs:
       typeof r.ocrMergeParagraphs === 'boolean'
         ? r.ocrMergeParagraphs
@@ -116,9 +135,11 @@ export function resetSettings(): void {
 // 模块加载即回填，保证首个渲染的组件读到的是持久化后的值
 loadPluginSettings()
 
+/** 提供已保存的共享偏好和仅在拖动高度时存在的预览值。 */
 export function usePluginSettings() {
   return {
     settings,
+    previewHeight,
     saveSettings,
     resetSettings
   }
