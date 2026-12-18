@@ -63,6 +63,7 @@ interface ProcessInfo {
 interface Services {
   listProcesses: () => Promise<ProcessRaw[]>
   scanPorts: () => Promise<PortEntry[]>
+  getProcessIcons: (paths: string[]) => Promise<Record<string, string>>
   pathInfo: (filePath: string) => PathInfoResult
   whoLocks: (filePath: string, options?: WhoLocksOptions) => Promise<WhoLocksResult>
   killProcess: (pid: number) => Promise<KillResult>

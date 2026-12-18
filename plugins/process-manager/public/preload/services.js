@@ -1,5 +1,6 @@
 const { exec, execFile, spawn } = require('node:child_process')
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 
 const iconv = require('iconv-lite')
@@ -169,7 +170,121 @@ function groupHandles(handles) {
   return Array.from(byPid.values()).sort((a, b) => a.name.localeCompare(b.name) || a.pid - b.pid)
 }
 
+// ---------- 进程图标（PowerShell 批量提取，32x32 PNG） ----------
+
+const iconCache = new Map() // 小写路径 -> dataURL | null
+let iconQueue = Promise.resolve()
+
+const ICON_EXTRACT_SCRIPT = [
+  '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
+  'Add-Type -AssemblyName System.Drawing',
+  '$paths = Get-Content -Raw -Encoding UTF8 -LiteralPath $env:PM_ICON_PATHS | ConvertFrom-Json',
+  '$out = @{}',
+  'foreach ($p in @($paths)) {',
+  '  try {',
+  '    $ico = [System.Drawing.Icon]::ExtractAssociatedIcon([string]$p)',
+  '    if ($ico) {',
+  '      $bmp = $ico.ToBitmap()',
+  '      $ms = New-Object System.IO.MemoryStream',
+  '      $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)',
+  '      $out[[string]$p] = [Convert]::ToBase64String($ms.ToArray())',
+  '      $ms.Dispose(); $bmp.Dispose(); $ico.Dispose()',
+  '    }',
+  '  } catch {}',
+  '}',
+  '[Console]::Out.Write(($out | ConvertTo-Json -Compress -Depth 2))'
+].join('\n')
+
+async function extractIconsWithPowerShell(paths) {
+  let dir = ''
+  try {
+    dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'pm-icons-'))
+    const listFile = path.join(dir, 'paths.json')
+    await fs.promises.writeFile(listFile, JSON.stringify(paths), 'utf8')
+
+    const stdout = await new Promise((resolve) => {
+      execFile('powershell.exe', [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy', 'Bypass',
+        '-Command', ICON_EXTRACT_SCRIPT
+      ], {
+        timeout: 30000,
+        windowsHide: true,
+        encoding: 'buffer',
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, PM_ICON_PATHS: listFile }
+      }, (err, out) => {
+        if (err) {
+          console.error('Icon extraction failed:', err.message)
+          resolve(null)
+          return
+        }
+        resolve(out ? out.toString('utf8').replace(/^﻿/, '').trim() : '')
+      })
+    })
+
+    if (stdout === null) return { ok: false, icons: {} }
+    if (!stdout) return { ok: true, icons: {} }
+
+    const raw = JSON.parse(stdout)
+    const icons = {}
+    for (const p of paths) {
+      const b64 = raw && raw[p]
+      if (typeof b64 === 'string' && b64) {
+        icons[p] = 'data:image/png;base64,' + b64
+      }
+    }
+    return { ok: true, icons }
+  } catch (err) {
+    console.error('Icon extraction error:', err)
+    return { ok: false, icons: {} }
+  } finally {
+    if (dir) fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
 window.services = {
+  getProcessIcons(paths) {
+    if (!Array.isArray(paths)) return Promise.resolve({})
+
+    const unique = []
+    const seen = new Set()
+    for (const raw of paths) {
+      if (typeof raw !== 'string') continue
+      const p = raw.trim()
+      if (!p) continue
+      const key = p.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      unique.push(p)
+    }
+    if (!unique.length) return Promise.resolve({})
+
+    const task = iconQueue.then(async () => {
+      const pending = unique.filter(p => !iconCache.has(p.toLowerCase()))
+      if (pending.length) {
+        const { ok, icons } = await extractIconsWithPowerShell(pending)
+        if (ok) {
+          for (const p of pending) {
+            const key = p.toLowerCase()
+            if (!iconCache.has(key)) iconCache.set(key, icons[p] || null)
+          }
+        }
+      }
+
+      const result = {}
+      for (const p of unique) {
+        const icon = iconCache.get(p.toLowerCase())
+        if (icon) result[p] = icon
+      }
+      return result
+    })
+
+    iconQueue = task.then(() => undefined, () => undefined)
+    return task
+  },
+
   async listProcesses() {
     // PowerShell CIM：新系统上唯一稳定能拿到 ExecutablePath 的来源
     const ps = await runPowerShell(PS_LIST_PROCESSES_ARGS, 8000, 'utf8')

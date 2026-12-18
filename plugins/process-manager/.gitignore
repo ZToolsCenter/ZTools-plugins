@@ -29,6 +29,7 @@ dist-ssr
 .claude
 reasonix*
 .opencode
+.orca
 skills-lock.json
 pnpm-workspace.yaml
 
