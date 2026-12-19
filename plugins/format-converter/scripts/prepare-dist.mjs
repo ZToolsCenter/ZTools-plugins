@@ -19,5 +19,6 @@ await fs.cp(path.join(root, "preload"), path.join(dist, "preload"), { recursive:
 
 execFileSync(npmCommand, ["ci", "--omit=dev", "--include=optional", "--no-audit", "--no-fund"], {
   cwd: path.join(dist, "preload"),
-  stdio: "inherit"
+  stdio: "inherit",
+  shell: process.platform === "win32"
 });
