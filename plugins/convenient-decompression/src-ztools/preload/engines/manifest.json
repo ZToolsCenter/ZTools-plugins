@@ -1,0 +1,44 @@
+{
+  "channel": "7-zip-official",
+  "source": "https://www.7-zip.org/download.html",
+  "latest": "26.06",
+  "note": "这里的 SHA-256 是可选的双重校验：登记了就与官方哈希比对；未登记的版本也能更新，改用 7-Zip 官方 GitHub Release 摘要 + 数字签名（有签名时必须有效且主体为 7-Zip 官方）",
+  "releases": [
+    {
+      "version": "26.06",
+      "releasedAt": "2026-11-07",
+      "notes": "7-Zip 26.06（构建期由官方 Release 摘要校验后随包发布）",
+      "sourceUrl": "https://www.7-zip.org/download.html",
+      "files": {
+        "x64": {
+          "url": "https://www.7-zip.org/a/7z2606-x64.exe",
+          "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec",
+          "kind": "installer"
+        },
+        "x86": {
+          "url": "https://www.7-zip.org/a/7z2606.exe",
+          "sha256": "5e38f80c3752de43887e7a99ad10668c14bf64dcc929a636510b54616ea7dec7",
+          "kind": "installer"
+        }
+      }
+    },
+    {
+      "version": "25.01",
+      "releasedAt": "2025-08-05",
+      "notes": "7-Zip 官方 25.01 稳定版：修复 RAR/ZIP 处理问题，支持更新的 Windows 版本",
+      "sourceUrl": "https://www.7-zip.org/download.html",
+      "files": {
+        "x64": {
+          "url": "https://www.7-zip.org/a/7z2501-x64.exe",
+          "sha256": "78afa2a1c773caf3cf7edf62f857d2a8a5da55fb0fff5da416074c0d28b2b55f",
+          "kind": "installer"
+        },
+        "x86": {
+          "url": "https://www.7-zip.org/a/7z2501.exe",
+          "sha256": "b96831eec5928384f0543d6b57c1f802952a0f2668e662882c0a785a2b52fb3b",
+          "kind": "installer"
+        }
+      }
+    }
+  ]
+}

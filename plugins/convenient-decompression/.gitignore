@@ -1,0 +1,18 @@
+﻿################################################################################
+# 此 .gitignore 文件已由 Microsoft(R) Visual Studio 自动创建。
+################################################################################
+
+/.vs
+/node_modules
+/src-ztools/dist
+
+# 引擎依赖：由 scripts/copy-engine.mjs 拷贝、scripts/fetch-native-7z.mjs 下载，不入库
+/src-ztools/preload/vendor/
+
+# 本地工具索引数据（CodeGraph）
+/.codegraph/
+
+# 截图、临时文件与备份
+/artifacts/
+*.bak-*
+*.log
