@@ -1,750 +1,289 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, onActivated, nextTick, watch } from 'vue'
-import { ZInput, ZSelect, ZButton, ZSwitch, useToast } from 'ztools-ui'
+import { computed, nextTick, onActivated, onUnmounted, ref, watch } from 'vue'
+import { useToast } from 'ztools-ui'
+import ProviderLogo from '../components/ProviderLogo.vue'
+import UiIcon from '../components/UiIcon.vue'
+import UiSelect from '../components/UiSelect.vue'
 
-/**
- * 翻译子页（实用翻译器）：单选 provider，原文/译文左右并排。
- * - 收到 initialText（regex 入口带进来的选中文本）时自动预填并触发一次翻译。
- * - 顶部「自动翻译」开关：开启后原文变化（停止输入）1s 自动重新翻译。
- * - 直接调 window.services.translateXxx（不经宿主 provider 调度），
- *   必须以 .call(window.services, ...) 形式调用，保证方法内 this 指向 services。
- * - 目标语言为 auto 时不传 to，复用 preload._resolveDefaultTargetLang
- *   按文本内容推断（中→英 / 其余→中）。
- */
-
-const props = defineProps<{
-  /** 进入时预填的待翻译文本（regex 入口）。 */
-  initialText?: string
-}>()
-
-const emit = defineEmits<{
-  (e: 'history', item: HistoryEmitItem): void
-}>()
-
-const { success } = useToast()
-
-// 公共语言列表（与 preload TRANSLATE_LANG_MAP 的 key 对齐）。
-const langOptions = [
-  { label: '自动检测', value: 'auto' },
-  { label: '中文（简体）', value: 'zh-CN' },
-  { label: '中文（繁體）', value: 'zh-TW' },
-  { label: '英语', value: 'en' },
-  { label: '日语', value: 'ja' },
-  { label: '韩语', value: 'ko' },
-  { label: '法语', value: 'fr' },
-  { label: '西班牙语', value: 'es' },
-  { label: '俄语', value: 'ru' },
-  { label: '德语', value: 'de' },
-  { label: '意大利语', value: 'it' },
-  { label: '泰语', value: 'th' },
-  { label: '越南语', value: 'vi' },
-  { label: '阿拉伯语', value: 'ar' }
-]
-
-type ProviderName = 'baidu' | 'google' | 'youdao' | 'microsoft' | 'ai-translation'
-
-const providerLabels: Record<ProviderName, string> = {
-  baidu: '百度翻译',
-  google: '谷歌翻译',
-  youdao: '有道翻译',
-  microsoft: '微软翻译',
-  'ai-translation': 'AI 翻译'
+const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
+const props = defineProps<{ initialText?: string; returnPage?: string; preview?: boolean }>()
+const emit = defineEmits<{ history: [item: HistoryEmitItem]; settings: []; back: [] }>()
+const { error } = useToast()
+const languages = {
+  'zh-CN': '简体中文', 'zh-TW': '繁体中文', en: '英语', ja: '日语', ko: '韩语', fr: '法语',
+  es: '西班牙语', ru: '俄语', de: '德语', it: '意大利语', th: '泰语', vi: '越南语', ar: '阿拉伯语'
 }
+const providers = {
+  microsoft: ['微软翻译', 'translateMicrosoft'], google: ['谷歌翻译', 'translateGoogle'],
+  baidu: ['百度翻译', 'translateBaidu'], youdao: ['有道翻译', 'translateYoudao'], 'ai-translation': ['AI 翻译', 'translateAi']
+} as const
+const languageOptions = Object.entries(languages).map(([value, label]) => ({ value, label }))
+const sourceOptions = [{ value: 'auto', label: '自动检测' }, ...languageOptions]
+const targetOptions = [{ value: 'auto', label: '自动选择' }, ...languageOptions]
+const unavailable = ref<string[]>([])
+/** 窄窗口下的服务菜单与横向按钮共用可用状态。 */
+const providerOptions = computed(() => (Object.keys(providers) as TranslateProviderName[]).map(value => {
+  const disabled = unavailable.value.includes(value)
+  return { value, label: providers[value][0] + (disabled ? ' · 待配置' : ''), disabled }
+}))
+const lastKey = 'translate.lastProvider'
+const provider = ref<TranslateProviderName>('microsoft')
+const from = ref('auto')
+const to = ref('auto')
+// 高度预览使用独立示例，在注册监听前填充，不读取用户草稿或触发自动翻译。
+const source = ref(props.preview ? 'The last train leaves at 8:30 tonight. Let’s meet at the station entrance at eight.' : '')
+const output = ref(props.preview ? '今晚的末班车八点半发车。我们八点在车站入口见吧。' : '')
+const detected = ref(props.preview ? '英语' : '')
+const message = ref('')
+const loading = ref(false)
+const automatic = ref(true)
+const editor = ref<HTMLTextAreaElement>()
+const copied = ref('')
+const hasService = !!window.services
+const canSwap = computed(() => from.value !== 'auto' && to.value !== 'auto' && from.value !== to.value)
+let timer: ReturnType<typeof setTimeout> | undefined
+let copyTimer: ReturnType<typeof setTimeout> | undefined
+let revision = 0
 
-// 各 provider 对应的 services 方法名。
-const providerFnNames: Record<
-  ProviderName,
-  'translateBaidu' | 'translateGoogle' | 'translateYoudao' | 'translateMicrosoft' | 'translateAi'
-> = {
-  baidu: 'translateBaidu',
-  google: 'translateGoogle',
-  youdao: 'translateYoudao',
-  microsoft: 'translateMicrosoft',
-  'ai-translation': 'translateAi'
-}
-
-// 读取各 provider 配置状态，用于在 provider 选择器旁标注「已配置 / 免授权」。
-// AI 翻译复用宿主已配置的 AI 模型、无需密钥，始终视为可用（与「渠道」页一致）。
-const providerConfigured = ref<Record<ProviderName, boolean>>({
-  baidu: false,
-  google: true,
-  youdao: false,
-  microsoft: true,
-  'ai-translation': true
-})
-function refreshProviderStatus() {
+/** 重新检查依赖凭据的服务，避免离开设置后仍显示旧状态。 */
+function refresh() {
   try {
-    const b = window.services.getTranslateSettings('baidu')
-    const y = window.services.getTranslateSettings('youdao')
-    providerConfigured.value = {
-      baidu: !!(b.appID && b.appKey),
-      google: true,
-      youdao: !!(y.appKey && y.appSecret),
-      microsoft: true,
-      'ai-translation': true
-    }
-  } catch (_) {
-    /* preload 缺失等异常：保持默认值，不阻塞 */
-  }
+    const baidu = window.services.getTranslateSettings('baidu')
+    const youdao = window.services.getTranslateSettings('youdao')
+    unavailable.value = [!baidu.appID || !baidu.appKey ? 'baidu' : '', !youdao.appKey || !youdao.appSecret ? 'youdao' : '']
+  } catch { unavailable.value = ['baidu', 'youdao'] }
 }
-
-// provider 选项（顶部下拉框，置于语言切换左侧）。按可用性排序：已配置靠前，未配置靠后。
-const providerOptions = computed(() =>
-  (Object.keys(providerLabels) as ProviderName[])
-    .map((p) => ({
-      label: providerLabels[p],
-      value: p,
-      disabled: !providerConfigured.value[p]
-    }))
-    // 已配置(disabled=false) 排前，未配置(disabled=true) 排后；组内保持声明顺序（稳定排序）。
-    .sort((a, b) => Number(a.disabled) - Number(b.disabled))
-)
-
-// 默认选「已配置」的第一个，偏好顺序：microsoft > google > baidu > youdao
-function pickDefaultProvider(): ProviderName {
-  const order: ProviderName[] = ['microsoft', 'google', 'baidu', 'youdao']
-  return order.find((p) => providerConfigured.value[p]) || 'microsoft'
-}
-
-// ─── 上次使用的翻译渠道持久化（dbStorage，与历史记录同库） ──────────
-// 切换渠道后留存，下次进入自动复用；存储值失效（渠道被禁用/移除）时回落默认。
-const LAST_PROVIDER_KEY = 'translate.lastProvider'
-function loadLastProvider(): ProviderName | null {
+if (!props.preview) {
+  refresh()
   try {
-    const v = window.ztools.dbStorage.getItem<string>(LAST_PROVIDER_KEY)
-    if (v && v in providerLabels && providerConfigured.value[v as ProviderName]) {
-      return v as ProviderName
-    }
-  } catch (_) {
-    /* dbStorage 不可用等异常：回落默认，不阻塞 */
-  }
-  return null
-}
-function saveLastProvider(p: ProviderName): void {
-  try {
-    window.ztools.dbStorage.setItem(LAST_PROVIDER_KEY, p)
-  } catch (_) {
-    /* 写入失败忽略，不影响翻译流程 */
-  }
+    const last = window.ztools.dbStorage.getItem<TranslateProviderName>(lastKey)
+    if (last && Object.prototype.hasOwnProperty.call(providers, last) && !unavailable.value.includes(last)) provider.value = last
+  } catch { /* 无宿主时显示默认选项 */ }
 }
 
-// 初始化渠道：先刷新各 provider 配置状态，再回填上次使用的渠道；失效时回落默认。
-// 在 setup 期完成，确保挂载时 provider 已是最终值，避免 initialText 首翻用错渠道。
-refreshProviderStatus()
-const provider = ref<ProviderName>(loadLastProvider() || pickDefaultProvider())
-const sourceLang = ref('auto')
-const targetLang = ref('auto') // auto = 走 preload 自动推断（中→英 / 其余→中）
-const sourceText = ref('') // 左侧原文（可编辑）
-const autoTranslate = ref(true) // 自动翻译开关，默认开启
-
-// 原文输入框引用：用于挂载/前台时聚焦 + 全选
-const sourceTextareaRef = ref<HTMLTextAreaElement | null>(null)
-
-/**
- * 聚焦原文输入框并选中全部文本。
- * 每次进入（挂载）翻译视图时调用，方便用户直接覆盖输入。
- */
-function focusAndSelectAll() {
-  const el = sourceTextareaRef.value
-  if (!el) return
-  el.focus()
-  el.select()
+/** 清除延时任务和上次操作反馈，阻止过期响应写入译文或历史。 */
+function invalidate() {
+  revision++
+  clearTimeout(timer)
+  clearTimeout(copyTimer)
+  loading.value = false
+  copied.value = output.value = message.value = detected.value = ''
 }
 
-const result = ref<{ loading: boolean; text: string; error: string; ms: number }>({
-  loading: false,
-  text: '',
-  error: '',
-  ms: 0
-})
-
-const hasInput = computed(() => sourceText.value.trim().length > 0)
-
-// ─── 复制 ────────────────────────────────────────────────────────────
-// 译文是否可复制：有译文、未在翻译中、且无错误（错误文案不应被当成译文复制走）。
-const canCopyResult = computed(() => !!result.value.text && !result.value.loading && !result.value.error)
-
-/**
- * 复制原文（左侧输入框的全部文本）到剪贴板。
- * 空内容直接忽略，不弹提示，避免无意义操作。
- */
-function copySource() {
-  if (!sourceText.value) return
-  window.ztools.copyText(sourceText.value)
-  success('已复制原文')
-}
-
-/**
- * 复制译文到剪贴板。
- * 空内容直接忽略；仅复制译文文本，不含耗时等展示信息。
- */
-function copyResult() {
-  if (!result.value.text) return
-  window.ztools.copyText(result.value.text)
-  success('已复制译文')
-}
-
-// ─── 悬浮复制按钮的即时反馈 ────────────────────────────────────────────
-// 当前悬浮的列（'source' | 'result' | ''），驱动对应标题行的复制按钮显隐。
-// 用整行 mouseenter/mouseleave 而非按钮自身 hover：按钮平时透明，用户无需精确
-// 悬停到图标上，只要在标题行区域内即可唤出，降低操作难度。
-const hoveredCol = ref<'' | 'source' | 'result'>('')
-// 记录刚点击过的按钮（'source' | 'result'），1.2s 内图标切换为「已复制」对勾。
-// 相比纯 toast，图标原地变化能明确告知「就是这一个按钮生效了」。
-const copiedKey = ref<'' | 'source' | 'result'>('')
-let copiedTimer: ReturnType<typeof setTimeout> | null = null
-
-/**
- * 执行复制并驱动按钮的对勾反馈。
- * @param kind 'source' 复制原文；'result' 复制译文
- */
-function handleCopy(kind: 'source' | 'result') {
-  if (kind === 'source') copySource()
-  else copyResult()
-  copiedKey.value = kind
-  if (copiedTimer) clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => {
-    copiedKey.value = ''
-    copiedTimer = null
-  }, 1200)
-}
-
-// 源/目标语言互换（auto 不参与互换，保持自动检测语义）
-function swapLang() {
-  if (sourceLang.value === 'auto' || targetLang.value === 'auto') {
-    success('自动检测模式不支持互换')
-    return
-  }
-  const tmp = sourceLang.value
-  sourceLang.value = targetLang.value
-  targetLang.value = tmp
-  // 互换后已有译文搬到原文侧，原原文拿到译文侧，重新翻译
-  if (result.value.text) {
-    // 抑制由赋值引发的自动翻译（同 tick 内 watch 只批处理一次），避免与下方 run 重复
-    suppressAuto = true
-    sourceText.value = result.value.text
-    run()
-  }
-}
-
-// 执行翻译。to 传 undefined 时走 preload 自动推断目标语言。
+/** 工作页按当前语言请求翻译，高度预览始终保留本地示例。 */
 async function run() {
-  // 取消挂起的自动翻译定时器，避免显式 run 后又被 debounce 触发一次
-  if (autoTimer) {
-    clearTimeout(autoTimer)
-    autoTimer = null
-  }
-  if (!hasInput.value) {
-    result.value = { loading: false, text: '', error: '', ms: 0 }
-    return
-  }
-  const fnName = providerFnNames[provider.value]
-  result.value = { loading: true, text: '', error: '', ms: 0 }
-  const t0 = performance.now()
+  if (props.preview) return
+  invalidate()
+  if (!source.value.trim()) return
+  if (!window.services) { message.value = '请在 ZTools 中使用翻译服务'; return }
+  if (unavailable.value.includes(provider.value)) { message.value = '请先配置当前服务，或选择其他服务'; return }
+  const current = revision
+  loading.value = true
   try {
-    const out = await (
-      (window.services[fnName] as unknown) as
-        (this: typeof window.services, t: string, f?: string, to?: string) => Promise<{ text: string }>
-    ).call(
-      window.services,
-      sourceText.value,
-      sourceLang.value,
-      targetLang.value === 'auto' ? undefined : targetLang.value
-    )
-    result.value = {
-      loading: false,
-      text: out.text,
-      error: '',
-      ms: Math.round(performance.now() - t0)
-    }
-    // 上抛历史记录：真正调翻译服务成功才留一笔（auto 翻译/手动翻译均走此分支）
-    if (out.text) {
-      emit('history', {
-        kind: 'translate',
-        thumbnail: '',
-        title: out.text.slice(0, 40),
-        payload: {
-          kind: 'translate',
-          source: sourceText.value,
-          target: out.text,
-          from: sourceLang.value,
-          to: targetLang.value,
-          provider: provider.value
-        }
-      })
-    }
-  } catch (e: any) {
-    result.value = {
-      loading: false,
-      text: '',
-      error: e?.message ? String(e.message) : String(e),
-      ms: Math.round(performance.now() - t0)
-    }
+    const service = providers[provider.value][1]
+    const result = await window.services[service](source.value, from.value, to.value === 'auto' ? undefined : to.value)
+    if (current !== revision) return
+    if (!result.text) { message.value = '未返回译文，请重试或更换服务'; return }
+    output.value = result.text
+    const code = result.detectedFrom
+    if (from.value === 'auto' && code && code !== 'auto') detected.value = languages[code as keyof typeof languages] || code
+    emit('history', { kind: 'translate', thumbnail: '', title: result.text.slice(0, 40), payload: {
+      kind: 'translate', source: source.value, target: result.text, from: from.value, to: to.value, provider: provider.value
+    } })
+  } catch (e) {
+    if (current === revision) message.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    if (current === revision) loading.value = false
   }
 }
 
-// ─── 自动翻译：原文变化 1s 后重新翻译 ──────────────────────────────
-// 自动翻译开关关闭时，仅手动点「翻译」触发；开启时，sourceText / 语言变化
-// 都会重置 1s 定时器，停止输入后触发翻译。切 provider 不走 debounce，立即翻译。
-let autoTimer: ReturnType<typeof setTimeout> | null = null
-// 抑制由程序化赋值（如 initialText 预填）引发的下一次自动翻译，
-// 避免「立即 run + 1s 后又 run」的双重翻译。
-let suppressAuto = false
-function scheduleAuto() {
-  if (autoTimer) {
-    clearTimeout(autoTimer)
-    autoTimer = null
-  }
-  if (!autoTranslate.value) return
-  autoTimer = setTimeout(() => {
-    autoTimer = null
-    run()
-  }, 1000)
-}
+/** 编辑时即时失效旧译文，停止输入一秒后才自动请求。 */
+watch([source, from, to], () => {
+  invalidate()
+  if (automatic.value && source.value.trim()) timer = setTimeout(run, 1000)
+}, { flush: 'sync' })
 
-// 自动翻译开启时，原文或语言变化触发 debounce
-watch([sourceText, sourceLang, targetLang], () => {
-  if (suppressAuto) {
-    suppressAuto = false
-    // 清掉可能已存在的旧定时器，避免历史输入触发
-    if (autoTimer) {
-      clearTimeout(autoTimer)
-      autoTimer = null
-    }
-    return
-  }
-  if (autoTranslate.value) scheduleAuto()
-})
-
-// 切换 provider：立即翻译（不 debounce），让用户即时看到效果
-// 用户切换渠道时留存记录，下次进入自动复用。
+/** 切换服务时记住选择。手动模式等待用户主动发送。 */
 watch(provider, () => {
-  saveLastProvider(provider.value)
-  if (hasInput.value) run()
+  try { window.ztools.dbStorage.setItem(lastKey, provider.value) } catch { /* 仍可在当前会话使用 */ }
+  invalidate()
+  if (automatic.value) run()
+})
+/** 关闭自动翻译时取消排队的请求，开启时补译未处理的原文。 */
+watch(automatic, (enabled) => {
+  clearTimeout(timer)
+  if (enabled && !output.value && !loading.value) run()
 })
 
-// 切换自动翻译开关：从关到开时，若已有原文立即补一次
-watch(autoTranslate, (on) => {
-  if (on && hasInput.value) scheduleAuto()
-})
-
-// 进入时收到 initialText：预填 + 立即翻译一次（suppress 一次自动翻译避免重复）
-watch(
-  () => props.initialText,
-  (text) => {
-    if (!text) return
-    applyText(text)
-  },
-  { immediate: true }
-)
-
-/**
- * 预填原文并立即翻译一次。
- * - 抑制由程序化赋值引发的下一次自动翻译，避免「立即 run + 1s 后又 run」双重翻译。
- * - 允许相同文本重复触发（不依赖 watch 值变化），供父组件在用户手动切 tab 时
- *   把 OCR 识别结果带入翻译输入框。
- */
+/** 显式请求可立即执行，run 会取消 source 变更产生的延时任务。 */
 function applyText(text: string) {
-  if (!text) return
-  suppressAuto = true
-  sourceText.value = text
+  if (!text.trim()) return
+  source.value = text
   run()
 }
-
-// 暴露给父组件：手动切到翻译 tab 时预填 OCR 识别结果（不受 watch 值比较限制）
 defineExpose({ applyText })
+if (props.initialText) applyText(props.initialText)
 
-onMounted(() => {
-  // 渠道回填已在 setup 期完成，此处仅做首挂聚焦 + 窗口失焦/恢复监听。
-  // 首次挂载聚焦原文输入框并全选，便于直接覆盖输入。
-  // nextTick 确保 DOM（含 v-model 文本）已渲染完成后再 select。
-  nextTick(focusAndSelectAll)
-  // 兜底：窗口被宿主隐藏→恢复（未触发 onPluginEnter、组件未重建）的场景。
-  // Electron 下用 win.hide() 隐藏窗口不会触发 document 的 visibilitychange，
-  // 但会触发 window 的 blur/focus，故监听 window 级 focus：仅当此前确实失焦过
-  // （即窗口曾进入后台）才在恢复时重新聚焦 + 全选，避免页面内交互误触发。
-  // keep-alive 缓存后切 tab 不重挂载，监听只需在 onMounted 挂一次、onUnmounted 移除。
-  window.addEventListener('blur', onWinBlur)
-  window.addEventListener('focus', onWinFocus)
-})
+/** 先取出上次译文，再交换语言，避免同步监听清空旧结果。 */
+function swap() {
+  if (!canSwap.value) return
+  const previous = output.value
+  const lang = from.value
+  from.value = to.value
+  to.value = lang
+  if (previous) source.value = previous
+  if (automatic.value) run()
+}
 
-// keep-alive 缓存后切回翻译 tab 触发 onActivated：聚焦 + 全选原文，
-// 复用 onMounted 同一逻辑（此处不再 refreshProviderStatus / 重挂窗监听）。
+/** 原位显示复制确认，不遮挡正在校对的译文。宿主拒绝写入时保留原按钮。 */
+function copy(value: string, name: '原文' | '译文') {
+  if (!window.ztools?.copyText) return error('请在 ZTools 中复制')
+  try {
+    if (window.ztools.copyText(value) === false) return error('复制失败，请重试')
+    clearTimeout(copyTimer)
+    copied.value = name
+    copyTimer = setTimeout(() => { copied.value = '' }, 1400)
+  } catch { error('复制失败，请重试') }
+}
+
+/** 避免中文输入法确认候选时误触发快捷翻译。 */
+function onKey(event: KeyboardEvent) {
+  if (event.isComposing || event.key !== 'Enter' || !(event.ctrlKey || event.metaKey)) return
+  event.preventDefault()
+  if (!loading.value) run()
+}
+
+/** 工作页恢复输入，预览期间焦点始终留在高度滑杆。 */
 onActivated(() => {
-  nextTick(focusAndSelectAll)
+  if (props.preview) return
+  refresh()
+  nextTick(() => editor.value?.focus({ preventScroll: true }))
 })
-
-// 记录窗口是否进入过后台。仅当为 true 时，下一次 focus 才视为「从后台恢复」。
-let winWasBlurred = false
-function onWinBlur() {
-  winWasBlurred = true
-}
-function onWinFocus() {
-  if (!winWasBlurred) return
-  winWasBlurred = false
-  nextTick(focusAndSelectAll)
-}
-
-onUnmounted(() => {
-  window.removeEventListener('blur', onWinBlur)
-  window.removeEventListener('focus', onWinFocus)
-  if (autoTimer) {
-    clearTimeout(autoTimer)
-    autoTimer = null
-  }
-  if (copiedTimer) {
-    clearTimeout(copiedTimer)
-    copiedTimer = null
-  }
-})
+onUnmounted(invalidate)
 </script>
 
 <template>
-  <div class="tr-wrap">
-    <!-- 顶部控制栏：翻译渠道下拉框 + 源/目标语言 + 自动翻译开关（同一行） -->
-    <div class="tr-bar">
-      <div class="tr-lang">
-        <ZSelect
-          v-model="provider"
-          :options="providerOptions"
-          size="small"
-          class="tr-provider"
-        />
-        <ZSelect v-model="sourceLang" :options="langOptions" size="small" />
-        <button
-          type="button"
-          class="tr-swap"
-          title="语言互换"
-          aria-label="语言互换"
-          @click="swapLang"
-        >
-          ⇄
+  <div class="translator fp-work" aria-label="翻译工作区">
+    <section class="paper fp-sheet source" aria-label="原文区" @click.self="editor?.focus()">
+      <textarea ref="editor" v-model="source" aria-label="原文" dir="auto" class="fp-editor" spellcheck="false"
+        placeholder="输入或粘贴要翻译的文字" @keydown="onKey" />
+      <div class="paper-tools">
+        <label class="fp-switch" title="停止输入 1 秒后翻译"><input type="checkbox" role="switch" v-model="automatic">自动翻译</label>
+        <span v-if="detected" class="fp-meta detected">检测到{{ detected }}</span>
+        <span class="fp-meta fp-end">{{ source.length }} 字符</span>
+        <button class="fp-btn icon" title="复制原文" aria-label="复制原文" :disabled="!source" @click="copy(source, '原文')">
+          <UiIcon :name="copied === '原文' ? 'check' : 'copy'" />
         </button>
-        <ZSelect v-model="targetLang" :options="langOptions" size="small" />
-        <div class="tr-auto">
-          <span class="tr-auto-label">自动翻译</span>
-          <ZSwitch v-model="autoTranslate" size="small" />
-        </div>
+        <button class="fp-btn icon" title="清空原文" aria-label="清空原文" :disabled="!source" @click="source = ''; editor?.focus()"><UiIcon name="close" /></button>
       </div>
+    </section>
+
+    <div class="bridge fp-bridge">
+      <div class="fp-segment services" role="group" aria-label="翻译服务">
+        <button v-for="(info, id) in providers" :key="id" class="fp-btn" :aria-pressed="provider === id"
+          :aria-label="info[0]" :title="unavailable.includes(id) ? `${info[0]} · 请先在服务管理中配置` : info[0]"
+          :disabled="unavailable.includes(id)" @click="provider = id">
+          <ProviderLogo :name="id" /><span>{{ info[0].replace('翻译', '').trim() }}</span>
+        </button>
+      </div>
+      <label class="compact-service">
+        <ProviderLogo :name="provider" />
+        <UiSelect v-model="provider" label="翻译服务" :options="providerOptions" />
+      </label>
+      <div class="languages fp-sheet">
+        <UiSelect v-model="from" label="原文语言" :options="sourceOptions" />
+        <span :title="canSwap ? '交换语言' : '选择两种不同的具体语言后可交换'">
+          <button class="fp-btn icon" :disabled="!canSwap" aria-label="交换语言" @click="swap"><UiIcon name="swap" /></button>
+        </span>
+        <UiSelect v-model="to" label="目标语言" align-end :options="targetOptions" title="自动选择时，中文为主的原文译成英语，其余译成简体中文" />
+      </div>
+      <button class="fp-btn icon manage" title="管理翻译服务" aria-label="管理服务" @click="emit('settings')"><UiIcon name="settings" /></button>
     </div>
 
-    <!-- 原文 / 译文 左右结构 -->
-    <div class="tr-cols">
-      <!-- 左：原文（可编辑） -->
-      <div class="tr-col">
-        <!-- 标题行：悬浮整行时右侧浮现复制按钮 -->
-        <div class="tr-col-head" @mouseenter="hoveredCol = 'source'" @mouseleave="hoveredCol = ''">
-          <span class="tr-col-title">原文</span>
-          <span class="tr-col-tools">
-            <span class="tr-col-meta">{{ sourceText.length }} 字</span>
-            <button
-              type="button"
-              class="tr-copy-btn"
-              :class="{ 'is-visible': hoveredCol === 'source', 'is-done': copiedKey === 'source' }"
-              :disabled="!hasInput"
-              title="复制原文"
-              aria-label="复制原文"
-              @click="handleCopy('source')"
-            >
-              <svg
-                v-if="copiedKey === 'source'"
-                xmlns="http://www.w3.org/2000/svg"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-              >
-                <!-- Icon from Material Icons by Google - https://github.com/material-design-icons/material-design-icons/blob/master/LICENSE -->
-                <path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-              </svg>
-              <svg v-else xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24">
-                <!-- Icon from Material Icons by Google - https://github.com/material-design-icons/material-design-icons/blob/master/LICENSE -->
-                <path
-                  fill="currentColor"
-                  d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
-                />
-              </svg>
-            </button>
-          </span>
-        </div>
-        <textarea
-          ref="sourceTextareaRef"
-          v-model="sourceText"
-          class="tr-textarea"
-          placeholder="输入要翻译的文本…"
-          :maxlength="2000"
-          spellcheck="false"
-        ></textarea>
-      </div>
-
-      <!-- 右：译文 -->
-      <div class="tr-col">
-        <div class="tr-col-head" @mouseenter="hoveredCol = 'result'" @mouseleave="hoveredCol = ''">
-          <span class="tr-col-title">
-            译文
-            <span v-if="result.ms > 0 && !result.loading" class="tr-col-ms">{{ result.ms }} ms</span>
-          </span>
-          <span class="tr-col-tools">
-            <button
-              type="button"
-              class="tr-copy-btn"
-              :class="{ 'is-visible': hoveredCol === 'result', 'is-done': copiedKey === 'result' }"
-              :disabled="!canCopyResult"
-              title="复制译文"
-              aria-label="复制译文"
-              @click="handleCopy('result')"
-            >
-              <svg
-                v-if="copiedKey === 'result'"
-                xmlns="http://www.w3.org/2000/svg"
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-              >
-                <!-- Icon from Material Icons by Google - https://github.com/material-design-icons/material-design-icons/blob/master/LICENSE -->
-                <path fill="currentColor" d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-              </svg>
-              <svg v-else xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24">
-                <!-- Icon from Material Icons by Google - https://github.com/material-design-icons/material-design-icons/blob/master/LICENSE -->
-                <path
-                  fill="currentColor"
-                  d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"
-                />
-              </svg>
-            </button>
-          </span>
-        </div>
-        <div class="tr-output">
-          <div v-if="result.error" class="tr-output-error">{{ result.error }}</div>
-          <div v-else-if="result.text" class="tr-output-text">{{ result.text }}</div>
-          <div v-else-if="result.loading" class="tr-output-empty">翻译中…</div>
-          <div v-else class="tr-output-empty">
-            {{ hasInput ? '点击「翻译」' : '输入文本后自动翻译' }}
-          </div>
+    <section class="paper fp-sheet fp-result" aria-label="译文区">
+      <div class="result-body" aria-live="polite" :aria-busy="loading">
+        <div v-if="output" class="fp-editor output" dir="auto" tabindex="0" aria-label="译文">{{ output }}</div>
+        <div v-else-if="message" class="fp-message fp-error">{{ message }}<br><button v-if="hasService" class="fp-btn secondary" @click="run">重试</button></div>
+        <div v-else class="fp-message">
+          <template v-if="loading">正在翻译…</template>
+          <template v-else-if="!automatic">按 <kbd>{{ modifier }}</kbd> + <kbd>Enter</kbd> 翻译</template>
+          <template v-else>{{ source.trim() ? '停止输入后自动翻译' : '译文将显示在这里' }}</template>
         </div>
       </div>
-    </div>
-
-    <!-- 底部操作：自动翻译开启时不展示「翻译」按钮（仅手动模式下出现） -->
-    <div v-if="!autoTranslate" class="tr-actions">
-      <ZButton
-        type="primary"
-        :disabled="!hasInput || result.loading"
-        :loading="result.loading"
-        @click="run"
-      >
-        {{ result.loading ? '翻译中…' : '翻译' }}
-      </ZButton>
-    </div>
+      <footer class="paper-tools fp-footer">
+        <button v-if="returnPage" class="fp-btn back" @click="emit('back')"><UiIcon name="back" />{{ returnPage === 'history' ? '返回历史' : '返回原图' }}</button>
+        <span v-else class="fp-meta caption"><ProviderLogo :name="provider" />{{ providers[provider][0] }}</span>
+        <div class="fp-end"></div>
+        <button v-if="!automatic" class="fp-btn manual" :class="output ? 'secondary' : 'primary'" :disabled="!source.trim() || loading" @click="run"><UiIcon name="send" />翻译</button>
+        <button class="fp-btn copy" :class="automatic || output ? 'primary' : 'secondary'" :disabled="!output || loading" @click="copy(output, '译文')">
+          <UiIcon :name="copied === '译文' ? 'check' : 'copy'" />{{ copied === '译文' ? '已复制' : '复制译文' }}
+        </button>
+        <span class="sr-only" role="status">{{ copied ? `已复制${copied}` : '' }}</span>
+      </footer>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.tr-wrap {
-  /* 底部留白由 SettingLayout 内容区统一预留，这里不再重复 */
-  padding: 18px 24px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  box-sizing: border-box;
-  height: 100%;
+.translator { display: grid; grid-template-rows: minmax(120px, 1fr) auto minmax(128px, 1.04fr); grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.paper, .result-body { display: flex; flex-direction: column; overflow: hidden; }
+.source { transition: border-color var(--fp-ease); }
+.source:has(textarea:focus) { border-color: var(--fp-focus); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fp-accent) 24%, transparent); }
+.paper .fp-editor { padding: 16px 20px 8px; font-size: 16px; line-height: 1.65; overflow: auto; }
+.source textarea:focus { outline: none; }
+.paper-tools { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 12px 8px 20px; color: var(--fp-sub); }
+.fp-switch { font-size: 12px; }
+.detected { margin-left: 8px; }
+.source .fp-end { margin-right: 8px; }
+.bridge { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.services .fp-btn { gap: 8px; padding-inline: 8px; }
+.services :is(img, svg) { flex: none; }
+.services :is(img,svg), .compact-service img, .compact-service > svg:first-child { width: 16px; height: 16px; }
+.compact-service, .languages { align-items: center; border-radius: var(--fp-radius); height: 36px; }
+.compact-service { display: none; position: relative; width: 124px; min-width: 0; }
+.compact-service > :is(img, svg) { position: absolute; z-index: 1; left: 12px; pointer-events: none; }
+.compact-service .fp-select { width: 100%; height: 100%; padding-left: 36px; gap: 4px; }
+.languages { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); width: clamp(248px, 37vw, 368px); margin-left: auto; padding-inline: 2px; }
+.languages .fp-select { width: 100%; border: 0; padding-inline: 8px 4px; gap: 4px; background: transparent; text-align: center; border-radius: 6px; }
+.languages .fp-select:hover { background-color: var(--fp-hover); }
+.languages .fp-select[aria-expanded=true] { background-color: var(--fp-selected); }
+.languages > span { display: flex; }
+.languages .icon { color: var(--fp-mark); }
+.manage { flex: none; }
+.result-body { flex: 1; overflow: auto; min-height: 0; }
+.output { white-space: pre-wrap; overflow-wrap: anywhere; cursor: text; }
+footer.paper-tools { padding-block: 8px; gap: 8px; }
+.output, .detected { animation: fp-reveal var(--fp-enter); }
+@media (prefers-reduced-motion: no-preference) {
+  .languages .icon:enabled:active svg { transform: rotate(180deg); }
+  .languages .icon svg { transition: transform var(--fp-enter); }
 }
-
-/* ── 顶部控制栏 ── */
-.tr-bar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
+.caption { display: inline-flex; align-items: center; gap: 8px; }
+.caption :is(img, svg) { width: 16px; height: 16px; }
+.back { margin-inline-start: -8px; padding-inline: 8px; }
+.copy { min-width: 104px; }
+.sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+@media (max-width: 784px) {
+  .services .fp-btn { width: 40px; padding-inline: 0; }
+  .services button span { display: none; }
+  .services .fp-btn[aria-pressed=true] { border-color: color-mix(in srgb, var(--fp-sub) 24%, var(--fp-line)); background: var(--fp-raised); }
 }
-.tr-lang {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
+@media (max-width: 552px) {
+  .services { display: none; }
+  .compact-service { display: flex; }
+  .paper-tools { padding-inline: 12px 8px; }
+  .paper .fp-editor { padding: 12px 12px 4px; }
 }
-.tr-auto {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
+@media (max-width: 448px) {
+  .bridge { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .compact-service { display: none; } .services { display: flex; justify-self: start; }
+  .services .fp-btn { width: 36px; }
+  .paper-tools:not(:has(.manual)) .caption { display: inline-flex; }
+  .paper-tools:has(.back) .fp-end { display: none; }
+  .paper-tools .back { margin-right: auto; }
+  .languages { width: 100%; grid-column: 1 / -1; grid-row: 2; }
+  .detected, .caption { display: none; } .copy { min-width: 92px; }
+  footer.paper-tools { gap: 4px; flex-wrap: wrap; }
 }
-.tr-auto-label {
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-  white-space: nowrap;
-}
-
-/* 翻译渠道下拉框：固定窄宽，避免与语言选择挤占同行空间 */
-.tr-provider {
-  width: 120px;
-  flex-shrink: 0;
-}
-
-/* 语言互换按钮 */
-.tr-swap {
-  width: 30px;
-  height: 30px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-secondary, #666);
-  font-size: 15px;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-  flex-shrink: 0;
-}
-.tr-swap:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-  color: var(--primary-color, #1976d2);
-  border-color: color-mix(in srgb, var(--primary-color, #1976d2), transparent 50%);
-}
-
-/* ── 左右两列 ── */
-.tr-cols {
-  flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px;
-  min-height: 260px;
-}
-.tr-col {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 10px;
-  overflow: hidden;
-  background: var(--card-bg, transparent);
-}
-.tr-col-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 8px 12px;
-  border-bottom: 1px solid var(--border-color, #e5e6eb);
-  background: var(--hover-bg, rgba(0, 0, 0, 0.02));
-}
-.tr-col-title {
-  font-size: 13px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.tr-col-ms {
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--text-secondary, #999);
-}
-.tr-col-meta {
-  font-size: 11px;
-  color: var(--text-secondary, #999);
-}
-
-/* ── 标题行右侧工具区：字数 / 耗时 + 悬浮复制按钮 ── */
-.tr-col-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-/* 复制按钮：平时透明占位（不挤动布局），悬浮标题行时淡入 */
-.tr-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  border: none;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text-secondary, #999);
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s, background 0.15s, color 0.15s;
-}
-.tr-copy-btn.is-visible {
-  opacity: 1;
-}
-.tr-copy-btn:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.06));
-  color: var(--primary-color, #1976d2);
-}
-.tr-copy-btn:active {
-  transform: scale(0.92);
-}
-/* 复制成功：对勾以主色短暂呈现 */
-.tr-copy-btn.is-done {
-  color: var(--primary-color, #1976d2);
-}
-.tr-copy-btn:disabled {
-  cursor: default;
-  opacity: 0 !important;
-  background: transparent;
-  color: var(--text-secondary, #999);
-}
-/* 键盘聚焦时也保持可见（可访问性） */
-.tr-copy-btn:focus-visible {
-  opacity: 1;
-  outline: 1px solid var(--primary-color, #1976d2);
-  outline-offset: 1px;
-}
-/* 触屏等无 hover 设备：按钮常显，否则无法唤出 */
-@media (hover: none) {
-  .tr-copy-btn {
-    opacity: 1;
-  }
-  .tr-copy-btn:disabled {
-    opacity: 0.35 !important;
-  }
-}
-
-/* 左侧原文 textarea：铺满列高，等宽布局 */
-.tr-textarea {
-  flex: 1;
-  width: 100%;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 12px 14px;
-  font-family: inherit;
-  font-size: 14px;
-  line-height: 1.7;
-  color: inherit;
-  background: transparent;
-  box-sizing: border-box;
-  word-break: break-all;
-}
-
-/* 右侧译文输出区 */
-.tr-output {
-  flex: 1;
-  padding: 12px 14px;
-  overflow-y: auto;
-  box-sizing: border-box;
-}
-.tr-output-text {
-  font-size: 15px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: text;
-}
-.tr-output-error {
-  font-size: 13px;
-  color: #e53935;
-  white-space: pre-wrap;
-  word-break: break-all;
-}
-.tr-output-empty {
-  font-size: 13px;
-  color: var(--text-secondary, #999);
-}
-
-/* ── 底部操作 ── */
-.tr-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
+@media (max-height: 420px) { .translator { gap: 4px; grid-template-rows: minmax(92px, 1fr) auto minmax(96px, 1fr); } .paper-tools, footer.paper-tools { padding-block: 4px; } }
 </style>

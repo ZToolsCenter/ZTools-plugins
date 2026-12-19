@@ -87,8 +87,10 @@ const commonReady = existsSync(join(ortDst, 'node_modules', 'onnxruntime-common'
 if (!ortReady || !commonReady || !modelsReady) {
   if (!ortReady) console.warn('[copy-latex] WARNING: onnxruntime-node/package.json not found.')
   if (!commonReady) console.warn('[copy-latex] WARNING: onnxruntime-node/node_modules/onnxruntime-common/package.json not found.')
-  console.warn('[copy-latex] latex assets incomplete, skipping zip packaging.')
-  process.exit(0)
+  // CI 发布链路上 zip 缺失会被 softprops 静默跳过、release 资产不全且步骤仍显示
+  // 成功（v1.2.0 教训），这里必须硬失败让 workflow 变红，而不是 warn 后跳过。
+  console.error('[copy-latex] ERROR: latex assets incomplete, aborting zip packaging.')
+  process.exit(1)
 }
 
 // 3) 打包单个目录为 zip（保留顶层目录名）
@@ -108,7 +110,13 @@ function zipDir(parentDir, baseName, zipPath, label) {
     // 条目路径统一正斜杠。Compress-Archive（PS5.1/.NET Framework）写的是
     // 反斜杠条目，macOS unzip 会告警并以状态码 1 退出，导致插件端
     // latex-models.zip「下载失败：解压失败」，必须避开。
-    r = spawnSync('tar', ['-a', '-c', '-f', zipPath, baseName], {
+    //
+    // 必须用绝对路径：PATH 上的 tar 可能是 GNU tar（如 Git Bash / MSYS），
+    // 它不支持 -a 按 zip 打包，还会把 'D:\...' 的盘符当远程主机名
+    // （「Cannot connect to D: resolve failed」），v1.2.0 的 CI 曾因此
+    // 静默漏传 latex-ort-win.zip / latex-models.zip。
+    const winTar = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe')
+    r = spawnSync(winTar, ['-a', '-c', '-f', zipPath, baseName], {
       cwd: parentDir,
       encoding: 'utf8',
       shell: false

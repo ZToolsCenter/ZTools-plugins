@@ -1,280 +1,136 @@
-# ztools-f-provider
-
 <div align="center">
 
-<img src="./public/logo.png" alt="Logo" width="120">
+<img src="public/logo.png" alt="ZTools 提供商 Logo" width="120">
 
-**一个 ZTools 提供商插件，把离线 OCR 与多家翻译封装为可复用的「OCR / 翻译提供商」**
+# ZTools 提供商
 
-_微信 OCR 离线识别 · LaTeX 公式识别 · 百度 / 谷歌 / 有道 / 微软翻译 · 代码命名翻译_
+**OCR、翻译的一整套解决方案，为 ZTools 增加更多更方便的能力**
 
-[![License](https://img.shields.io/badge/license-MIT-green)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue)](#-平台与限制)
-[![ZTools](https://img.shields.io/badge/ZTools-插件-orange)](https://github.com/ZToolsCenter/ZTools)
+_本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 · 代码命名_
+
+[![版本 1.3.0](https://img.shields.io/badge/v-1.3.0-blue)](CHANGELOG.md) [![Windows、macOS 和 Linux](https://img.shields.io/badge/OS-Win%2FmacOS%2FLinux-blue)](#平台与安装) [![ZTools 插件](https://img.shields.io/badge/ZTools-%E6%8F%92%E4%BB%B6-orange)](https://github.com/ZToolsCenter/ZTools)
 
 </div>
 
----
-
-## ✨ 特性
-
-- 🔍 **离线 OCR** - 调用微信 OCR 引擎（Windows 子进程 / macOS 动态库），离线识别图片文字，带坐标逐行结果。运行时文件随插件下载
-- 📐 **公式识别** - 基于 onnxruntime-node + pix2tex ONNX 模型，离线把图片中的数学公式识别为 LaTeX（Mac/Win 双端）
-- 🌐 **多家翻译** - 百度 / 谷歌 / 有道 / 微软四种翻译提供商，统一接口、可设默认、凭据隔离
-- 🧩 **Provider 抽象** - 以「提供商」形式注册进 ZTools，主程序与任意插件均可复用
-- ⌨️ **代码翻译** - 把中文（或任意文本）翻译为英文，并生成 8 种代码命名风格候选，纯键盘操作
-- 📸 **截图识别** - 进入即自动截屏框选区域，识别出文字并可视化悬浮在原图上，可点选复制
-- 🖼️ **图片识别** - 拖入 / 选择图片即识别，文字模式用 canvas 绘图 + 透明文字层，公式模式用 KaTeX 渲染；支持全屏缩放拖动
-- 🔁 **自动翻译** - 原文变化 1s 自动重译，支持语言互换、自动推断目标语言
-- 🧮 **段落聚合** - OCR 按版面几何把同一段落的多行合并为整段再复制 / 翻译，避免硬换行切断句子（可在设置页开关）
-- 📜 **历史记录** - OCR / 翻译结果按条目落盘到 `ztools.dbStorage`，管理页「历史记录」tab 可回看复制；条数上限与存留天数可设
-- ⚙️ **插件设置** - 底部导航常驻、OCR 结果聚合段落、历史记录条数 / 存留天数，改动即时生效
-- 🔒 **凭据安全** - 敏感凭据按插件命名空间隔离存入 `ztools.dbStorage`
-- 🌍 **跨平台** - 翻译全平台可用；微信 OCR 与 LaTeX 公式识别覆盖 Windows + macOS（Linux 仅翻译）
-
-## 📸 预览
+## 界面与演示
 
 <div align="center">
-  <table>
-    <tr>
-      <td colspan="2" align="center">
-        <img src="https://raw.githubusercontent.com/kaineooo/f-provider/main/.github/assets/screenshot-ocr.gif" alt="截图识别演示" width="100%">
-        <p><i>截图识别 - 进入即截屏 → OCR → 文字悬浮可复制</i></p>
-      </td>
-    </tr>
-    <tr>
-      <td colspan="2" align="center">
-        <img src="https://raw.githubusercontent.com/kaineooo/f-provider/main/.github/assets/img-translate.gif" alt="图片识别与翻译演示" width="100%">
-        <p><i>图片识别与翻译 - 拖图识别 + 多提供商对比</i></p>
-      </td>
-    </tr>
-    <tr>
-      <td colspan="2" align="center">
-        <img src="https://raw.githubusercontent.com/kaineooo/f-provider/main/.github/assets/code-translate.gif" alt="代码翻译演示" width="100%">
-        <p><i>代码翻译 - 中文 → 英文 → 8 种命名风格，↑↓ 切换、回车粘贴</i></p>
-      </td>
-    </tr>
-  </table>
+  <video src="https://github.com/user-attachments/assets/f727d228-0f42-43e0-bdbb-89e608e66923" style="border-radius: 8px" controls muted playsinline preload="metadata" width="100%"></video>
+  <p><i>逐行校对 → 全文翻译 → 编辑表格 → 搜索历史 → 调整窗口高度</i></p>
+  <a href=".github/assets/f-provider-demo.mp4"><img style="border-radius: 8px" src=".github/assets/preview-ocr.png" alt="在 ZTools 中逐行校对英文通知，原图同步高亮周五的开会时间" width="100%"></a>
+  <p><i>逐行校对 · 鼠标移到识别结果上，原图会高亮对应的那一行。点击即可复制。</i></p>
+  <img style="border-radius: 8px" src=".github/assets/preview-translate.png" alt="会议通知的英文原文在上方，微软翻译返回的中文译文在下方" width="100%">
+  <p><i>全文翻译 · 从识别页带入原文，核对译文后可以直接返回原图。</i></p>
+  <img style="border-radius: 8px" src=".github/assets/preview-table.png" alt="会议室清单恢复为五行四列的表格，白鹭厅的楼层已改成办公楼 2F" width="100%">
+  <p><i>表格校对 · 把「办公楼二层」改成「办公楼 2F」，切到 Markdown 就能看到修改后的源码。</i></p>
 </div>
 
-## 🚀 快速开始
+## 它解决什么问题
 
-> `npm install` 只安装前端依赖；native 的依赖在 `build:native` 时自动安装。OCR 专有运行时（`wco_data` / `wechat-ocr-mac`）与 LaTeX 模型分别在 build 时从 NuGet / GitHub Release 拉取，**不**读取本机已装的微信，也不会随仓库分发。
+收到一张英文会议通知，想确认开会时间，可以在 ZTools 里选「识别图片并翻译」。如果只需要其中一句，先用「识别图片文字」，再选中那句话翻译。遇到截图里的会议室清单，切到「表格」校对几格，就能整表粘贴到 Excel 或 WPS。
 
-### 安装依赖
+其他插件也能通过 ZTools 调用这里的 OCR 和翻译服务。配置一次，就能在多个入口复用。
 
-```bash
-npm install        # 仅装前端依赖；native 的依赖会在 build 时自动安装
-```
+## 常用入口
 
-### 构建
+在 ZTools 主搜索框输入 `ZTools 提供商` 打开工作区。图片和选中文本对应的命令会在传入内容后出现。
 
-```bash
-npm run build      # 前端打包：vue-tsc + vite build，产物在 dist/
-npm run build:native  # 编译 native 模块（wechat_ocr.node，Win/Mac 分别在对应 CI 上构建）
-npm run fetch:latex  # 拉取 LaTeX OCR 模型到 dist/latex/models/
-```
+| 手头的内容 | 在 ZTools 中选择 | 接下来可以做什么 |
+| --- | --- | --- |
+| 屏幕上的一块区域 | `截图识别文字` / `截图识别并翻译` | 框选后校对文字，或直接看译文 |
+| 一张图片 | `识别图片文字` / `识别图片并翻译` | 识别全文，也可以切换到「表格」 |
+| 数学公式 | `公式识别` / `识别图片公式` / `截图识别公式` | 对照排版预览，编辑 LaTeX 源码 |
+| 一段文字 | `翻译` | 自动带入原文，切换服务或语言 |
+| 变量名或一段中文 | `代码翻译` | 选择命名风格，按回车粘贴到原来的光标位置 |
 
-native 与 LaTeX 引擎的 per-platform zip 由 GitHub Actions 在打 `v*` tag 时自动构建并发布到 Release（`native-win.zip` / `native-mac.zip` / `latex-ort-{win,mac}.zip` / `latex-models.zip`）。插件首次使用时由前端下载这些 Release 资产到 `<userData>/f-provider`，不走本机微信。
+## 核心能力
 
-### 使用
+### 文字、公式与表格
 
-1. 安装插件后，OCR / LaTeX 引擎会在首次调用时提示下载对应平台的 Release 资产（Windows / macOS）
-2. 在「设置 → 提供商」中启用 / 设为默认 OCR 与翻译提供商
-3. 主搜索框输入 `ZTools 提供商` 进入管理页，配置翻译凭据
+- **文字**　可拖入、粘贴或选择图片。「段落」适合合并换行、修改文字，「逐行校对」保留原始分行。本机识别还支持对照原图定位。
+- **公式**　上方看原图，下方看公式预览和可编辑源码。复制时可以选 LaTeX、行内公式 `$…$` 或独立公式 `$$…$$`。
+- **表格**　直接编辑单元格，或选中单元格后删除整行、整列。复制为「表格」可按行列粘贴到电子表格，也可以复制 Markdown 或 HTML。
+- **切换与对照**　拖动中间的分隔条调整原图高度，或收起原图扩大编辑区。同一张图片在不同模式和引擎下分别保留结果与编辑稿。
 
-## 🔌 作为 Provider 接入
+### 翻译与代码命名
 
-本插件在 `plugin.json` 声明了 6 个 provider：2 个 `ocr` 类型（`ocr` = 微信 OCR、`latex-ocr` = 公式识别）与 4 个 `translation` 类型（`baidu` / `google` / `youdao` / `microsoft`），并在 preload 中调用 `ztools.registerProvider(<key>, handler)` 注册实现。
+打开自动翻译后，停止输入 1 秒就会翻译。可以让插件自动选择目标语言，也可以指定两种语言后互换。由识别页进入时，点「返回原图」能继续校对。
 
-- 安装后，「设置 → 提供商」的「OCR」「翻译」tab 会分别列出这些 provider，可启用 / 设为默认
-- 任何插件都可通过消费方 API 复用：
+选中 `user profile settings` 后调用「代码翻译」，可以得到 `userProfileSettings`、`UserProfileSettings`、`user_profile_settings` 和 `USER_PROFILE_SETTINGS` 等候选。纯 ASCII 输入直接转换，中文会先尝试翻成英文。支持 9 种命名风格，常用的可以移到最前面。
+
+### 历史与工作区
+
+「历史」可以按文字、公式、表格或翻译筛选，也能搜索识别内容、原文和译文。演示里输入 `review`，可以同时找到英文通知和对应的中文翻译。历史里的表格只读，请在识别页完成修改并复制。
+
+在「设置 → 使用偏好」中可以记住上次使用的工作页、调整默认段落显示方式和插件高度。默认内容高度为 660 px，拖动滑杆时实时预览，松开后保存。
+
+## 平台与安装
+
+需要 [ZTools](https://github.com/ZToolsCenter/ZTools) 宿主。可在插件市场搜索「ZTools 提供商」，也可以按下方[开发说明](#开发)从源码构建。
+
+| 功能 | 平台与条件 |
+| --- | --- |
+| 本机文字、表格和公式识别 | Windows x64、macOS Apple Silicon，首次使用需下载相应引擎 |
+| 截图命令 | Windows、macOS |
+| 翻译、代码命名、历史 | Windows、macOS、Linux。在线翻译需要网络 |
+| AI 识别 | 需在 ZTools 配置支持图片输入的视觉模型 |
+
+首次使用，打开插件的 **设置 → 服务管理**，按需要配置即可。
+
+| 要用的服务 | 准备工作 |
+| --- | --- |
+| 本机文字与表格 | 下载微信 OCR 引擎，约 80 MB。无需安装微信 |
+| 本机公式识别 | 单独下载 LaTeX 引擎和模型，约 180 MB |
+| 微软、谷歌翻译 | 无需填写密钥，需能访问对应服务 |
+| 百度、有道翻译 | 百度填写 AppID 和 AppKey，有道填写 AppKey 和 AppSecret |
+| AI 翻译、AI 识别 | 复用 ZTools 的模型。AI 翻译可用宿主默认模型，三种 AI 识别模式共用所选视觉模型 |
+
+遇到拖图被拦截、服务不可选或引擎未安装，可从插件右上角打开「常见问题」。
+
+## 快捷键
+
+`Mod` 在 macOS 上为 `⌘`，在 Windows 和 Linux 上为 `Ctrl`。
+
+| 场景 | 按键 | 操作 |
+| --- | --- | --- |
+| 识别页 | `Mod+V` | 粘贴图片 |
+| 表格单元格 | `Enter` / `Esc` | 确认 / 取消本次编辑 |
+| 翻译原文框 | `Mod+Enter` | 立即翻译 |
+| 代码翻译 | `↑` / `↓` 或 `Shift+Tab` / `Tab` | 切换候选 |
+| 代码翻译 | `Shift+↑` / `Shift+↓` | 调整并记住候选顺序 |
+| 代码翻译 | `Enter` / `Mod+C` / `Esc` | 粘贴 / 复制当前候选 / 退出 |
+
+## 数据与隐私
+
+- **本机识别**　在引擎安装完成后，文字、表格和公式可离线识别。敏感图片建议使用本机识别，并留意本地历史记录。
+- **在线翻译**　原文会发给所选服务。「识别并翻译」也会发送识别出的文字。只需翻译一部分时，可在段落里选中后点「翻译选中」。
+- **AI 识别**　图片会发给所选视觉模型。默认先上传到 `img.scdn.io`，持有链接的人可能查看图片。可在「服务管理 → 图片传输」关闭图床，改为直传模型。备用图床 Litterbox 默认关闭，开启后仅在主图床上传失败时尝试，图片保留 1 小时。
+- **历史与配置**　插件通过 `ztools.dbStorage` 保存设置、服务凭据和历史记录。识别历史可能包含原图。默认保留最近 100 条，最多 5000 条。「永久保留」只取消时间限制，超过条数上限仍会移除最早的记录。
+
+## 供其他插件调用
+
+在 ZTools 的提供商设置中选择默认 OCR 和翻译服务后，其他插件可以直接调用宿主接口。
 
 ```js
-// 便捷封装（走默认 OCR 提供商）
-const { text, blocks, confidence } = await ztools.ocr('/path/to/image.png')
-
-// 便捷封装（走默认翻译提供商）
-const { text, detectedFrom } = await ztools.translate('hello', { from: 'en', to: 'zh-CN' })
-
-// 或显式指定某个 provider（key 即 plugin.json 的声明 key）
-await ztools.providers.invokeProvider('baidu', { text: 'hello', from: 'en', to: 'zh-CN' })
+const { text, blocks } = await ztools.ocr('/path/to/notice.png')
+const result = await ztools.translate(text, { from: 'auto', to: 'zh-CN' })
 ```
 
-**OCR 契约**：输入 `{ image, lang? }`（`image` 为本地路径 / `data:` URI / `http(s)` URL），输出 `{ text, blocks?, confidence? }`。微信 OCR 返回逐行 `blocks`；`latex-ocr` 把整段公式作为单元素 `blocks` 返回，`text` 为 LaTeX 源码。
+[插件清单](public/plugin.json)和[注册实现](public/preload/services.js)中有 7 个提供商。OCR 包括 `ocr`、`ai-ocr`，翻译包括 `microsoft`、`google`、`baidu`、`youdao`、`ai-translation`。公式与表格是插件内的识别模式。微信 OCR 可返回带行坐标的 `blocks`，消费方应兼容仅返回 `text` 的服务。
 
-**翻译契约**（对齐宿主 `TranslationInput/Output`）：输入 `{ text, from?, to? }`（`from`/`to` 为语言码字符串，缺省视为自动检测 / 默认目标），输出 `{ text, detectedFrom? }`。语言码使用中性字符串：`auto` / `zh-CN` / `zh-TW` / `yue` / `en` / `ja` / `ko` / `fr` / `es` / `ru` / `de` / `it` / `tr` / `pt-PT` / `pt-BR` / `vi` / `id` / `th` / `ms` / `ar` / `hi` / `mn-Cyrl` / `mn-Mong` / `km` / `nb` / `nn` / `fa` / `sv` / `pl` / `nl` / `uk` / `uz`，各 provider 内部再映射到自家 API 的语种代码。
+## 开发
 
-### 翻译凭据配置
-
-| Provider | 是否需要凭据 | 说明 |
-| --- | --- | --- |
-| 百度 | ✅ | AppID / AppKey |
-| 有道 | ✅ | AppKey / AppSecret |
-| 微软 | ✅ | 鉴权方案（Edge Token 或 Signature） |
-| 谷歌 | ❌ | 官方 `translate.googleapis.com` 端点（`client=gtx`），无需凭据；国内需走系统代理 |
-
-凭据在「ZTools 提供商管理」入口（feature `code: manage`）底部「渠道」页填写并保存。敏感字段统一存入 `ztools.dbStorage`（按插件命名空间隔离），键名 `translate.<provider>`。
-
-## 🧩 功能详解
-
-本插件提供**五个 feature**：
-
-### `code: manage` — 管理页
-
-通过不同类型 cmd 承载多种入口，全部进入同一管理页，根据进入方式自动切到对应 tab：
-
-- **关键词进入**（`text` 型 cmd `ZTools 提供商`）：可被搜索（支持拼音），默认打开「渠道」tab
-- **图片进入**（`img` / `files` 匹配型 cmd `识别图片文字`）：拖入或选择图片文件后，自动切到「OCR 识别」tab 的**文字**模式，展示原图预览并用该图片跑微信 OCR，展示带坐标的逐行结果
-- **文本翻译进入**（`over` 型 cmd `翻译`，`minLength: 1`）：在主搜索框输入任意文本即可命中，进入后自动切到「翻译」tab，预填该文本并触发一次翻译
-
-管理页底部悬浮导航（无分组，平铺）：
-
-- **渠道** - 微信 OCR 引擎 + LaTeX 引擎 + 翻译服务卡片网格（凭据 / 鉴权方案 / 引擎下载）
-- **OCR 识别** - 同一页顶部切「文字 / 公式」两种模式，保留同一张图片与各自结果互不干扰
-  - 文字模式：选图 / 拖拽 / 粘贴识别，画布绘制原图 + 透明文字层可点选复制；超级面板选图会先转 data URI 展示原图
-  - 公式模式：`<img>` 预览原图 + 右侧 KaTeX 渲染 + LaTeX 源码 + 三种复制形式（源码 / 渲染文本 / 图片）
-- **翻译** - 单 provider 实用翻译器，原文/译文左右结构、原文可编辑、顶部「自动翻译」开关——开启后原文变化 1s 自动重译，支持语言互换、自动推断目标语言
-- **历史记录** - OCR 与翻译的结果条目按时间倒序列出，点击复用 / 复制；落盘到 `ztools.dbStorage`，切 tab 保留
-- **设置** - 插件行为偏好（底部导航常驻 / OCR 结果聚合段落 / 历史记录条数与存留天数），改动即时保存到 `plugin.settings` 并立刻生效
-
-> 引擎未就绪时，「OCR 识别」页会渲染下载卡片（可下载自救），下载就绪后自动补一次当前模式的识别；翻译相关子页全平台可用。
-
-### `code: code-translate` — 代码翻译
-
-把选中的中文文本（或任意文本）翻译为英文，再按多种代码命名风格生成候选列表，纯键盘操作：
-
-- **进入**（`over` 型 cmd `代码翻译`，`minLength: 1`）：主搜索框输入任意文本即可命中
-- **流程** - 含中文的文本经 translation provider（默认 microsoft → google → baidu → youdao 降级）翻译到英文（`auto` → `en`）；纯 ASCII 文本跳过翻译直接转换
-- **候选风格（8 种）** - camelCase、PascalCase、snake_case、CONSTANT_CASE、kebab-case、camel_Snake（混合下划线+驼峰）、Pascal_Snake、flatcase（全小写无分隔）、UPPERFLAT（全大写无分隔）
-- **键盘** - `↑` / `↓`（或 `Tab` / `Shift+Tab`）环形切换候选、`Enter` 确认、`Esc` 取消；也支持鼠标 hover/click
-- **确认动作** - `Enter` 调 `ztools.hideMainWindowPasteText` 把结果粘贴回原光标位置并退出；粘贴失败时回退到复制 + Toast 提示
-- **兜底** - provider 翻译失败时用原文做风格转换，保证候选列表非空
-
-### `code: screen-ocr` — 截图识别文字
-
-进入即自动调起系统截屏，框选区域后自动跑微信 OCR，结果留在主窗口内「OCR 识别」页展示（不再弹独立窗口）：
-
-- **进入**（`text` 型 cmd `截图识别文字`）：可被搜索（支持拼音）。平台 `["win32", "darwin"]`
-- **流程** - 进入即自动触发 `ztools.screenCapture` → 用户框选屏幕区域 → 截图回调返回 base64 → 自动调 `ocrImageDetail` 识别 → canvas 绘制截图 + 透明文字层（按坐标悬浮，鼠标 hover 预览 / 点击复制）+ 结果列表双向高亮。顶部「重新截图」可反复截
-- **可视化**（复用 `OcrImageViewer`）- 图上文字鼠标悬浮弹出预览、点击复制；右下角「⛶」全屏预览，支持滚轮缩放（以鼠标为锚点）、拖动、按钮缩放/复位
-- **取消** - 截屏时按 `Esc` 取消（不报错，回到待截图态）；非截屏态按 `Esc` 退出插件
-- **复制** - 点击单行复制该行；「复制全部」复制全部识别文字
-- **引擎未就绪** - 渲染 native 引擎下载卡片（允许下载自救），下载就绪后自动补一次截屏
-
-### `code: latex-recognize` — 公式识别
-
-把图片中的数学公式离线识别为 LaTeX，基于 onnxruntime-node + pix2tex ONNX 导出模型：
-
-- **进入**：
-  - `text` 型 cmd `公式识别`：可被搜索（支持拼音），进入「OCR 识别」tab 的**公式**模式
-  - `img` / `files` 型 cmd `识别图片公式`：拖入或选择图片后自动切到公式模式并识别
-- **流程** - `latexOcr.recognize(imagePath)` 返回 `{ latex }`；右侧用 KaTeX 渲染预览 + 源码 + 三种复制形式
-- **引擎未就绪** - 渲染 LaTeX 引擎下载卡片（`latex-ort-{win,mac}.zip` + `latex-models.zip`），支持镜像竞速、加速点选择与取消；下载就绪后自动补识别当前图片
-
-### `code: screen-latex` — 截图识别公式
-
-进入即自动截屏，框选区域后跑 LaTeX 公式识别，结果留在主窗口内「OCR 识别」页的公式模式展示：
-
-- **进入**（`text` 型 cmd `截图识别公式`）：可被搜索（支持拼音）。平台 `["win32", "darwin"]`
-- 流程与「截图识别文字」对齐，把 `ocrImageDetail` 换成 `latexOcr.recognize`，可视化层用 `<img>` + KaTeX 预览（不使用 canvas 文字层）
-- 引擎未就绪时同样走 LaTeX 下载卡片，下载就绪后自动补一次截屏
-
-> 💡 **关于 cmd 类型**：`text` 型 cmd（label 即搜索关键字）是唯一能进入 ZTools 主搜索列表的 cmd 类型；`img`/`files`/`over`/`window` 仅在对应场景匹配时出现。因此若需要让插件「能被搜到且能打开」，至少要有一个 feature 携带 `text` 型 cmd。
-
-## 🛠️ 技术栈
-
-- **框架**: Vue 3 + TypeScript + Vite
-- **UI**: ztools-ui（与宿主一致的组件库）
-- **Provider 注册**: ZTools `ztools.registerProvider` API
-- **原生模块**: C++ (Node-API / node-addon-api)
-  - 微信 OCR 运行时（mmmojo IPC 桥接，Windows 走 `WeChatOCR.exe` 子进程，macOS 直接加载打包的 `libwxocr.dylib`）
-  - 手写 protobuf 编解码
-  - 任务队列 + 回调
-- **LaTeX 公式识别**: onnxruntime-node + pix2tex ONNX 导出模型（RapidAI/RapidLaTeXOCR），跨平台
-- **翻译**: 移植自 [STranslate](https://github.com/ZGGSONG/STranslate) 的纯 Node.js 实现
-
-## 📁 项目结构
-
-```
-f-provider/
-├── native/                      # 原生模块工程（wechat_ocr.node）
-│   ├── binding.gyp              # node-gyp 构建配置
-│   ├── package.json             # node-addon-api 依赖
-│   ├── index.js                 # .node 加载入口（require）
-│   ├── scripts/
-│   │   ├── fetch-wco-data.cjs   #   build 时从 NuGet 拉取 Windows 微信 OCR 运行时（wco_data/）
-│   │   ├── fetch-mac-vendor.cjs #   build 时从 npm 包拉取 macOS 微信 OCR 运行时（wechat-ocr-mac/）
-│   │   └── fetch-latex-models.cjs#   build 时从 GitHub Release 拉取 LaTeX 公式识别模型
-│   ├── src/                     # C++ 源
-│   │   ├── addon.cc             #   N-API 绑定（init/ocr/dispose）
-│   │   ├── mmmojo.{h,cc}        #   IPC 桥接库动态加载封装
-│   │   ├── ocr_manager.{h,cc}   #   任务队列 + 回调
-│   │   ├── pb.{h,cc}            #   手写 protobuf 编解码
-│   │   └── ocr_protobuf.proto   #   消息定义（文档用）
-│   ├── wco_data/                # Windows OCR 运行时（git-ignored，build 时自动获取）
-│   └── wechat-ocr-mac/          # macOS OCR 运行时（git-ignored，build 时自动获取）
-├── public/
-│   ├── plugin.json              # 声明 providers.{ocr,latex-ocr,baidu,google,youdao,microsoft} + 五个 feature
-│   ├── preload/services.js      # registerProvider(...) + 归一化输入 + 引擎下载/校验
-│   └── logo.png
-├── src/                         # Vue 前端（交互式 feature，全部基于 ztools-ui）
-│   ├── App.vue                  #   按 action.code 分流
-│   ├── main.ts                  #   注册 ztools-ui + 同步宿主主题
-│   ├── components/              #   SettingLayout / EngineStatusCard / OcrImageViewer / HistoryView / ProviderLogo / GlobalFeedback
-│   ├── composables/             #   useNativeEngine / useLatexEngine / useCaseConvert / useHistory / useSegmentIndicator
-│   ├── views/                   #   Settings / Recognize（文字+公式合并）/ Translate / CodeTranslate
-│   └── Manage/index.vue         #   manage feature 容器（底部悬浮导航）
-├── scripts/
-│   ├── copy-native.mjs          # 构建后把 native 资源拷进 dist/ 并打 per-platform zip
-│   └── copy-latex.mjs           # 构建后把 LaTeX 引擎拷进 dist/ 并打 zip
-└── package.json
+```bash
+npm ci                          # 安装锁定版本的依赖
+npm run dev                     # 本地开发入口 http://localhost:5179
+node scripts/test-ocr-table.mjs  # 表格识别、编辑与复制回归测试
+npm run build                   # 类型检查并构建到 dist/
 ```
 
-## 📋 平台与限制
+在 ZTools 的插件开发功能中加载 `dist/plugin.json`，开发入口由清单的 `development.main` 指向本地服务。要验证正式构建，可将 `dist/` 作为插件目录导入。宿主命令、原生引擎和提供商调用需在 ZTools 中验证。
 
-| 功能 | Windows | macOS | Linux |
-| --- | :---: | :---: | :---: |
-| 微信 OCR（文字识别） | ✅ | ✅ | ❌ |
-| 截图识别文字 | ✅ | ✅ | ❌ |
-| LaTeX 公式识别 | ✅ | ✅ | ❌ |
-| 截图识别公式 | ✅ | ✅ | ❌ |
-| 翻译（百度/谷歌/有道/微软） | ✅ | ✅ | ✅ |
-| 历史记录 / 渠道 / 设置 / 代码翻译 | ✅ | ✅ | ✅ |
+仅开发界面时可直接使用已发布的识别引擎。自行构建原生模块和公式模型的步骤见[发布工作流](.github/workflows/release.yml)。版本变化见[更新日志](CHANGELOG.md)。
 
-- **微信 OCR** 覆盖 Windows x64 与 macOS（Apple Silicon 原生编译的 `.node`，`libwxocr.dylib` 为 universal）。运行时文件随插件 GitHub Release 下载，**不读取本机已装的微信**。`screen-ocr` / `screen-latex` feature 用 `platform: ["win32", "darwin"]` 标注；`manage` feature 不限制平台，Linux 下可打开但「OCR 识别」页会显示引擎未就绪
-- **LaTeX 公式识别** 基于 onnxruntime-node，Win/Mac 各有 per-platform 的 ORT 二进制 + 共享模型 zip，同样走 Release 资产下载
-- **翻译** provider 为纯 Node.js 实现，跨平台无原生依赖；谷歌走 `translate.googleapis.com` 官方端点，国内需系统代理
-- 微信 OCR 首次调用时拉起引擎（Windows 子进程 / macOS 动态库），长时间不再使用时 preload 会按需 `dispose` 释放
+## 致谢
 
-## 🐛 问题反馈
-
-遇到问题？请在 [Issues](https://github.com/Particaly/ztools-f-provider/issues) 中反馈。
-
-提交 Issue 时请包含：
-
-- 操作系统版本
-- 插件版本
-- 复现步骤
-- 错误日志（如有）
-
-## 💝 致谢
-
-- [STranslate](https://github.com/ZGGSONG/STranslate) - 翻译实现移植来源 & 微信 OCR 运行时获取方式参考
-- [RapidAI/RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR) - LaTeX 公式识别 ONNX 模型来源
-- [LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) - pix2tex 模型本体（MIT）
-- [ZTools](https://github.com/ZToolsCenter/ZTools) - Provider 抽象与契约
-- [Vue.js](https://vuejs.org/) - 渐进式 JavaScript 框架
-- [Vite](https://vite.dev/) - 下一代前端构建工具
-
-## 📄 许可证
-
-代码部分采用 [MIT License](./LICENSE) 许可证。
-
----
-
-<div align="center">
-
-**如果这个插件对你有帮助，请给个 Star ⭐️**
-
-</div>
+感谢 [ZTools](https://github.com/ZToolsCenter/ZTools) 提供插件与服务接口，[STranslate](https://github.com/ZGGSONG/STranslate) 提供翻译实现参考，以及 [RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR)、[LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) 和 [KaTeX](https://katex.org/) 提供公式识别与排版支持。

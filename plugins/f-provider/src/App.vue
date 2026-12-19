@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { usePluginSettings } from './composables/usePluginSettings'
 import GlobalFeedback from './components/GlobalFeedback.vue'
 import Manage from './Manage/index.vue'
 import CodeTranslate from './views/CodeTranslate.vue'
@@ -34,16 +35,31 @@ const codeTranslateText = computed(() => {
   return a && a.code === 'code-translate' && typeof a.payload === 'string' ? a.payload : ''
 })
 
+const { settings, previewHeight } = usePluginSettings()
+
+/** 拖动期间按帧向宿主申请内容高度，提交、取消或重新进入时立即应用保存值。 */
+function applyPluginHeight(height = settings.pluginHeight) {
+  window.ztools?.setExpendHeight?.(height)
+}
+watch([previewHeight, () => settings.pluginHeight], ([draft], _, cleanup) => {
+  if (draft === null) return applyPluginHeight()
+  const frame = requestAnimationFrame(() => applyPluginHeight(draft))
+  cleanup(() => cancelAnimationFrame(frame))
+})
+
+/** 仅注册一次宿主事件，重复进入同一功能也重新申请当前高度。 */
 onMounted(() => {
+  // 浏览器预览仅挂载界面，宿主命令由 ZTools 注入后注册。
+  if (!window.ztools?.onPluginEnter) return
   window.ztools.onPluginEnter((action) => {
-    console.log(action)
     // 每次进入产生新引用 + 递增序号，驱动下游 watch 与 :key 重建子视图
+    previewHeight.value = null
     enterAction.value = action
     enterSeq.value++
+    applyPluginHeight()
   })
-  window.ztools.onPluginOut(() => {
-    // 隐藏/退出：保留 enterAction 以便恢复时仍有上下文
-  })
+  // 隐藏时终止尚未松手的预览，避免下次进入时仍盖住工作区。
+  window.ztools.onPluginOut(() => { previewHeight.value = null })
 })
 </script>
 

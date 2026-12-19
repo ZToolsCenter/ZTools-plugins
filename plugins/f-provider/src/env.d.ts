@@ -134,14 +134,18 @@ declare global {
 
   // ─── 插件行为设置 ─────────────────────────────────────────────────────
   /**
-   * 插件行为设置（「设置」页可改，与「渠道」页的引擎 / 凭据配置无关）。
+   * 插件行为设置（在「设置 → 使用偏好」修改，不包含服务配置）。
    * 由 usePluginSettings 单例读写并持久化到 dbStorage（key: `plugin.settings`）；
-   * 设置页改动即时落盘，读取方（SettingLayout / Recognize / useHistory）
+   * 设置页改动即时落盘，读取方（App / Manage / Recognize / useHistory）
    * 订阅同一单例，无需重启插件即可生效。
    */
   interface PluginSettings {
-    /** 底部导航栏常驻：true 常显，false 鼠标靠近窗口底部才滑入。默认 false。 */
+    /** 插件内容高度，单位 px，不含宿主顶部栏。旧版设置默认使用 660。 */
+    pluginHeight: number
+    /** 兼容旧版导航偏好，新版顶部导航始终可见。 */
     dockAlwaysVisible: boolean
+    /** 普通打开时回到上次主动使用的识别或翻译页，不保存输入内容。 */
+    rememberWorkPage: boolean
     /**
      * OCR 结果聚合段落：true 时按版面几何把同一段落的多行合并为整段，
      * 识别结果以段落（textarea 形式）回显，不再展示行级置信度，
@@ -201,11 +205,15 @@ declare global {
   interface ImageHostSettings {
     /** 是否启用图床上传（关闭则 base64 直发 AI）。默认 true。 */
     enabled: boolean
-    /** 图床适配器类型（当前仅 img-scdn，预留扩展）。 */
+    /** 主图床类型。 */
     type: ImageHostType
+    /** 仅在 SCDN 上传失败时尝试 Litterbox，旧配置默认关闭。 */
+    litterboxFallback?: boolean
   }
 
   interface Services {
+    /** 从宿主共享缓存获取固定的应用字体，无有效文件时回退系统字体。 */
+    loadUiFonts?(): Promise<Array<{ family: string; weight: string; data: ArrayBuffer }>>
     readFile: (file: string) => string
     /** 读图片二进制并返回 data URI（供 <img>/<canvas> 直接预览本地 path 图片）。 */
     readFileAsDataURL: (file: string) => string
@@ -322,7 +330,7 @@ declare global {
     /** 写图床设置。 */
     setImageHostSettings: (data: ImageHostSettings) => void
     /**
-     * 上传图片到已启用图床，返回可访问 URL。
+     * 先上传主图床，失败且已启用备用时再上传 Litterbox，成功返回图片 URL。
      * 关闭 / 未知类型 / 上传失败时返回 null，由调用方回退 base64 data URI 直传。
      * 入参 image 可为 本地路径 / data URI / http(s) URL；已是 URL 时直接原样返回不二次转存。
      */

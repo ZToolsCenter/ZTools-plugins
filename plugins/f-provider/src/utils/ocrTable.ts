@@ -29,13 +29,14 @@
  * 已知局限（命中时回退段落聚合或拆成多表，不影响普通文本的既有行为）：
  *   - 横跨全表宽的行（合并单元格 / 表内小节标题）会切断表格区块；
  *   - OCR 把同一行相邻单元格合并成一行（列间隔太窄）时该列分隔不可恢复；
- *   - 双栏正文与两列表格几何上高度相似，靠「走廊宽度 / 最少行带数」启发式区分。
+ *   - 两列需要至少两行在同一列分隔两侧都有内容，严格对齐的双栏正文仍可能被识别成表格。
  *
  * 纯函数模块：无 Vue 依赖。未检出表格时 splitOcrRegions 返回 null，
  * 调用方回退纯段落聚合，保证纯文本页行为与旧版完全一致。
  */
 
 import { aggregateOcrParagraphs, joinInline, median } from './ocrText'
+import { hasCellContent, occupiedColumns } from './markdownTable'
 
 // ── 几何阈值（均以中位行高 lineHeight 为基准的相对量）────────────────────
 
@@ -61,13 +62,7 @@ const GUTTER_JOIN_WIDTH_RATIO = 2.5
 /** 跨越判定容差：行端点伸入走廊不超过该倍数中位行高不算跨越（OCR 包围盒常有出格松弛）。 */
 const CROSS_TOL_RATIO = 0.25
 
-/** 两列表格（单走廊）：走廊宽超过该倍数中位行高更可能是双栏正文而非表格，剔除。 */
-const WIDE_GUTTER_RATIO = 3
-
-/** 两列表格（单走廊）：至少该数量行带才认定（两列版式与两列表格最难区分，提高门槛）。 */
-const SINGLE_CORRIDOR_MIN_ROWS = 3
-
-/** 表格区块最少行带数（≥3 列即多走廊时放宽到 2 行）。 */
+/** 表格至少包含表头和一行数据。 */
 const MIN_TABLE_ROWS = 2
 
 // ── 结构定义 ─────────────────────────────────────────────────────────────
@@ -118,8 +113,6 @@ interface Gutter {
 interface Corridor {
   left: number
   right: number
-  /** 支持该走廊的行带下标集合。 */
-  bands: Set<number>
 }
 
 // ── 几何基础 ─────────────────────────────────────────────────────────────
@@ -180,7 +173,26 @@ interface GutterCluster {
 }
 
 /**
- * 候选走廊检测（第一相位，粗定位用）：逐行带提取相邻单元格间的空白
+ * 从至少两行成对的文本框中取间隙交集，避免长表头与短数值的间隙宽度差异或分箱舍入影响定列。
+ * 单框行可能是标题或缺值行，不参与投票。遇到多列或缺乏共同间隙时返回 null，交给通用聚类。
+ */
+function commonColumnGap(bands: Band[], lineHeight: number): Corridor | null {
+  let left = -Infinity
+  let right = Infinity
+  let pairs = 0
+  for (const band of bands) {
+    if (band.lines.length === 1) continue
+    if (band.lines.length > 2) return null
+    pairs++
+    left = Math.max(left, band.lines[0].right)
+    right = Math.min(right, band.lines[1].left)
+    if (right - left < GUTTER_MIN_GAP * lineHeight) return null
+  }
+  return pairs >= CORRIDOR_MIN_SUPPORT ? { left, right } : null
+}
+
+/**
+ * 候选走廊检测（第一相位，粗定位用）：优先复用两列共同间隙，否则逐行带提取相邻单元格间的空白
  * （宽度达标才计入），按「宽度升序」贪心聚合位置对齐的空白成走廊簇。
  * 宽度升序保证窄空白先成核；空白若过分宽于簇核（整段缺列的稀疏行空白，
  * 会横跨两条真实走廊）拒绝并入，防止把相邻走廊桥接成一条导致列数塌缩。
@@ -193,6 +205,8 @@ interface GutterCluster {
  * @returns 候选走廊数组（按 left 升序）；支持行带数不足时为空数组。
  */
 function detectGutterCorridors(bands: Band[], lineHeight: number): Corridor[] {
+  const gap = commonColumnGap(bands, lineHeight)
+  if (gap) return [gap]
   const gutters: Gutter[] = []
   bands.forEach((band, bi) => {
     for (let k = 1; k < band.lines.length; k++) {
@@ -227,16 +241,14 @@ function detectGutterCorridors(bands: Band[], lineHeight: number): Corridor[] {
   }
   return clusters
     .filter((c) => c.bands.size >= CORRIDOR_MIN_SUPPORT && c.x1 > c.x0)
-    .map((c) => ({ left: c.x0, right: c.x1, bands: c.bands }))
+    .map((c) => ({ left: c.x0, right: c.x1 }))
     .sort((a, b) => a.left - b.left)
 }
 
 /**
- * 区块内精确定列（第二相位）：把区块的 x 范围按 1/4 中位行高分箱，统计每个
- * bin 上「该行带无任何文本覆盖」的行带数（空白支持数），支持数达标的连续 bin
- * 构成列分隔走廊。相比候选走廊，投票只在表格区块内部进行：区块外的正文行
- * 不再稀释支持数，「整段缺列」的稀疏行空白也只会让列边界局部外扩而不会
- * 桥接相邻走廊，列边界更贴近实际空白位置。
+ * 区块内精确定列（第二相位）：以 1/4 中位行高分箱。只有同一行左右都有文字的
+ * 内部间隙才能投票，行首缩进和行尾留白不作为列分隔。若多行缺值使相邻间隙
+ * 连成一片，利用完全没有文本覆盖的子区间区分它们，保留稀疏列。
  *
  * @param runBands   候选区块内的行带（连续、均不跨越候选走廊，按 top 升序）。
  * @param lineHeight 中位行高。
@@ -247,41 +259,42 @@ function refineRunCorridors(runBands: Band[], lineHeight: number): Corridor[] {
   const x0 = Math.min(...runBands.map((b) => Math.min(...b.lines.map((l) => l.left))))
   const x1 = Math.max(...runBands.map((b) => Math.max(...b.lines.map((l) => l.right))))
   const binCount = Math.max(1, Math.ceil((x1 - x0) / binW))
-  // 每行带的覆盖标记：bin 中心落在该行带某行的包围盒内即视为有文本
-  const covered = runBands.map((band) => {
-    const flags = new Uint8Array(binCount)
-    for (const line of band.lines) {
-      const s = Math.max(0, Math.ceil((line.left - x0) / binW - 0.5))
-      const e = Math.min(binCount - 1, Math.floor((line.right - x0) / binW - 0.5))
-      for (let b = s; b <= e; b++) flags[b] = 1
+  const votes = new Uint32Array(binCount)
+  const covered = new Uint8Array(binCount)
+  for (const band of runBands) {
+    let end = 0
+    for (const [index, line] of band.lines.entries()) {
+      const start = Math.ceil((line.left - x0) / binW - 0.5)
+      const next = Math.floor((line.right - x0) / binW - 0.5) + 1
+      if (index > 0) for (let b = end; b < start; b++) votes[b]++
+      covered.fill(1, start, next)
+      // 包围盒重叠时以最右端为准，防止同一行重复计票。
+      end = Math.max(end, next)
     }
-    return flags
-  })
+  }
   const minSup = Math.max(CORRIDOR_MIN_SUPPORT, Math.ceil(runBands.length * RUN_SUPPORT_RATIO))
   const minWidth = GUTTER_MIN_GAP * lineHeight
   const corridors: Corridor[] = []
-  let start = -1
-  for (let b = 0; b <= binCount; b++) {
-    let ws = 0
-    if (b < binCount) for (const flags of covered) if (!flags[b]) ws++
-    const isWs = b < binCount && ws >= minSup
-    if (isWs && start < 0) start = b
-    if (!isWs && start >= 0) {
-      const left = x0 + start * binW
-      const right = x0 + b * binW
-      if (right - left >= minWidth) {
-        const bandsSup = new Set<number>()
-        covered.forEach((flags, bi) => {
-          for (let k = start; k < b; k++)
-            if (!flags[k]) {
-              bandsSup.add(bi)
-              break
-            }
-        })
-        corridors.push({ left, right, bands: bandsSup })
-      }
-      start = -1
+  // 首尾列可能只有表头。贯穿整个区块的空隙只需一行左右均有文字，局部空隙仍需多行支持。
+  for (let b = 0; b < binCount;) {
+    if (!votes[b] || (covered[b] && votes[b] < minSup)) {
+      b++
+      continue
     }
+    const start = b
+    const gaps: Corridor[] = []
+    while (b < binCount && votes[b] > 0 && (!covered[b] || votes[b] >= minSup)) {
+      if (covered[b]) {
+        b++
+        continue
+      }
+      const gap = b
+      while (b < binCount && votes[b] > 0 && !covered[b]) b++
+      if ((b - gap) * binW >= minWidth) gaps.push({ left: x0 + gap * binW, right: x0 + b * binW })
+    }
+    // 优先使用贯穿全表的间隙；包围盒有偏移时仍允许按多数行的投票定列。
+    if (gaps.length) corridors.push(...gaps)
+    else if ((b - start) * binW >= minWidth) corridors.push({ left: x0 + start * binW, right: x0 + b * binW })
   }
   return corridors
 }
@@ -293,33 +306,35 @@ function crossesCorridor(line: OcrLine, c: Corridor, tol: number): boolean {
 
 // ── 表格结构恢复 ─────────────────────────────────────────────────────────
 
+/** 两列表格边缘只有一个文本框时，检查它与相邻完整行的左、右或中心对齐情况，保留缺值行。 */
+function isAlignedPartialRow(edge: Band, neighbor: Band, gap: Corridor): boolean {
+  if (edge.lines.length !== 1 || neighbor.lines.length !== 2) return false
+  const [cell] = edge.lines
+  const tolerance = (neighbor.bottom - neighbor.top) * 0.5
+  const mid = (gap.left + gap.right) / 2
+  if (cell.left < mid && cell.right > mid) return false
+  const anchor = neighbor.lines[cell.right <= mid ? 0 : 1]
+  return Math.abs(cell.left - anchor.left) <= tolerance ||
+    Math.abs(cell.right - anchor.right) <= tolerance ||
+    Math.abs((cell.left + cell.right - anchor.left - anchor.right) / 2) <= tolerance
+}
+
 /**
  * 在候选区块内恢复表格结构：每个行带的行按「列分隔走廊」落入列
  * （以行中点落在走廊哪一侧计列号），同行同列的多行合并为一个单元格。
- * 随后修剪区块两端的「单单元格行」（表标题 / 表尾注记），不足最少行带数则判定失败。
+ * 修剪两端的标题和注记后，按表头及全部数据行共同确定有效列，少于两列时回退文本。
  *
  * @param runBands   候选区块内的行带（连续、均不跨越走廊，按 top 升序）。
- * @param corridors  区块内投票复核出的走廊（升序，refineRunCorridors 的输出）。
- * @param lineHeight 中位行高。
- * @returns 恢复结果：table 为表格结构，from / to 为区块内实际归属表格的
- *          行带下标（两端被修剪的标题 / 注记行带不包含在内，调用方将其
- *          留给文本区域）；行带数 / 列数不达标或两列走廊过宽（更像双栏正文）
- *          时返回 null。
+ * @param corridors  区块内由共同间隙或分箱投票得到的列分隔，按横坐标升序排列。
+ * @returns 表格及其行带范围，标题和注记留给文本区域。有效行列不足，或两列表格
+ *          缺少至少两行成对内容时返回 null。
  */
 function buildTable(
   runBands: Band[],
-  corridors: Corridor[],
-  lineHeight: number
+  corridors: Corridor[]
 ): { table: OcrRecoveredTable; from: number; to: number } | null {
   const colCount = corridors.length + 1
   if (colCount < 2 || runBands.length < MIN_TABLE_ROWS) return null
-  if (
-    colCount === 2 &&
-    (runBands.length < SINGLE_CORRIDOR_MIN_ROWS ||
-      corridors[0].right - corridors[0].left > WIDE_GUTTER_RATIO * lineHeight)
-  ) {
-    return null
-  }
 
   // 落格：行带 × 列区间 → 单元格文本（同行同列多行拼接）
   const grid = runBands.map(() => Array<string>(colCount).fill(''))
@@ -336,14 +351,23 @@ function buildTable(
     })
   })
 
-  // 修剪区块两端的标题 / 注记行：仅 1 个非空单元格且相邻行内容更满 → 不属于表格本体
-  const nonEmpty = grid.map((row) => row.filter((c) => c !== '').length)
+  const nonEmpty = grid.map(row => row.filter(hasCellContent).length)
+  /** 单格边缘行可能是标题或注记，两列中与相邻行对齐的缺值行应保留。 */
+  const shouldTrim = (edge: number, neighbor: number) =>
+    nonEmpty[edge] <= 1 && nonEmpty[neighbor] >= 2 &&
+    !(colCount === 2 && isAlignedPartialRow(runBands[edge], runBands[neighbor], corridors[0]))
   let from = 0
   let to = grid.length - 1
-  while (to - from + 1 > MIN_TABLE_ROWS && nonEmpty[from] <= 1 && nonEmpty[from + 1] >= 2) from++
-  while (to - from + 1 > MIN_TABLE_ROWS && nonEmpty[to] <= 1 && nonEmpty[to - 1] >= 2) to--
-  if (to - from + 1 < MIN_TABLE_ROWS) return null
+  if (to - from + 1 > MIN_TABLE_ROWS && shouldTrim(from, from + 1)) from++
+  if (to - from + 1 > MIN_TABLE_ROWS && shouldTrim(to, to - 1)) to--
 
+  // 标题和注记可能是某列唯一的内容，必须在修剪后再按整列检查。
+  const body = grid.slice(from, to + 1)
+  const columns = occupiedColumns(body)
+  if (columns.length < 2) return null
+  // 至少两行左右都有内容才确认两列，避免将偶然断开的单行当成分列表格。
+  if (columns.length === 2 && body.filter(row => columns.every(i => hasCellContent(row[i]))).length < MIN_TABLE_ROWS) return null
+  const [headers, ...rows] = columns.length === colCount ? body : body.map(row => columns.map(i => row[i]))
   const used = runBands.slice(from, to + 1)
   const bounds = {
     left: Math.min(...used.map((b) => Math.min(...b.lines.map((l) => l.left)))),
@@ -352,7 +376,7 @@ function buildTable(
     bottom: Math.max(...used.map((b) => b.bottom)),
   }
   return {
-    table: { headers: grid[from], rows: grid.slice(from + 1, to + 1), colCount, bounds },
+    table: { headers, rows, colCount: columns.length, bounds },
     from,
     to,
   }
@@ -374,7 +398,7 @@ function buildTable(
 export function splitOcrRegions(lines: OcrLine[]): OcrRegionSplit | null {
   // 1) 基础几何归一化：过滤空行与无效包围盒，统计中位行高作为阈值基准
   const valid = (lines || []).filter(
-    (l) => l && String(l.text ?? '').trim() && l.right - l.left > 0 && l.bottom - l.top > 0
+    (l) => l && hasCellContent(String(l.text ?? '')) && l.right - l.left > 0 && l.bottom - l.top > 0
   )
   if (valid.length < 3) return null
   const sorted = [...valid].sort((a, b) => a.top - b.top || a.left - b.left)
@@ -405,9 +429,10 @@ export function splitOcrRegions(lines: OcrLine[]): OcrRegionSplit | null {
     while (j + 1 < bands.length && isGridRow[j + 1]) j++
     const runBands = bands.slice(i, j + 1)
     if (runBands.length >= MIN_TABLE_ROWS) {
-      const runCorridors = refineRunCorridors(runBands, lineHeight)
+      const gap = commonColumnGap(runBands, lineHeight)
+      const runCorridors = gap ? [gap] : refineRunCorridors(runBands, lineHeight)
       if (runCorridors.length) {
-        const built = buildTable(runBands, runCorridors, lineHeight)
+        const built = buildTable(runBands, runCorridors)
         if (built) {
           // 仅实际归属表格的行带标记为表格，被修剪的标题 / 注记行带留给文本区域
           for (let k = i + built.from; k <= i + built.to; k++) bandTable[k] = built.table

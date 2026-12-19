@@ -1,973 +1,228 @@
 <script setup lang="ts">
-import { ref, computed, watch, nextTick } from 'vue'
-import { ZButton, useToast, useColorScheme } from 'ztools-ui'
-import katex from 'katex'
-import 'katex/dist/katex.min.css'
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue'
+import { useToast } from 'ztools-ui'
 import OcrImageViewer from './OcrImageViewer.vue'
-import { useSegmentIndicator } from '../composables/useSegmentIndicator'
+import UiIcon from './UiIcon.vue'
+import UiSelect from './UiSelect.vue'
+import StructuredResult from './StructuredResult.vue'
+import CopyFormatButton from './CopyFormatButton.vue'
 import { useHistory } from '../composables/useHistory'
-import {
-  markdownTableToHtml,
-  markdownTableToTsv,
-  parseMarkdownTable,
-  type ParsedMarkdownTable
-} from '../utils/markdownTable'
 
-const { historyList, removeHistory } = useHistory()
+const emit = defineEmits<{ translate: [value: string] }>()
+const { historyList, removeHistory, restoreHistory } = useHistory()
 const { success } = useToast()
-
-// 响应式暗色标记：宿主切换主题时同步，用于避免 :global(html.dark) 在 scoped 下不生效。
-const { isDark } = useColorScheme()
-
-// ─── 子分类切换：OCR / 翻译 ──────────────────────────────────────────
-type HistoryTab = 'ocr' | 'translate'
-const historyMode = ref<HistoryTab>('ocr')
-
-// 文字 / 公式 / 表格三种 OCR 都归到「OCR」分类（缩略列表内部天然区分），「翻译」单独一类。
-function matchesTab(item: HistoryItem, tab: HistoryTab): boolean {
-  if (tab === 'ocr')
-    return (
-      item.kind === 'ocr-text' ||
-      item.kind === 'ocr-formula' ||
-      item.kind === 'ocr-table'
-    )
-  return item.kind === 'translate'
+const types = { 'ocr-text': '文字', 'ocr-formula': '公式', 'ocr-table': '表格', translate: '翻译' }
+const services = { baidu: '百度翻译', youdao: '有道翻译', google: '谷歌翻译', microsoft: '微软翻译', 'ai-translation': 'AI 翻译' }
+const languages: Record<string, string> = {
+  auto: '自动检测', 'zh-CN': '简体中文', 'zh-TW': '繁体中文', en: '英语', ja: '日语', ko: '韩语', fr: '法语',
+  es: '西班牙语', ru: '俄语', de: '德语', it: '意大利语', th: '泰语', vi: '越南语', ar: '阿拉伯语'
 }
+const keyword = ref('')
+const filter = ref<HistoryKind | ''>('')
+const filterOptions = [
+  { value: '' as const, label: '全部类型' },
+  ...(Object.keys(types) as HistoryKind[]).map(value => ({ value, label: types[value] }))
+]
+const selected = ref('')
+const list = ref<HTMLElement>()
+const viewer = ref<{ openFullscreen: () => void }>()
+const removed = ref<HistoryItem>()
+const today = ref(new Date())
+/** 每次筛选或跨日激活时计算一次分组标题，键盘移动时复用结果。 */
+const groupTitles = computed(() => records.value.map(item => day(item.ts)))
+let undoTimer: ReturnType<typeof setTimeout> | undefined
 
-function switchTab(next: HistoryTab) {
-  if (historyMode.value === next) return
-  historyMode.value = next
-  // 切换 tab 后自动选中第一条（若列表非空）
-  const first = filteredList.value[0]
-  activeId.value = first ? first.id : null
-}
-
-// 当前 tab 下的历史列表（historyList 本身是新→旧顺序，无需再 reverse）
-const filteredList = computed(() =>
-  historyList.value.filter((it) => matchesTab(it, historyMode.value))
-)
-
-const historyModeIndex = computed(() => (historyMode.value === 'ocr' ? 0 : 1))
-const {
-  containerRef: tabSwitchRef,
-  setItemRef: setTabItemRef,
-  pos: tabIndicator,
-  noAnim: tabNoAnim
-} = useSegmentIndicator(historyModeIndex)
-
-// ─── 选中项 ─────────────────────────────────────────────────────────
-const activeId = ref<string | null>(null)
-const activeItem = computed(() =>
-  historyList.value.find((it) => it.id === activeId.value) || null
-)
-/** 类型收敛后的当前 OCR 文字记录（仅 kind === 'ocr-text' 时有效）。 */
-const activeOcrText = computed(
-  () => (activeItem.value?.kind === 'ocr-text' ? activeItem.value : null) as
-    | (HistoryItem & { kind: 'ocr-text'; payload: { kind: 'ocr-text'; imageSrc: string; lines: OcrLine[] } })
-    | null
-)
-/** 类型收敛后的当前 OCR 公式记录。 */
-const activeOcrFormula = computed(
-  () => (activeItem.value?.kind === 'ocr-formula' ? activeItem.value : null) as
-    | (HistoryItem & { kind: 'ocr-formula'; payload: { kind: 'ocr-formula'; imageSrc: string; latex: string } })
-    | null
-)
-/** 类型收敛后的当前 OCR 表格记录。 */
-const activeOcrTable = computed(
-  () => (activeItem.value?.kind === 'ocr-table' ? activeItem.value : null) as
-    | (HistoryItem & { kind: 'ocr-table'; payload: { kind: 'ocr-table'; imageSrc: string; markdown: string } })
-    | null
-)
-/** 类型收敛后的当前翻译记录。 */
-const activeTranslate = computed(
-  () => (activeItem.value?.kind === 'translate' ? activeItem.value : null) as
-    | (HistoryItem & {
-        kind: 'translate'
-        payload: {
-          kind: 'translate'
-          source: string
-          target: string
-          from: string
-          to: string
-          provider: TranslateProviderName
-        }
-      })
-    | null
-)
-
-// 自动选中第一条：挂载时、切换 tab 后若未选中则选第一条
-watch(
-  filteredList,
-  (list) => {
-    if (list.length && (!activeId.value || !list.some((it) => it.id === activeId.value))) {
-      activeId.value = list[0].id
-    } else if (list.length === 0) {
-      activeId.value = null
-    }
-  },
-  { immediate: true }
-)
-
-function selectRow(item: HistoryItem) {
-  if (item.id !== activeId.value) activeId.value = item.id
-}
-
-// ─── 翻译缩略图：原文首字 + 背景色 ──────────────────────────────────
-const TRANSLATE_COLORS = ['#1976d2', '#43a047', '#fb8c00', '#8e24aa']
-
-function translateAvatarColor(source: string): string {
-  let hash = 0
-  for (let i = 0; i < source.length; i++) {
-    hash = (hash * 31 + source.charCodeAt(i)) >>> 0
-  }
-  return TRANSLATE_COLORS[hash % TRANSLATE_COLORS.length]
-}
-
-function translateAvatarText(source: string): string {
-  const ch = source.trim().charAt(0)
-  return ch || 'T'
-}
-
-// ─── 时间格式化 MM-DD HH:mm ──────────────────────────────────────────
-function formatTs(ts: number): string {
-  const d = new Date(ts)
-  const MM = String(d.getMonth() + 1).padStart(2, '0')
-  const DD = String(d.getDate()).padStart(2, '0')
-  const HH = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${MM}-${DD} ${HH}:${mm}`
-}
-
-// ─── 缩略图全屏预览（OCR 记录） ──────────────────────────────────────
-// 为当前选中项挂载一个 OcrImageViewer 实例，点击缩略图时调其 expose 的 openFullscreen。
-const viewerRef = ref<InstanceType<typeof OcrImageViewer> | null>(null)
-
-/**
- * 点击缩略图：
- *   - OCR 记录：触发 OcrImageViewer 的全屏预览能力（通过 ref 调 openFullscreen）。
- *   - 翻译记录：等同于点击行其它区域，选中并展示右侧详情（缩略图不可全屏）。
- */
-function onThumbClick(item: HistoryItem) {
-  // 翻译记录无全屏预览，缩小为「选中行」语义
-  selectRow(item)
-  // OCR 记录：等下一帧 viewer 挂载到位再触发全屏（若尚未挂载）
-  if (
-    item.kind === 'ocr-text' ||
-    item.kind === 'ocr-formula' ||
-    item.kind === 'ocr-table'
-  ) {
-    selectRow(item)
-    // 若当前查看的不是这条，先选中，下一帧再开全屏
-    if (activeItem.value?.id !== item.id) {
-      activeId.value = item.id
-      nextTick(() => viewerRef.value?.openFullscreen())
-    } else {
-      viewerRef.value?.openFullscreen()
-    }
+/** 从记录中提取可搜索的文本，跳过缩略图和原图的二进制内容。 */
+function content(data: HistoryItem['payload']) {
+  switch (data.kind) {
+    case 'ocr-text': return data.lines.map(line => line.text).join('\n')
+    case 'ocr-formula': return data.latex
+    case 'ocr-table': return data.markdown
+    case 'translate': return `${data.source}\n${data.target}`
   }
 }
+const records = computed(() => {
+  const needle = keyword.value.trim().toLowerCase()
+  return historyList.value.filter(row => (!filter.value || row.kind === filter.value) &&
+    (!needle || row.title.toLowerCase().includes(needle) || content(row.payload).toLowerCase().includes(needle)))
+})
+const active = computed(() => records.value.find(row => row.id === selected.value) || records.value[0])
+const data = computed(() => active.value?.payload)
+const timeFormatter = new Intl.DateTimeFormat('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
 
-// ─── 详情面板：OCR 文字明细行复制 ──────────────────────────────────
-// OcrImageViewer 通过 @copy 事件把文字上抛给父，这里用 toast 提示。
-function onViewerCopy(text: string) {
-  window.ztools.copyText(text)
-  success('已复制该行')
+/** 以当地自然日分组，跨月、跨年时仍能认出昨天。 */
+function day(ts: number) {
+  const date = new Date(ts)
+  const yesterday = new Date(today.value)
+  yesterday.setDate(yesterday.getDate() - 1)
+  if (date.toDateString() === today.value.toDateString()) return '今天'
+  if (date.toDateString() === yesterday.toDateString()) return '昨天'
+  return date.toLocaleDateString('zh-CN')
 }
 
-// ─── 详情面板：LaTeX 渲染（公式记录） ────────────────────────────────
-const latexHtml = computed(() => {
-  const item = activeOcrFormula.value
-  if (!item) return ''
-  const val = item.payload.latex
-  if (!val) return ''
-  try {
-    return katex.renderToString(val, {
-      displayMode: true,
-      throwOnError: false,
-      output: 'html'
-    })
-  } catch (e: any) {
-    return '<span class="katex-error">渲染失败：' + (e?.message || String(e)) + '</span>'
-  }
+/** 切换筛选后从首条开始，避免列表停留在旧的滚动位置。 */
+watch([keyword, filter], () => {
+  selected.value = records.value[0]?.id || ''
+  list.value?.scrollTo(0, 0)
 })
 
-function copyLatex(kind: 'raw' | 'inline' | 'display') {
-  const item = activeOcrFormula.value
-  if (!item) return
-  const latex = item.payload.latex
-  if (!latex) return
-  let text = latex
-  if (kind === 'inline') text = '$' + latex + '$'
-  else if (kind === 'display') text = '$$' + latex + '$$'
-  window.ztools.copyText(text)
-  success(
-    kind === 'raw'
-      ? '已复制 LaTeX 源码'
-      : kind === 'inline'
-        ? '已复制 $…$ 形式'
-        : '已复制 $$…$$ 形式'
-  )
+/** 方向键移动列表焦点；搜索框中按下键时从第一个匹配项开始。 */
+async function move(step: number) {
+  const index = records.value.findIndex(row => row === active.value)
+  const target = records.value[step === 0 ? 0 : Math.min(records.value.length - 1, Math.max(0, index + step))]
+  if (!target) return
+  selected.value = target.id
+  await nextTick()
+  list.value?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus()
 }
 
-// ─── 详情面板：表格渲染（表格记录） ──────────────────────────────────
-const parsedTable = computed<ParsedMarkdownTable | null>(() => {
-  const item = activeOcrTable.value
-  if (!item) return null
-  return parseMarkdownTable(item.payload.markdown)
-})
-
-/** 表格列对齐样式（来自 Markdown 分隔行的 :---: 标记，未标注用默认左对齐）。 */
-function tableAlignStyle(i: number): Record<string, string> {
-  const a = parsedTable.value?.aligns[i]
-  return a ? { textAlign: a } : {}
+/** 先挂载该记录的预览器再打开全屏，避免出现上一张图片。 */
+async function preview(item: HistoryItem) {
+  selected.value = item.id
+  await nextTick()
+  viewer.value?.openFullscreen()
 }
 
-/** 复制表格：Markdown 源码 / TSV（粘贴进 Excel 等表格软件）/ HTML。 */
-function copyTable(kind: 'markdown' | 'tsv' | 'html') {
-  const item = activeOcrTable.value
-  if (!item || !item.payload.markdown) return
-  let text = item.payload.markdown
-  if (kind === 'tsv') text = markdownTableToTsv(item.payload.markdown)
-  else if (kind === 'html') text = markdownTableToHtml(item.payload.markdown)
-  if (!text) return
-  window.ztools.copyText(text)
-  success(
-    kind === 'markdown'
-      ? '已复制 Markdown'
-      : kind === 'tsv'
-        ? '已复制 TSV，可粘贴进表格软件'
-        : '已复制 HTML'
-  )
+/** 只复制用户选定的文字或译文。 */
+function copy(value: string) {
+  if (!value) return
+  window.ztools.copyText(value)
+  success('已复制')
 }
 
-// ─── 翻译详情：语言 label 映射（本地定义，避免循环引用 Translate.vue）───
-const LANG_LABELS: Record<string, string> = {
-  auto: '自动检测',
-  'zh-CN': '中文（简体）',
-  'zh-TW': '中文（繁體）',
-  en: '英语',
-  ja: '日语',
-  ko: '韩语',
-  fr: '法语',
-  es: '西班牙语',
-  ru: '俄语',
-  de: '德语',
-  it: '意大利语',
-  th: '泰语',
-  vi: '越南语',
-  ar: '阿拉伯语'
+/** 最后一次单条删除可在 6 秒内撤销，离开历史页后释放临时副本。 */
+function remove(item: HistoryItem) {
+  discardUndo()
+  removed.value = item
+  const i = records.value.indexOf(item)
+  selected.value = (records.value[i + 1] || records.value[i - 1])?.id || ''
+  removeHistory(item.id)
+  undoTimer = setTimeout(discardUndo, 6000)
 }
 
-const PROVIDER_LABELS: Record<TranslateProviderName, string> = {
-  baidu: '百度翻译',
-  google: '谷歌翻译',
-  youdao: '有道翻译',
-  microsoft: '微软翻译',
-  'ai-translation': 'AI 翻译'
+/** 放弃待撤销项，防止清空历史后又恢复旧数据。 */
+function discardUndo() {
+  clearTimeout(undoTimer)
+  removed.value = undefined
 }
 
-function langLabel(code: string): string {
-  return LANG_LABELS[code] || code
+/** 恢复最近一条记录及其选中状态。 */
+function undo() {
+  if (!removed.value) return
+  restoreHistory(removed.value)
+  selected.value = removed.value.id
+  discardUndo()
 }
-
-// 类型守卫式读取：在模板内直接 item.payload.source 无法通过类型收窄，
-// 用此 helper 在列表 v-for 中拿到翻译记录的原文以便生成首字缩略图。
-function translateSourceOf(item: HistoryItem): string {
-  if (item.kind === 'translate') {
-    return (item as HistoryItem & { payload: { kind: 'translate'; source: string } }).payload.source
-  }
-  return ''
-}
-
-/**
- * 删除一条历史记录。
- * 阻止冒泡避免触发选中行；删除后若当前选中项被移除，由 watch 自动补选第一条。
- */
-function removeItem(id: string, e: MouseEvent) {
-  e.stopPropagation()
-  removeHistory(id)
-}
+onActivated(() => { today.value = new Date() })
+onDeactivated(discardUndo)
 </script>
 
 <template>
-  <div class="history-view">
-    <!-- 主体：左右结构 -->
-    <div class="stage">
-      <!-- 左：分类切换 + 缩略列表 -->
-      <div class="pane pane-list">
-        <!-- 顶部 OCR / 翻译 切换条 -->
-        <div
-          class="mode-switch"
-          :class="{ dark: isDark }"
-          role="tablist"
-          aria-label="历史记录分类"
-          ref="tabSwitchRef"
-        >
-          <span
-            class="mode-indicator"
-            :class="{ 'no-anim': tabNoAnim }"
-            :style="{
-              transform: `translateX(${tabIndicator.x}px)`,
-              width: tabIndicator.w ? `${tabIndicator.w}px` : '0px'
-            }"
-          ></span>
-          <button
-            type="button"
-            role="tab"
-            class="mode-btn"
-            :class="{ active: historyMode === 'ocr' }"
-            :aria-selected="historyMode === 'ocr'"
-            :ref="(el) => setTabItemRef(el, 0)"
-            @click="switchTab('ocr')"
-          >
-            OCR
-          </button>
-          <button
-            type="button"
-            role="tab"
-            class="mode-btn"
-            :class="{ active: historyMode === 'translate' }"
-            :aria-selected="historyMode === 'translate'"
-            :ref="(el) => setTabItemRef(el, 1)"
-            @click="switchTab('translate')"
-          >
-            翻译
-          </button>
-        </div>
-
-        <!-- 缩略列表 -->
-        <div class="list-scroll">
-          <div
-            v-for="item in filteredList"
-            :key="item.id"
-            class="row"
-            :class="{ active: item.id === activeId }"
-            @click="selectRow(item)"
-          >
-            <!-- 缩略图：固定大小容器，contain -->
-            <div class="thumb" @click.stop="onThumbClick(item)">
-              <img
-                v-if="
-                  item.kind === 'ocr-text' ||
-                  item.kind === 'ocr-formula' ||
-                  item.kind === 'ocr-table'
-                "
-                :src="item.thumbnail"
-                :alt="item.title"
-                class="thumb-img"
-              />
-              <div
-                v-else-if="item.kind === 'translate'"
-                class="thumb-translate"
-                :style="{
-                  background: translateAvatarColor(translateSourceOf(item))
-                }"
-              >
-                {{ translateAvatarText(translateSourceOf(item)) }}
-              </div>
-            </div>
-
-            <!-- 右侧：标题 + 时间 -->
-            <div class="row-info">
-              <div class="row-title">{{ item.title }}</div>
-              <div class="row-time">{{ formatTs(item.ts) }}</div>
-            </div>
-
-            <!-- 删除按钮：悬浮行时展示 -->
-            <button
-              type="button"
-              class="row-remove"
-              :title="'删除该记录'"
-              @click="removeItem(item.id, $event)"
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                <path d="M1 1L9 9M9 1L1 9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
-              </svg>
+  <div class="fp-work fp-sheet">
+    <div class="fp-bar">
+      <label class="search">
+        <UiIcon name="search" />
+        <input v-model="keyword" class="fp-field" type="search" aria-label="搜索历史" placeholder="搜索识别内容、原文或译文" @keydown.down.prevent="move(0)">
+      </label>
+      <UiSelect v-model="filter" label="记录类型" :options="filterOptions" align-end />
+      <span class="fp-meta">{{ records.length }} 条</span>
+    </div>
+    <div v-if="!data" class="fp-message empty" role="status">
+      <UiIcon :name="keyword || filter ? 'search' : 'history'" :size="32" />
+      <strong>{{ keyword || filter ? '没有匹配的记录' : '暂无历史记录' }}</strong>
+      <span v-if="!keyword && !filter">识别和翻译的结果会保存在这里</span>
+      <button v-if="keyword || filter" class="fp-btn secondary" @click="keyword = ''; filter = ''">清除筛选</button>
+    </div>
+    <div v-else class="split">
+      <div ref="list" class="records" @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)">
+        <template v-for="(row, index) in records" :key="row.id">
+          <div v-if="!index || groupTitles[index] !== groupTitles[index - 1]" class="day fp-meta">{{ groupTitles[index] }}</div>
+          <div class="row" :class="{ 'fp-locator': row === active }">
+            <button v-if="row.thumbnail" class="thumb" aria-label="全屏查看原图" @click="preview(row)"><img :src="row.thumbnail" loading="lazy" alt=""></button>
+            <button class="summary" :aria-current="row === active ? 'true' : undefined" @click="selected = row.id">
+              <span>{{ row.title }}</span>
+              <span class="fp-meta">{{ types[row.kind] }} · {{ timeFormatter.format(row.ts) }}</span>
             </button>
           </div>
-
-          <!-- 空态 -->
-          <div v-if="filteredList.length === 0" class="list-empty">
-            {{ historyMode === 'ocr' ? '暂无 OCR 历史记录' : '暂无翻译历史记录' }}
-          </div>
-        </div>
+        </template>
       </div>
-
-      <!-- 右：详情面板 -->
-      <div class="pane pane-detail">
-        <!-- 未选中时的空态 -->
-        <div v-if="!activeItem" class="result-empty placeholder">
-          选择左侧记录查看详情
+      <div :key="active.id" class="detail">
+        <div class="fp-bar">
+          <span class="fp-meta">{{ types[active.kind] }} · {{ new Date(active.ts).toLocaleString('zh-CN') }}</span>
+          <button class="fp-btn fp-end remove" @click="remove(active)"><UiIcon name="trash" />删除</button>
         </div>
-
-        <!-- ocr-text：仅展示识别明细列表（不展示原图，缩略图点击仍可全屏预览） -->
-        <OcrImageViewer
-          v-else-if="activeOcrText"
-          ref="viewerRef"
-          :image-src="activeOcrText.payload.imageSrc"
-          :lines="activeOcrText.payload.lines"
-          :hide-result="false"
-          :hide-image="true"
-          empty-text=""
-          class="ocr-image-viewer"
-          @copy="onViewerCopy"
-        />
-
-        <!-- ocr-formula：上下结构，KaTeX 预览 + LaTeX 源码 -->
-        <div v-else-if="activeOcrFormula" class="formula-layout" :class="{ dark: isDark }">
-          <!-- 上半：渲染预览 -->
-          <div class="result-section formula-half">
-            <div class="section-title">渲染预览</div>
-            <div class="katex-preview" v-html="latexHtml"></div>
+        <template v-if="data.kind === 'translate'">
+          <div class="translation">
+            <div class="fp-meta">{{ services[data.provider] }} · {{ languages[data.from] || data.from }} → {{ data.to === 'auto' ? '自动选择' : languages[data.to] || data.to }}</div>
+            <h3>原文 <button class="fp-btn" @click="copy(data.source)">复制</button></h3>
+            <p dir="auto">{{ data.source }}</p>
+            <h3>译文</h3><p dir="auto">{{ data.target }}</p>
           </div>
-          <!-- 下半：LaTeX 源码（只读） -->
-          <div class="result-section formula-half">
-            <div class="section-title">LaTeX 源码</div>
-            <textarea
-              class="latex-source"
-              :value="activeOcrFormula.payload.latex"
-              readonly
-              spellcheck="false"
-              autocomplete="off"
-              autocorrect="off"
-              autocapitalize="off"
-            ></textarea>
-          </div>
-          <div class="copy-actions">
-            <ZButton @click="copyLatex('raw')">复制源码</ZButton>
-            <ZButton @click="copyLatex('inline')">复制 $…$</ZButton>
-            <ZButton @click="copyLatex('display')">复制 $$…$$</ZButton>
-          </div>
-        </div>
-
-        <!-- ocr-table：表格预览 + 三种格式复制 -->
-        <div v-else-if="activeOcrTable" class="table-layout" :class="{ dark: isDark }">
-          <!-- 表格预览 -->
-          <div class="result-section table-half">
-            <div class="section-title">表格预览</div>
-            <div class="table-preview">
-              <table v-if="parsedTable" class="md-table">
-                <thead>
-                  <tr>
-                    <th
-                      v-for="(h, i) in parsedTable.headers"
-                      :key="'h' + i"
-                      :style="tableAlignStyle(i)"
-                    >
-                      {{ h }}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(r, ri) in parsedTable.rows" :key="'r' + ri">
-                    <td v-for="(c, ci) in r" :key="ci" :style="tableAlignStyle(ci)">
-                      {{ c }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-              <div v-else class="table-fallback">该记录暂无法解析为表格</div>
+          <footer class="fp-bar bottom">
+            <button class="fp-btn" @click="emit('translate', data.source)">重新翻译</button>
+            <button class="fp-btn primary fp-end" @click="copy(data.target)"><UiIcon name="copy" />复制译文</button>
+          </footer>
+        </template>
+        <template v-else>
+          <OcrImageViewer ref="viewer" class="hidden-viewer" :image-src="data.imageSrc" :lines="data.kind === 'ocr-text' ? data.lines : []" hide-image hide-result @copy="copy" />
+          <template v-if="data.kind === 'ocr-text'">
+            <div class="text-lines">
+              <button v-for="(line, i) in data.lines" :key="i" class="text-line" title="复制该行" @click="copy(line.text)">
+                <span v-if="line.right > line.left" class="fp-meta">{{ Math.round(line.rate * 100) }}%</span>{{ line.text }}
+              </button>
             </div>
-          </div>
-          <div class="copy-actions">
-            <ZButton @click="copyTable('markdown')">复制 Markdown</ZButton>
-            <ZButton @click="copyTable('tsv')">复制 TSV</ZButton>
-            <ZButton @click="copyTable('html')">复制 HTML</ZButton>
-          </div>
-        </div>
-
-        <!-- translate：上下结构，原文 + 译文 -->
-        <div v-else-if="activeTranslate" class="translate-layout">
-          <!-- 顶部小头：provider + 语言方向 -->
-          <div class="translate-meta">
-            <span class="meta-provider">{{
-              PROVIDER_LABELS[activeTranslate.payload.provider]
-            }}</span>
-            <span class="meta-lang">
-              {{ langLabel(activeTranslate.payload.from) }}
-              <span class="meta-arrow">→</span>
-              {{ langLabel(activeTranslate.payload.to) }}
-            </span>
-          </div>
-
-          <!-- 上半：原文 -->
-          <div class="result-section translate-half">
-            <div class="section-title">原文</div>
-            <div class="tr-output-text readonly">{{ activeTranslate.payload.source }}</div>
-          </div>
-
-          <!-- 下半：译文 -->
-          <div class="result-section translate-half">
-            <div class="section-title">译文</div>
-            <div class="tr-output-text readonly">{{ activeTranslate.payload.target }}</div>
-          </div>
-        </div>
+            <footer class="fp-bar bottom">
+              <button class="fp-btn" @click="emit('translate', content(data))">翻译全文</button>
+              <button class="fp-btn primary fp-end" @click="copy(content(data))"><UiIcon name="copy" />复制全部</button>
+            </footer>
+          </template>
+          <template v-else>
+            <StructuredResult :kind="data.kind === 'ocr-formula' ? 'formula' : 'table'" :model-value="content(data)" readonly />
+            <footer class="fp-bar bottom"><CopyFormatButton class="fp-end" :kind="data.kind === 'ocr-formula' ? 'formula' : 'table'" :value="content(data)" /></footer>
+          </template>
+        </template>
       </div>
     </div>
+    <div v-if="removed" class="fp-bar bottom" role="status">已删除一条记录<button class="fp-btn secondary fp-end" @click="undo">撤销</button></div>
   </div>
 </template>
 
-<style scoped lang="scss">
-.history-view {
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-  height: 100%;
-}
-
-/* ── 主体左右结构 ── */
-.stage {
-  flex: 1;
-  display: flex;
-  gap: 14px;
-  min-height: 0;
-  /* 底部留白由 SettingLayout 内容区统一预留，这里不再重复 */
-  padding: 14px 14px 0;
-}
-
-/* 左：分类切换 + 缩略列表 */
-.pane-list {
-  flex: 0 0 280px;
-  width: 280px;
-  min-width: 0;
-  max-width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-}
-
-/* 模式切换条（复用 Recognize.vue 的 .mode-switch 样式结构） */
-.mode-switch {
-  position: relative;
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  background: var(--sub-bar-bg, rgba(0, 0, 0, 0.05));
-  border-radius: 9px;
-  flex-shrink: 0;
-}
-
-.mode-indicator {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 0;
-  border-radius: 7px;
-  background: var(--sub-item-active-bg, #fff);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-  pointer-events: none;
-  z-index: 0;
-  transition:
-    transform 0.28s cubic-bezier(0.4, 0, 0.2, 1),
-    width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.mode-indicator.no-anim {
-  transition: none;
-}
-
-/* scoped 下 :global 失效，改用 .dark 类驱动暗色高亮（不刺眼） */
-.mode-switch.dark .mode-indicator {
-  background: var(--sub-item-active-bg, rgba(255, 255, 255, 0.08));
-  box-shadow: none;
-}
-
-.mode-btn {
-  flex: 1;
-  padding: 6px 14px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font-size: 12px;
-  line-height: 1.4;
-  border-radius: 7px;
-  cursor: pointer;
-  font-family: inherit;
-  position: relative;
-  z-index: 1;
-  transition: color 0.15s;
-  white-space: nowrap;
-}
-
-.mode-btn.active {
-  color: var(--primary-color, #1976d2);
-  font-weight: 600;
-}
-
-/* 列表滚动区 */
-.list-scroll {
-  flex: 1;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  /* 始终让滚动区域占据剩余高度，哪怕只有一两条 */
-  min-height: 0;
-}
-
-/* 每一行：缩略图 + 标题 + 时间 */
-.row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  transition:
-    background 0.12s,
-    border-color 0.12s;
-}
-
-.row:hover {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-}
-
-.row.active {
-  background: var(--active-bg, color-mix(in srgb, var(--primary-color, #1976d2) 8%, transparent));
-  border-color: color-mix(in srgb, var(--primary-color, #1976d2), transparent 55%);
-}
-
-/* 缩略图：固定大小容器，contain */
-.thumb {
-  flex-shrink: 0;
-  width: 64px;
-  height: 64px;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  overflow: hidden;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--hover-bg, rgba(0, 0, 0, 0.04));
-  /* 鼠标在缩略图上提示可点开全屏（OCR 记录） */
-  cursor: pointer;
-}
-
-.thumb-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-
-/* 翻译缩略图：圆形首字 + 背景色 */
-.thumb-translate {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #fff;
-  font-size: 18px;
-  font-weight: 600;
-  user-select: none;
-}
-
-.row-info {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-/* 删除按钮：默认隐藏，悬浮行时显示 */
-.row-remove {
-  flex-shrink: 0;
-  width: 20px;
-  height: 20px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-secondary, #999);
-  cursor: pointer;
-  opacity: 0;
-  transition:
-    opacity 0.15s,
-    color 0.15s,
-    background 0.15s;
-  padding: 0;
-}
-
-.row:hover .row-remove {
-  opacity: 1;
-}
-
-.row-remove:hover {
-  color: #fff;
-  background: var(--primary-color, #1976d2);
-}
-
-.row-title {
-  font-size: 13px;
-  line-height: 1.4;
-  color: var(--text-color, #333);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row-time {
-  font-size: 11px;
-  color: var(--text-secondary, #999);
-}
-
-/* 列表空态 */
-.list-empty {
-  padding: 40px 16px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--text-secondary, #999);
-}
-
-/* 右：详情面板 */
-.pane-detail {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.ocr-image-viewer ::v-deep(.empty) {
-  display: none;
-}
-.ocr-image-viewer ::v-deep(.result-tip) {
-  display: none;
-}
-.ocr-image-viewer ::v-deep(.result) {
-  border-top: none;
-  padding-top: 0;
-}
-/* 空态 */
-.result-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  color: var(--text-secondary, #999);
-  font-size: 14px;
-  text-align: center;
-}
-
-.result-empty.placeholder {
-  opacity: 0.7;
-}
-
-/* 公式详情：上下结构 */
-.formula-layout {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-}
-
-.formula-half {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.section-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--text-secondary, #666);
-  flex-shrink: 0;
-}
-
-.katex-preview {
-  flex: 1 1 0;
-  min-height: 0;
-  padding: 16px;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  overflow: auto;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-/* scoped 下 :global 失效，用 .dark 类驱动暗色渲染预览 */
-.formula-layout.dark .katex-preview {
-  background: #2a2a2a;
-  border-color: var(--border-color, #374151);
-  color: var(--text-color, #f3f4f6);
-}
-
-.katex-error {
-  color: #e53935;
-  font-size: 13px;
-}
-
-.latex-source {
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
-  box-sizing: border-box;
-  margin: 0;
-  padding: 12px;
-  background: var(--code-bg, #f5f5f5);
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
-  font-size: 13px;
-  line-height: 1.5;
-  resize: none;
-  color: var(--text-color, #333);
-  outline: none;
-}
-
-/* scoped 下 :global 失效，用 .dark 类驱动暗色 LaTeX 源码框 */
-.formula-layout.dark .latex-source {
-  background: var(--code-bg, #2a2a2a);
-  color: var(--text-color, #f3f4f6);
-  border-color: var(--border-color, #374151);
-}
-
-/* 表格详情：预览区独占撑满 */
-.table-layout {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-}
-
-.table-half {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.table-preview {
-  flex: 1 1 0;
-  min-height: 0;
-  padding: 8px;
-  background: #fff;
-  border-radius: 8px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  overflow: auto;
-}
-
-/* scoped 下 :global 失效，用 .dark 类驱动暗色表格预览 */
-.table-layout.dark .table-preview {
-  background: var(--code-bg, #2a2a2a);
-  border-color: var(--border-color, #374151);
-}
-
-.md-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-}
-
-.md-table th,
-.md-table td {
-  border: 1px solid var(--border-color, #e5e6eb);
-  padding: 6px 10px;
-  text-align: left;
-  word-break: break-all;
-}
-
-.md-table th {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.04));
-  font-weight: 600;
-}
-
-.table-layout.dark .md-table th {
-  background: var(--hover-bg, rgba(255, 255, 255, 0.06));
-}
-
-/* 源码解析不出表格结构时的占位提示 */
-.table-fallback {
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  color: var(--text-secondary, #999);
-  text-align: center;
-}
-
-.copy-actions {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-/* 翻译详情：上下结构 */
-.translate-layout {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-height: 0;
-  padding-bottom: 28px;
-}
-
-.translate-meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-.meta-provider {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text-color, #333);
-}
-
-.meta-lang {
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-}
-
-.meta-arrow {
-  margin: 0 4px;
-}
-
-.translate-half {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.tr-output-text {
-  flex: 1 1 0;
-  min-height: 0;
-  padding: 12px 14px;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 10px;
-  background: var(--card-bg, transparent);
-  overflow-y: auto;
-  font-size: 15px;
-  line-height: 1.7;
-  white-space: pre-wrap;
-  word-break: break-all;
-  user-select: text;
-  box-sizing: border-box;
-}
-
-/* 让 OcrImageViewer 内的 viewer 填满详情面板 */
-.pane-detail > :deep(.viewer) {
-  width: 100%;
-  height: 100%;
+<style scoped>
+.search { flex: 1; min-width: 124px; position: relative; display: flex; align-items: center; }
+.search svg { position: absolute; left: 10px; color: var(--fp-muted); pointer-events: none; }
+.search:focus-within svg { color: var(--fp-mark); }
+.fp-field { width: 100%; padding-inline-start: 32px; background: var(--fp-base); }
+.fp-field:focus { background: var(--fp-sheet); }
+.empty { display: grid; justify-items: center; gap: 12px; }
+.empty strong { font-weight: 500; color: var(--fp-ink); font-size: 16px; }
+.row, .text-line { transition: background-color var(--fp-ease); }
+.records .row:active, .text-line:active { background: var(--fp-down); }
+.fp-bar { gap: 8px; }
+.fp-bar .fp-select { width: 108px; }
+.split { flex: 1; min-height: 220px; display: grid; grid-template-columns: clamp(176px, 34%, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.records { overflow: auto; padding: 0 8px 12px; border-right: 1px solid var(--fp-line); background: var(--fp-base); }
+.day { padding: 12px 8px 4px; }
+.row { display: flex; border-radius: 8px; margin-bottom: 4px; }
+.row:not(.fp-locator):hover, .text-line:hover { background: var(--fp-hover); }
+.row.fp-locator { transition-duration: 0s; }
+.fp-locator .summary .fp-meta { color: var(--fp-mark); }
+.text-line .fp-meta { min-width: 36px; text-align: right; }
+.empty svg { color: var(--fp-mark); }
+.detail > :is(.translation, .text-lines) { animation: fp-reveal var(--fp-ease); }
+.thumb, .summary, .text-line { border: 0; text-align: left; background: transparent; color: var(--fp-ink); border-radius: 8px; padding: 8px; font: inherit; }
+.thumb { padding-right: 0; }
+.thumb img { display: block; width: 36px; height: 36px; object-fit: cover; border-radius: 4px; }
+.summary { flex: 1; min-width: 0; }
+.summary span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.detail { display: flex; flex-direction: column; min-width: 0; overflow: auto; }
+.fp-btn.remove:enabled:hover { color: var(--fp-error); background: color-mix(in srgb, var(--fp-error) 10%, transparent); }
+.hidden-viewer { height: 0; overflow: hidden; }
+.text-lines, .translation { overflow: auto; flex: 1; padding: 12px; user-select: text; }
+.text-line { display: flex; width: 100%; gap: 8px; overflow-wrap: anywhere; }
+h3 { display: flex; align-items: center; justify-content: space-between; margin: 12px 0 4px; font-size: 13px; font-weight: 500; color: var(--fp-sub); }
+p { margin: 0 0 16px; font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 500px) {
+  .split { grid-template-columns: 1fr; grid-template-rows: minmax(0, 36%) minmax(0, 1fr); min-height: 380px; }
+  .records { border: 0; border-bottom: 1px solid var(--fp-line); }
 }
 </style>

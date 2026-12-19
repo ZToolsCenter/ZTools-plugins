@@ -1,65 +1,17 @@
 <script setup lang="ts">
-/**
- * 翻译/OCR 服务商 logo（传统厂商来自官网 favicon 本地图片，无外链）。
- * AI 系列无独立图标，使用内联 SVG dataURI 作为占位（紫底白字 AI）。
- */
-import baiduLogo from '../assets/baidu.png'
-import googleLogo from '../assets/google.png'
-import youdaoLogo from '../assets/youdao.png'
-import microsoftLogo from '../assets/microsoft.png'
+import baidu from '../assets/baidu.png'
+import google from '../assets/google.png'
+import youdao from '../assets/youdao.png'
+import microsoft from '../assets/microsoft.png'
 
-defineProps<{
-  /** 服务商 key */
-  name:
-    | 'baidu'
-    | 'google'
-    | 'youdao'
-    | 'microsoft'
-    | 'ai-translation'
-    | 'ai-ocr'
-    | 'image-host'
-}>()
-
-// AI provider 的占位图标：紫色圆角方块 + 白色 "AI" 字样。
-const aiLogo =
-  'data:image/svg+xml,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">' +
-      '<rect width="48" height="48" rx="10" fill="#6c5ce7"/>' +
-      '<text x="24" y="32" font-family="Arial,sans-serif" font-size="20" font-weight="bold" fill="#fff" text-anchor="middle">AI</text>' +
-      '</svg>'
-  )
-
-// 图床占位图标：紫底白"图"字（与 AI 系列同结构，便于视觉区分）。
-const imageHostLogo =
-  'data:image/svg+xml,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">' +
-      '<rect width="48" height="48" rx="10" fill="#6c5ce7"/>' +
-      '<text x="24" y="32" font-family="Arial,sans-serif" font-size="20" font-weight="bold" fill="#fff" text-anchor="middle">图</text>' +
-      '</svg>'
-  )
-
-const logos = {
-  baidu: baiduLogo,
-  google: googleLogo,
-  youdao: youdaoLogo,
-  microsoft: microsoftLogo,
-  'ai-translation': aiLogo,
-  'ai-ocr': aiLogo,
-  'image-host': imageHostLogo
-}
+defineProps<{ name: TranslateProviderName | 'ai-ocr' | 'image-host' }>()
+const logos: Partial<Record<TranslateProviderName | 'ai-ocr' | 'image-host', string>> = { baidu, google, youdao, microsoft }
 </script>
 
 <template>
-  <img class="provider-logo" :src="logos[name]" :alt="name" draggable="false" />
+  <img v-if="logos[name]" :src="logos[name]" width="24" height="24" alt="" draggable="false">
+  <svg v-else width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+    <path v-if="name === 'image-host'" d="M7 18H6a4 4 0 1 1 0-8 6 6 0 0 1 12-1 5 5 0 0 1 0 10h-1m-5 2V10m-4 4 4-4 4 4" />
+    <path v-else d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3" />
+  </svg>
 </template>
-
-<style scoped>
-.provider-logo {
-  width: 24px;
-  height: 24px;
-  display: block;
-  object-fit: contain;
-}
-</style>
