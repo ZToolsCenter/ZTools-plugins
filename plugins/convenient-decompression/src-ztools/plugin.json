@@ -1,0 +1,86 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "convenient-decompression",
+  "title": "便捷解压缩",
+  "description": "内置 7-Zip 引擎的解压 / 压缩工具：支持 zip、rar、7z、tar、gz 等格式，带密码、进度与取消",
+  "author": "星竹",
+  "version": "1.0.0",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "decompress",
+      "explain": "解压压缩包并支持密码、覆盖策略、进度与取消",
+      "icon": "logo.png",
+      "cmds": [
+        "解压",
+        "解压缩",
+        "decompress",
+        {
+          "type": "files",
+          "fileType": "file",
+          "minLength": 1,
+          "maxLength": 1,
+          "extensions": [
+            "zip",
+            "rar",
+            "7z",
+            "tar",
+            "gz",
+            "tgz",
+            "bz2",
+            "tbz2",
+            "tbz",
+            "xz",
+            "txz",
+            "zst",
+            "zstd",
+            "cab",
+            "iso",
+            "jar",
+            "war",
+            "apk",
+            "lzma",
+            "zipx",
+            "001",
+            "r00"
+          ],
+          "label": "解压"
+        }
+      ]
+    },
+    {
+      "code": "compress",
+      "explain": "把文件或文件夹压缩成 zip / 7z / tar / tar.gz / gz",
+      "icon": "logo.png",
+      "cmds": [
+        "压缩",
+        "压缩文件",
+        "compress",
+        {
+          "type": "files",
+          "fileType": "file",
+          "minLength": 1,
+          "maxLength": 20,
+          "label": "压缩为压缩包"
+        },
+        {
+          "type": "files",
+          "fileType": "directory",
+          "minLength": 1,
+          "maxLength": 20,
+          "label": "压缩文件夹"
+        }
+      ]
+    }
+  ],
+  "platform": [
+    "darwin",
+    "win32",
+    "linux"
+  ]
+}
