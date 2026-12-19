@@ -253,7 +253,7 @@ function createHarness(overrides = {}) {
     hasScope(scope) { return scopes.has(scope) },
   })
   const runtime = createSuiteRuntime({
-    hostWindow,
+    hostWindow, runtimeRequire: overrides.runtimeRequire,
     page: Object.freeze({ kind: 'module', featureCode: overrides.featureCode || 'system-cleaner' }),
     agentAccess,
     now: () => current,
@@ -616,12 +616,12 @@ test('a consumed action with a possible side effect keeps a sticky failed idempo
 })
 
 test('new extended MCP tools (hardware metrics, archive inspection, plugin audit) execute safely', async () => {
-  const harness = createHarness({})
+  const harness = createHarness({ runtimeRequire: () => ({ getDetailedHardwareMetrics: async () => ({ cpu: { cores: 2 } }) }) })
   // 1. get_hardware_metrics
   const hw = await harness.runtime.get_hardware_metrics({})
   assert.equal(typeof hw.timestamp, 'string')
   assert.equal(typeof hw.metrics, 'object')
-  assert.ok(hw.metrics.cpu)
+  assert.deepEqual(hw.metrics.cpu, { cores: 2 })
 
   // 2. inspect_archive_safety invalid arguments
   await assert.rejects(harness.runtime.inspect_archive_safety({}), expectCode('INVALID_ARGUMENT'))

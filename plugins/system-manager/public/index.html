@@ -11,6 +11,7 @@
     <title>系统管家</title>
     <link rel="icon" href="./logo.svg" />
     <link rel="stylesheet" href="./dashboard/styles.css" />
+    <script src="./dashboard/quick-actions.js" defer></script>
     <script src="./dashboard/app.js" defer></script>
   </head>
   <body>
@@ -49,7 +50,7 @@
           <div>
             <div class="toolkit-brand-row">
               <span class="badge-pill">工况与调优控制台</span>
-              <span class="status-live-indicator"><span class="pulse-dot"></span> 实时数据机在线</span>
+              <span class="status-live-indicator"><span class="pulse-dot"></span> 本机工况</span>
             </div>
             <h2 id="quick-toolkit-title">系统极速调优与工况看板</h2>
           </div>
@@ -67,10 +68,10 @@
           </div>
           <div class="hud-item" id="hud-net-tile">
             <div class="hud-info">
-              <span class="hud-label">网络往返 (RTT)</span>
+              <span class="hud-label">请求耗时</span>
               <strong class="hud-value" id="hud-net-val">-- ms</strong>
             </div>
-            <span class="hud-badge hud-badge-good" id="hud-net-badge">在线</span>
+            <span class="hud-badge" id="hud-net-badge">未测</span>
           </div>
           <div class="hud-item" id="hud-battery-tile">
             <div class="hud-info">
@@ -152,11 +153,11 @@
                     <path class="hw-curve-area hw-area-user" id="hw-cpu-area-user" fill="url(#area-grad-user)" d="M0,130 L240,130 Z" />
                     <path class="hw-curve-area hw-area-sys" id="hw-cpu-area-sys" fill="url(#area-grad-sys)" d="M0,130 L240,130 Z" />
                     <!-- 动态绘制折线 -->
-                    <path class="hw-curve-line hw-curve-user" id="hw-cpu-path-user" d="M0,90 Q120,40 240,75" />
-                    <path class="hw-curve-line hw-curve-sys" id="hw-cpu-path-sys" d="M0,110 Q120,95 240,105" />
+                    <path class="hw-curve-line hw-curve-user" id="hw-cpu-path-user" d="" />
+                    <path class="hw-curve-line hw-curve-sys" id="hw-cpu-path-sys" d="" />
                     <!-- 最新数据端点高亮菱形标记 -->
-                    <polygon class="hw-curve-diamond dot-user" id="hw-cpu-point-user" points="240,71 244,75 240,79 236,75" />
-                    <polygon class="hw-curve-diamond dot-sys" id="hw-cpu-point-sys" points="240,101 244,105 240,109 236,105" />
+                    <polygon class="hw-curve-diamond dot-user" id="hw-cpu-point-user" points="" />
+                    <polygon class="hw-curve-diamond dot-sys" id="hw-cpu-point-sys" points="" />
                   </svg>
                 </div>
                 <div class="hw-stat-bars-col">
@@ -198,7 +199,7 @@
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">🌡️</span> 温度</div>
                     <strong class="hw-subcard-val text-red" id="hw-cpu-temp">--℃</strong>
                   </div>
-                  <p class="hw-subcard-tip" id="hw-cpu-temp-desc">硬件平稳运行。良好的散热能保证芯片高频寿命。</p>
+                  <p class="hw-subcard-tip" id="hw-cpu-temp-desc">等待温度传感器读数。</p>
                 </div>
               </div>
 
@@ -219,8 +220,8 @@
               <div class="hw-monitor-card-head">
                 <h4 class="hw-monitor-chip-title" id="hw-mem-chip-title">系统内存</h4>
                 <div class="hw-monitor-badges-group">
-                  <span class="hw-monitor-badge badge-unified">Unified</span>
-                  <span class="hw-monitor-badge badge-swap" id="hw-mem-badge-swap">交换 0 GB</span>
+                  <span class="hw-monitor-badge badge-unified" id="hw-mem-badge-unified">内存</span>
+                  <span class="hw-monitor-badge badge-swap" id="hw-mem-badge-swap">交换 —</span>
                 </div>
               </div>
 
@@ -236,7 +237,7 @@
                   </svg>
                   <div class="hw-donut-center-info">
                     <strong class="hw-donut-large-val" id="hw-mem-free-gb">-- GB</strong>
-                    <span class="hw-donut-sub-label" id="hw-mem-total-sub">可用空间 (总共 32 GB)</span>
+                    <span class="hw-donut-sub-label" id="hw-mem-total-sub">可用空间</span>
                   </div>
                 </div>
                 <div class="hw-donut-legend">
@@ -271,14 +272,14 @@
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">⚡</span> 压力</div>
                     <strong class="hw-subcard-val text-amber" id="hw-mem-pressure">--%</strong>
                   </div>
-                  <p class="hw-subcard-tip">考虑退出一些不重要的应用，释放 Mac 内存压力。</p>
+                  <p class="hw-subcard-tip">考虑退出一些不重要的应用，释放内存压力。</p>
                 </div>
                 <div class="hw-subcard">
                   <div class="hw-subcard-head">
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">💾</span> 交换文件</div>
                     <strong class="hw-subcard-val text-white" id="hw-mem-swap">-- GB</strong>
                   </div>
-                  <p class="hw-subcard-tip">驱动器上的空间可以帮助您优化 Mac 的内存性能。</p>
+                  <p class="hw-subcard-tip">交换文件借用驱动器空间，缓解物理内存不足。</p>
                 </div>
               </div>
 
@@ -297,8 +298,8 @@
             <!-- 卡片 3: 显卡与显存图形引擎卡片 -->
             <div class="hw-monitor-card hw-card-gpu" id="hw-card-gpu">
               <div class="hw-monitor-card-head">
-                <h4 class="hw-monitor-chip-title" id="hw-gpu-title">显存与图形引擎</h4>
-                <div class="hw-monitor-badge" id="hw-gpu-badge">Metal 4</div>
+                <h4 class="hw-monitor-chip-title" id="hw-gpu-title">图形处理器</h4>
+                <div class="hw-monitor-badge" id="hw-gpu-badge">GPU</div>
               </div>
 
               <!-- 显存分配甜甜圈环形图 -->
@@ -310,7 +311,7 @@
                   </svg>
                   <div class="hw-donut-center-info">
                     <strong class="hw-donut-large-val text-emerald" id="hw-gpu-free-gb">-- GB</strong>
-                    <span class="hw-donut-sub-label" id="hw-gpu-total-sub">共享显存池余量</span>
+                    <span class="hw-donut-sub-label" id="hw-gpu-total-sub">显存余量</span>
                   </div>
                 </div>
                 <div class="hw-donut-legend">
@@ -324,8 +325,8 @@
                   <div class="hw-legend-item">
                     <span class="hw-legend-dot dot-purple"></span>
                     <div class="hw-legend-data">
-                      <span class="hw-legend-title">Metal 架构</span>
-                      <strong id="hw-gpu-val-metal">Metal 4 硬件加速</strong>
+                      <span class="hw-legend-title">图形架构</span>
+                      <strong id="hw-gpu-val-metal">—</strong>
                     </div>
                   </div>
                   <div class="hw-legend-item">
@@ -345,14 +346,14 @@
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">🎮</span> 图形负荷</div>
                     <strong class="hw-subcard-val text-emerald" id="hw-gpu-util">--%</strong>
                   </div>
-                  <p class="hw-subcard-tip">Metal 硬件加速处于最佳工况，视网膜渲染帧率稳定。</p>
+                  <p class="hw-subcard-tip">反映图形引擎当前的渲染负载与工况。</p>
                 </div>
                 <div class="hw-subcard">
                   <div class="hw-subcard-head">
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">⚙️</span> 图形引擎</div>
-                    <strong class="hw-subcard-val text-white" id="hw-gpu-family">Metal 4</strong>
+                    <strong class="hw-subcard-val text-white" id="hw-gpu-family">—</strong>
                   </div>
-                  <p class="hw-subcard-tip">统一内存架构零拷贝共享显存，延迟极低按需供给。</p>
+                  <p class="hw-subcard-tip">显示当前显卡的图形加速引擎家族。</p>
                 </div>
               </div>
 
@@ -368,11 +369,11 @@
               </div>
             </div>
 
-            <!-- 卡片 4: 硬盘空间卡片 (Macintosh HD) -->
+            <!-- 卡片 4: 硬盘空间卡片 -->
             <div class="hw-monitor-card hw-card-disk" id="hw-card-disk">
               <div class="hw-monitor-card-head">
-                <h4 class="hw-monitor-chip-title" id="hw-disk-title">Macintosh HD</h4>
-                <div class="hw-monitor-badge">APFS</div>
+                <h4 class="hw-monitor-chip-title" id="hw-disk-title">本地磁盘</h4>
+                <div class="hw-monitor-badge" id="hw-disk-fs">—</div>
               </div>
 
               <!-- 甜甜圈图与右侧分类统计 -->
@@ -389,75 +390,75 @@
                     <circle class="hw-donut-seg" id="hw-disk-seg-other" cx="50" cy="50" r="38" stroke="#94a3b8" />
                   </svg>
                   <div class="hw-donut-center">
-                    <strong class="hw-donut-big-val" id="hw-disk-avail">417.99 GB</strong>
+                    <strong class="hw-donut-big-val" id="hw-disk-avail">-- GB</strong>
                     <span class="hw-donut-avail-label">可用空间</span>
-                    <span class="hw-donut-total-label" id="hw-disk-total">(总共 994.61 GB)</span>
+                    <span class="hw-donut-total-label" id="hw-disk-total"></span>
                   </div>
                 </div>
 
                 <!-- 右侧分类清单列表 -->
-                <div class="hw-disk-legend-list">
+                <div class="hw-disk-legend-list" title="分类只统计常用目录的顶层文件，其余已用空间计入其他">
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#f43f5e"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">应用程序</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-apps">60.83 GB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-apps">—</div>
                     </div>
                   </div>
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#818cf8"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">文稿</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-docs">21.56 GB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-docs">—</div>
                     </div>
                   </div>
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#fbbf24"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">图片</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-pics">13.85 GB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-pics">—</div>
                     </div>
                   </div>
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#2dd4bf"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">影片</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-video">3.86 GB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-video">—</div>
                     </div>
                   </div>
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#c084fc"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">音频</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-audio">75.9 MB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-audio">—</div>
                     </div>
                   </div>
                   <div class="hw-disk-legend-row">
                     <div class="hw-legend-dot" style="background:#94a3b8"></div>
                     <div class="hw-disk-legend-info">
                       <div class="hw-disk-item-label">其他</div>
-                      <div class="hw-disk-item-val" id="hw-disk-val-other">568.85 GB</div>
+                      <div class="hw-disk-item-val" id="hw-disk-val-other">—</div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- 双状态微卡片 (运行状况 99% + 理想温度 37℃) -->
+              <!-- 双状态微卡片 (运行状况 + 温度，采不到显示 —) -->
               <div class="hw-subcards-row">
                 <div class="hw-subcard">
                   <div class="hw-subcard-head">
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">🤍</span> 运行状况</div>
-                    <strong class="hw-subcard-val text-white" id="hw-disk-health-val">99%</strong>
+                    <strong class="hw-subcard-val text-white" id="hw-disk-health-val">—</strong>
                   </div>
-                  <p class="hw-subcard-tip" id="hw-disk-health-desc">此驱动器状态良好，不过已经开始逐渐老化。</p>
+                  <p class="hw-subcard-tip" id="hw-disk-health-desc">需要管理员权限或专用探针才能读取 SMART 健康度。</p>
                 </div>
 
                 <div class="hw-subcard">
                   <div class="hw-subcard-head">
                     <div class="hw-subcard-title"><span class="hw-subcard-icon">🌡️</span> 温度</div>
-                    <strong class="hw-subcard-val text-white" id="hw-disk-temp-val">37℃</strong>
+                    <strong class="hw-subcard-val text-white" id="hw-disk-temp-val">—</strong>
                   </div>
-                  <p class="hw-subcard-tip" id="hw-disk-temp-desc">当前温度在理想工作温度范围内。</p>
+                  <p class="hw-subcard-tip" id="hw-disk-temp-desc">该盘未暴露温度传感器读数。</p>
                 </div>
               </div>
 
@@ -490,7 +491,7 @@
         </div>
 
         <div class="tab-content-wrapper">
-          <!-- 1. 一键极速优化 -->
+          <!-- 1. 内存回收 -->
           <div class="tab-pane active" id="pane-boost">
             <div class="compact-tool-grid single-col">
               <div class="tool-card tool-card-glow" id="tool-card-boost">
@@ -499,8 +500,8 @@
                     <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                   </div>
                   <div class="tool-meta">
-                    <span class="tool-title">一键极速优化</span>
-                    <span class="tool-tag">RAM 工作集 / 惰性进程</span>
+                    <span class="tool-title">内存回收</span>
+                    <span class="tool-tag">可用内存变化</span>
                   </div>
                 </div>
                 
@@ -514,12 +515,12 @@
                   </div>
                 </div>
 
-                <p class="tool-desc">深度压缩工作集缓存，回收未释放堆内存并休眠后台无响应应用。</p>
+                <p class="tool-desc">支持时尝试回收内存缓存。可用内存也会随应用活动变化。</p>
                 
                 <div class="tool-actions">
                   <button class="action-btn action-btn-boost" id="btn-quick-boost">
                     <span class="btn-icon">⚡</span>
-                    <span class="btn-text">立即一键深度加速</span>
+                    <span class="btn-text">尝试回收内存</span>
                   </button>
                 </div>
                 <div class="tool-result-box boost-result-box" id="boost-result" hidden></div>
@@ -537,7 +538,7 @@
                   </div>
                   <div class="tool-meta">
                     <span class="tool-title">网络测速仪表盘</span>
-                    <span class="tool-tag">双向带宽 / 延迟波动 / 丢包率</span>
+                    <span class="tool-tag">下载带宽与节点响应时间</span>
                   </div>
                 </div>
 
@@ -550,7 +551,7 @@
                       </svg>
                       <div class="gauge-pointer" id="gauge-pointer"></div>
                       <div class="gauge-center-val">
-                        <span class="speed-main-num" id="speed-live-num">0.0</span>
+                        <span class="speed-main-num" id="speed-live-num">—</span>
                         <span class="speed-unit">Mbps</span>
                       </div>
                     </div>
@@ -573,11 +574,11 @@
                       <div class="metric-number-row"><strong id="val-upload">--</strong> <small>Mbps</small></div>
                     </div>
                     <div class="metric-box">
-                      <span class="metric-label">网络往返 (RTT)</span>
+                      <span class="metric-label">请求耗时</span>
                       <div class="metric-number-row"><strong id="val-latency">--</strong> <small>ms</small></div>
                     </div>
                     <div class="metric-box">
-                      <span class="metric-label">网络抖动 (Jitter)</span>
+                      <span class="metric-label">节点耗时波动</span>
                       <div class="metric-number-row"><strong id="val-jitter">--</strong> <small>ms</small></div>
                     </div>
                   </div>
@@ -586,7 +587,7 @@
                 <div class="tool-actions">
                   <button class="action-btn action-btn-primary" id="btn-run-speedtest">
                     <span class="spin-indicator" id="speedtest-spinner" hidden></span>
-                    <span id="speedtest-btn-text">开始全面测速</span>
+                    <span id="speedtest-btn-text">开始测速</span>
                   </button>
                 </div>
                 <div class="tool-result-box" id="speedtest-result" hidden></div>
@@ -664,18 +665,13 @@
                     <svg viewBox="0 0 24 24" width="22" height="22" stroke="currentColor" stroke-width="2" fill="none"><circle cx="12" cy="12" r="10"/><path d="M14.31 8l5.74 9.94M9.69 8h11.48M7.38 12l5.74-9.94M9.69 16L3.95 6.06M14.31 16H2.83M16.62 12l-5.74 9.94"/></svg>
                   </div>
                   <div class="tool-meta">
-                    <span class="tool-title">网络急救修复</span>
-                    <span class="tool-tag">DNS / Socket / 路由</span>
+                    <span class="tool-title">刷新 DNS 缓存</span>
+                    <span class="tool-tag">本机 DNS</span>
                   </div>
                 </div>
-                <p class="tool-desc">智能修复网络解析异常、清除污染缓存及重置本地套接字。</p>
-                <div class="repair-options modern-checks">
-                  <label class="modern-checkbox"><input type="checkbox" id="opt-flush-dns" checked /> <span class="chk-box"></span> <span>刷新 DNS 缓存与 mDNS</span></label>
-                  <label class="modern-checkbox"><input type="checkbox" id="opt-clean-cache" checked /> <span class="chk-box"></span> <span>重置 Socket 与协议栈</span></label>
-                  <label class="modern-checkbox"><input type="checkbox" id="opt-reset-dns" /> <span class="chk-box"></span> <span>推荐极速公共 DNS</span></label>
-                </div>
+                <p class="tool-desc">刷新本地 DNS 解析缓存，保留当前网络连接和 DNS 设置。</p>
                 <div class="tool-actions">
-                  <button class="action-btn action-btn-secondary" id="btn-run-network-repair">执行网络修复</button>
+                  <button class="action-btn action-btn-secondary" id="btn-run-network-repair">刷新 DNS 缓存</button>
                 </div>
                 <div class="tool-result-box" id="network-repair-result" hidden></div>
               </div>
