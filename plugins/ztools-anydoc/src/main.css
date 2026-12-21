@@ -1,0 +1,30 @@
+/* 页面背景保持透明，由 ZTools 宿主提供默认背景色；深浅色由 index.css 的配色变量跟随系统切换 */
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+#root {
+  background: transparent;
+}
+
+button {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  transition: opacity 0.2s, background-color 0.15s, border-color 0.15s, color 0.15s;
+  font: inherit;
+  color: inherit;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+textarea {
+  display: block;
+  margin: 0;
+}
