@@ -1,0 +1,7 @@
+{
+  "name":"snowair-lite",
+  "version":"1.0.1",
+  "private":true,
+  "license":"(MIT OR Apache-2.0)",
+  "scripts":{"build":"node build.js","test":"node --test test.js"}
+}
