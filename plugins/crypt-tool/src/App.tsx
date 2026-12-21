@@ -11,6 +11,7 @@ export default function App() {
     return firstId ? { kind: 'algorithm', id: firstId } : { kind: 'settings' }
   })
   const [searchText, setSearchText] = useState('')
+  const [hostInputTick, setHostInputTick] = useState(0)
 
   useZtoolsTheme()
 
@@ -34,7 +35,7 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    window.ztools.onPluginEnter((action) => {
+    window.ztools?.onPluginEnter?.((action) => {
       const code = action.code
       if (code && code.startsWith('alg:')) {
         setView({ kind: 'algorithm', id: code.slice(4) })
@@ -47,16 +48,18 @@ export default function App() {
   }, [syncSearch])
 
   useEffect(() => {
-    const ok = window.ztools.setSubInput(
+    const ok = window.ztools?.setSubInput?.(
       ({ text }) => {
-        setSearchText(text.trim())
+        const next = text.trim()
+        setSearchText(next)
+        if (next) setHostInputTick((tick) => tick + 1)
       },
       '搜索算法名称...',
       false
     )
     if (!ok) return
     return () => {
-      window.ztools.removeSubInput()
+      window.ztools?.removeSubInput?.()
     }
   }, [])
 
@@ -78,6 +81,7 @@ export default function App() {
         onViewChange={setView}
         onSettingsChange={onSettingsChange}
         searchText={searchText}
+        hostInputTick={hostInputTick}
         onSearchChange={syncSearch}
         onSearchClear={() => syncSearch('')}
       />

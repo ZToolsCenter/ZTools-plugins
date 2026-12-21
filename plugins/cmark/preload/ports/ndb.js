@@ -626,12 +626,24 @@ module.exports = function installNDB(win, externalCfg) {
   }
 
   // ---------------- 笔记附加状态（只读等，不进正文，避免污染 md） ----------------
-  // 存成 .cmark/locked.txt：一行一个已锁定笔记 id 的哈希，文件为空/没有该行就是未锁定。
+  // 存成 .cmark/locked：一行一个已锁定笔记 id 的哈希，文件为空/没有该行就是未锁定。
   // 这里只回答"这个 id 是否锁定"，读取时按 id 现算哈希比对即可，
   // 不需要保留可读路径，也不怕文件名里出现特殊字符。
-  const LOCKEDTXT = path.join(REPO_META, 'locked.txt')
+  //
+  // 文件名不带后缀：.cmark/ 本身就是插件自己的元数据目录，.txt/.json 只是噪音。
+  // 老版本用的 locked.txt / near.txt / order.txt / onboard.json，
+  // 首次读取时自动改名成新名字，已有数据不丢。
+  function metaFile (dir, base, legacyName) {
+    const next = path.join(dir, base)
+    const old = path.join(dir, legacyName)
+    try {
+      if (!fs.existsSync(next) && fs.existsSync(old)) fs.renameSync(old, next)
+    } catch (e) {}
+    return next
+  }
+  const LOCKEDTXT = metaFile(REPO_META, 'locked', 'locked.txt')
   // 设为全局搜索（ZTools feature）的笔记也记在这里，同样只存哈希
-  const NEARTXT = path.join(REPO_META, 'near.txt')
+  const NEARTXT = metaFile(REPO_META, 'near', 'near.txt')
   const idHash = function (id) {
     return crypto.createHash('md5').update('cmark-lock:' + String(id)).digest('hex').slice(0, 12)
   }
@@ -677,7 +689,7 @@ module.exports = function installNDB(win, externalCfg) {
 
   // ---------------- 上手引导状态 ----------------
   // 单独一个文件，不塞进 ui.json（那个结构被 bundle 依赖，字段缺失会让初始化中断）
-  const ONBOARDJSON = path.join(META, 'onboard.json')
+  const ONBOARDJSON = metaFile(META, 'onboard', 'onboard.json')
   function onboardGet () {
     try { return JSON.parse(fs.readFileSync(ONBOARDJSON, 'utf8')) || {} } catch (e) { return {} }
   }
@@ -687,9 +699,9 @@ module.exports = function installNDB(win, externalCfg) {
   }
 
   // ---------------- 目录树排序（拖拽结果持久化） ----------------
-  // 磁盘只决定"有哪些节点"，人工拖拽决定的"顺序"记在 .cmark/order.txt，
+  // 磁盘只决定"有哪些节点"，人工拖拽决定的"顺序"记在 .cmark/order，
   // 每次扫描按它重排，于是重开插件顺序不变。新出现的节点不在表里，排到末尾。
-  // 顺序存成纯文本 .cmark/order.txt，一行一项，段头写目录：
+  // 顺序存成纯文本 .cmark/order，一行一项，段头写目录：
   //
   //   # 根目录
   //   IWAN
@@ -702,7 +714,7 @@ module.exports = function installNDB(win, externalCfg) {
   // 行 = 条目的 id（笔记 note/…、目录裸名），和内存里排序用的键完全一致，
   // 读写两端都不做转换。段头仍保留：每个目录各有自己的内部顺序，必须分组。
   // 排序的改动没人会去读 diff，所以这里优先"少转换、少出错"，不追求可读性。
-  const ORDERTXT = path.join(REPO_META, 'order.txt')
+  const ORDERTXT = metaFile(REPO_META, 'order', 'order.txt')
   function readTreeOrder () {
     const out = {}
     try {
@@ -1231,7 +1243,7 @@ module.exports = function installNDB(win, externalCfg) {
         }
         if (!prefix || key.startsWith(prefix)) out.push(doc)
       }
-            // 根级顺序按用户拖拽记录（order.txt 的根段）重排
+            // 根级顺序按用户拖拽记录（order 的根段）重排
       if (out.length && (!prefix || prefix === 'folder/')) {
         const seq = new Map()
         ;(TREE_ORDER[''] || []).forEach((x, idx) => seq.set('folder/' + String(x).replace(/^folder\//, ''), idx))

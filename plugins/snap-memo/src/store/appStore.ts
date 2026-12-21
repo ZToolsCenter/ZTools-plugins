@@ -3,7 +3,7 @@
  * 组件只读状态、只调动作；持久化经 repository，平台能力经 platform。
  * 删除即物理删除（删除前自动快照 + 5 秒撤销 Toast），无回收站。
  */
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { platform, type ImageViewOutcome, type PasteOutcome } from '../platform'
 import { createRepository, type Repository } from './repository'
 import {
@@ -14,7 +14,7 @@ import {
 } from '../core/search'
 import { resolveSegments, parsePlaceholders, resolveTemplate, hasInputPlaceholder, type InputPrompt, type Segment } from '../core/placeholders'
 import { newGroupId, newMemoId } from '../core/id'
-import { quickModifierKeyLabel } from '../core/quickKeys'
+import { quickKeySequence, quickModifierKeyLabel } from '../core/quickKeys'
 import { TOUR_STEPS } from '../core/tour'
 import { buildSeedData } from '../core/seed'
 import {
@@ -69,7 +69,7 @@ import {
   type RichNode
 } from '../core/richContent'
 import { bytesToBlobUrl, generateThumb, THUMB_LARGE_MAX, THUMB_SMALL_MAX } from '../core/thumbnail'
-import { t } from '../i18n/zh-CN'
+import { setLocale, t } from '../i18n'
 
 export type ViewName = 'list' | 'editor' | 'settings' | 'data'
 
@@ -94,6 +94,12 @@ export interface EditorForm {
   tagsText: string
   keyword: string
   pinned: boolean
+}
+
+/** 可恢复草稿的持久化形态；images 是槽 ID 到图片资产元数据的旧版可选扩展。 */
+interface PersistedEditorDraft extends EditorForm {
+  savedAt: number
+  images?: Record<string, MemoImage>
 }
 
 /** 编辑器顶栏字段弹窗的目标字段（一次只开一个）。 */
@@ -204,7 +210,7 @@ const IMAGE_MIGRATE_DELAY_MS = 200
 
 let toastSeq = 1
 
-/** 构建全局唯一 store 实例（main.ts 初始化一次）。 */
+/** 构建应用唯一的 store，并让词典跟随加载、导入或手动更新的语言设置。 */
 export function createAppStore(repo: Repository = createRepository(platform)) {
   const state = reactive({
     ready: false,
@@ -219,6 +225,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     /** 最近一次选区移动的方向（1 向下 / -1 向上 / 0 非键盘）：列表据此决定滚动对齐方式。 */
     selectionMoveDir: 0 as 0 | 1 | -1,
     editor: null as EditorForm | null,
+    /** 上次会话留下的未保存草稿是否显示为顶部常驻提示。 */
+    draftNoticeVisible: false,
     /**
      * 编辑器字段弹窗（顶栏分组/标签/触发词徽片点开的设置弹窗）：
      * 状态进 store 供全局键盘路由感知——弹窗开着时 Esc 只关弹窗，不关编辑器。
@@ -237,6 +245,16 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     editorLocked: false,
     /** 分组管理弹窗（列表视图上的浮层）：全局键盘路由需感知，Esc 先关弹窗而不是退出插件 */
     showGroupManager: false,
+    /**
+     * 字号滑杆拖动预览中（设置页 → 列表实时预览）：置位时 switchView 不清列表状态、
+     * 视图过渡压到最短；松开滑杆由设置页调回 endFontPreview 精确返回设置页。
+     */
+    fontPreviewing: false,
+    /**
+     * 字号预览的「滑块起点」：按下滑杆时记录的当前值胶囊屏幕坐标（viewport px），
+     * App.vue 据此把胶囊从滑杆位置飞到预览层顶部正中心（anime.js）；null 表示无动画起点。
+     */
+    fontPreviewOrigin: null as { x: number; y: number } | null,
     /** 顶栏「更多」下拉菜单（帮助/数据/设置/管理分组收纳于此）：Esc 优先关菜单 */
     showToolbarMenu: false,
     /** 条目右键菜单（屏幕坐标定位；null 表示关闭）。 */
@@ -244,9 +262,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     /** 已临时展开敏感片段的条目（按条目粒度：一次揭开该条目里的全部标记，重进列表即复原）。 */
     revealSensitive: new Set<string>(),
     /**
-     * 快贴修饰键按住态：列表里每个可复制内容（代码片 / 智能片段 / 图片徽标）显示序号键帽
-     * （1~9 后接 a~z），修饰键+键 或 修饰键+单击 直达粘贴。
-     * 由 App 的修饰键按下/抬起与窗口失焦驱动，抬起即隐藏；编号绘制见 core/quickKeyBadges。
+     * 修饰键按住时，首页给可复制内容编号，编辑页给工具按钮编号。
+     * 由 App 的修饰键按下/抬起与窗口失焦驱动，抬起即隐藏。
      */
     quickKeysVisible: false,
     /**
@@ -287,8 +304,10 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     enterCount: 0,
     brokenDocs: 0,
     backupAt: null as number | null,
-    /** 编辑器暂存的新增/换图像素（图片槽 ID → dataURL）：仅存内存，保存时落盘、取消即弃。 */
+    /** 编辑器图片运行时缓存（图片槽 ID → dataURL）；像素在加入编辑器时已写入持久化图片存储。 */
     editorImages: {} as Record<string, string>,
+    /** 编辑器图片资产元数据（图片槽 ID → 内容寻址文件信息），用于草稿恢复及引用计数。 */
+    editorImageMeta: {} as Record<string, MemoImage>,
     /** 图片 dataURL 运行时缓存（图片槽 ID → dataURL，LRU 淘汰），首次渲染时从文件存储/附件惰性加载。 */
     imageUrls: {} as Record<string, string>,
     /** 图片缩略图缓存（图片槽 ID → 缩小图，LRU 淘汰）；列表渲染只走这里，不再解码原图。 */
@@ -305,6 +324,9 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     addrModel: { ...DEFAULT_ADDRESS_MODEL_STATE }
   })
 
+  // 同步切换词典，确保启动、云同步和覆盖导入在同一轮操作中生成的提示也使用新语言。
+  watch(() => state.settings.locale, setLocale, { immediate: true, flush: 'sync' })
+
   // 图片缓存访问顺序（LRU）；与对应缓存对象的键集合保持一致
   const imageCacheOrder: string[] = []
   const thumbCacheOrder: string[] = []
@@ -318,6 +340,27 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
   const importPlan = ref<ImportPlan | null>(null)
 
   // ---------- 派生数据 ----------
+
+  /** 按首页快捷键过滤可用序号，供键帽绘制与快贴路由共用。 */
+  const listQuickKeys = computed(() =>
+    quickKeySequence(
+      state.settings.disabledQuickKeys,
+      state.settings.quickKeyModifier,
+      'list',
+      platform.isMac,
+      state.settings.quickKeyOrder
+    )
+  )
+  /** 编辑工具使用同一禁用名单，额外避开正文编辑组合键。 */
+  const editorQuickKeys = computed(() =>
+    quickKeySequence(
+      state.settings.disabledQuickKeys,
+      state.settings.quickKeyModifier,
+      'editor',
+      platform.isMac,
+      state.settings.quickKeyOrder
+    )
+  )
 
   const groupNameMap = computed(() => {
     const map = new Map<string, Group>()
@@ -504,27 +547,31 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     toast(t('toasts.saved'), { kind: 'success', duration: 1200 })
   }
 
+  /** 初始化本地数据、恢复草稿提示，并在稳定数据集上维护图片资产。 */
   function init(): void {
     reload()
     seedIfNeeded()
     const backup = repo.loadBackup()
-    purgeLegacyImagesIfDue(backup)
-    collectImageGarbage(backup)
-    migrateImageFiles()
     applyTheme()
     state.backupAt = backup?.savedAt ?? null
     reconcileKeywordFeatures()
     state.ready = true
+    detectRecoverableDraft()
+    purgeLegacyImagesIfDue(backup)
+    collectImageGarbage(backup)
+    migrateImageFiles()
     // 地址识别模型：后台查一次安装状态（不联网）；此前已启用地址类型但模型缺失时自动补下载
     void refreshAddrModel()
     // 首次安装自动播放一次新手引导（本机没看过才播）：此时 seed 数据已就位，锚点都能定位
     if (!repo.isTourDone()) state.tourStep = 0
   }
 
-  /** 云端数据到达（onDbPull）：编辑中不打断，其余情况刷新列表。 */
+  /** 云端数据到达（onDbPull）：编辑中不打断，其余情况刷新列表并重算图片引用。 */
   function onDbSync(): void {
     if (!state.ready || state.editor !== null) return
     reload()
+    rebuildImageRefCounts()
+    collectImageGarbage()
     // 数据可能增删：分组快照对应的条目集合不可信，清空（当前键盘状态 prune 兜底）
     clearFilterSnapshots()
     pruneKbState()
@@ -536,31 +583,43 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
 
   // ---------- 图片文件存储维护：旧图迁移 / 孤儿回收 / 旧副本清理 ----------
   // 图片像素按内容寻址存成文件（见 store/repository.ts），不再随条目文档增删，所以需要三件日常维护。
-  // 三者都只在启动时做：此时没有编辑器、没有导入在途，条目集合是稳定的。
+  // 迁移与旧副本清理在启动时执行；孤儿回收也会在编辑器关闭、保存和数据集合变更后执行。
 
   /** 旧图迁移的排程句柄（同一时刻只排一批；null 表示没有在途的批）。 */
   let migrateTimer: ReturnType<typeof setTimeout> | null = null
 
-  /**
-   * 回收孤儿图片文件：没有任何条目（含自动备份快照——恢复备份还要用）引用的文件即孤儿。
-   * 来源有三种：条目删除或换图后的遗留、导入覆盖后不再被引用的图、旧图迁移到一半。
-   * 有坏文档时不回收：读不出来的条目可能还引用着这些图。
-   */
+  /** 按备忘、自动备份、未保存草稿和当前编辑内容重算内容寻址图片的引用数。 */
+  function rebuildImageRefCounts(backup = repo.loadBackup()): Record<string, number> {
+    const counts: Record<string, number> = {}
+    const add = (images: MemoImage[] | undefined): void => {
+      for (const img of images ?? []) {
+        if (typeof img?.sha256 === 'string' && /^[a-f0-9]{64}$/.test(img.sha256)) {
+          counts[img.sha256] = (counts[img.sha256] ?? 0) + 1
+        }
+      }
+    }
+    for (const memo of [...state.memos, ...(backup?.memos ?? [])]) add(memo.images)
+    const draft = repo.getDraft<{ images?: Record<string, MemoImage> }>()
+    if (draft?.images) add(Object.values(draft.images))
+    // 编辑器里刚暂存、正文标记尚未完成插入的图也要保住，直到草稿或备忘持久化。
+    for (const img of Object.values(state.editorImageMeta)) add([img])
+    repo.saveImageRefCounts(counts)
+    return counts
+  }
+
+  /** 回收引用计数为零的图片文件；数据库存在损坏条目时跳过，避免误删无法识别的引用。 */
   function collectImageGarbage(backup = repo.loadBackup()): void {
     if (!repo.hasImageFiles() || state.brokenDocs > 0) return
-    const live = new Set<string>()
-    for (const memo of [...state.memos, ...(backup?.memos ?? [])]) {
-      for (const img of memo.images ?? []) if (img.sha256) live.add(img.sha256)
-    }
+    const counts = rebuildImageRefCounts(backup)
     for (const sha256 of repo.listImageFiles()) {
-      if (!live.has(sha256)) repo.removeImageFile(sha256)
+      if ((counts[sha256] ?? 0) === 0) repo.removeImageFile(sha256)
     }
   }
 
   /**
    * 旧副本清理：宽限期到后，删除旧槽存储里不再需要的桩文档。
-   * 仍要保留的只有两种——没迁成功的旧图（它是唯一副本），以及元数据带哈希但本机缺文件的图
-   * （另一台设备先迁好了，本机还要靠这份副本补出自己的文件）。宽限期从本机第一次用上文件存储算起。
+   * 仍需保留条目、自动备份、草稿或当前编辑引用的图，以及未迁成功或本机缺少文件的图；
+   * 宽限期从本机第一次用上文件存储算起，给其他设备留出从旧副本迁移的时间。
    */
   function purgeLegacyImagesIfDue(backup = repo.loadBackup()): void {
     if (!repo.hasImageFiles()) return
@@ -576,6 +635,9 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     for (const memo of [...state.memos, ...(backup?.memos ?? [])]) {
       for (const img of memo.images ?? []) if (!img.sha256 || !stored.has(img.sha256)) keep.add(img.id)
     }
+    const draft = repo.getDraft<{ images?: Record<string, MemoImage> }>()
+    for (const img of Object.values(draft?.images ?? {})) if (!img.sha256 || !stored.has(img.sha256)) keep.add(img.id)
+    for (const img of Object.values(state.editorImageMeta)) if (!img.sha256 || !stored.has(img.sha256)) keep.add(img.id)
     repo.purgeLegacyImages(keep)
   }
 
@@ -618,6 +680,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     img.sha256 = file.sha256
     img.mime = file.mime
     repo.saveMemo(memo)
+    rebuildImageRefCounts()
   }
 
   /** 按设置的主题模式计算生效明暗：dark 固定暗色，light 固定亮色，system 跟随系统。 */
@@ -730,11 +793,14 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
   // ---------- 视图 ----------
 
   function switchView(view: ViewName): void {
+    // 字号预览叠层开着时不接受视图切换（滑杆 pointerup 收尾后才恢复常规路由），
+    // 否则叠层与底下的设置页会同时挂载出错层；Esc 已由滑杆拦截优先收尾
+    if (state.fontPreviewing) return
     if (state.view !== view) {
       state.previousView = state.view
       state.view = view
     }
-    // 离开列表即收起键帽（序号快贴语义只属于列表）
+    // 切换视图时收起键帽，避免把列表的待粘贴动作带进编辑器。
     state.quickKeysVisible = false
     state.pendingQuickPaste = null
     // 键盘展开与片段导航只属于列表会话，离开即复位
@@ -750,6 +816,22 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     const target: ViewName = state.previousView === 'editor' ? 'list' : state.previousView
     switchView(target)
     return true
+  }
+
+  /**
+   * 字号滑杆拖动预览的开关：只置/清标记（App.vue 据此把列表整层叠在设置页上），
+   * 不切 store.view——设置页保持挂载，滑杆的 pointerup 才有着落。
+   * @param origin 按下时滑杆上「当前值胶囊」的屏幕坐标（viewport px），
+   *   供预览层把胶囊从滑杆位置飞到顶部正中心；不传则无飞行动画。
+   */
+  function beginFontPreview(origin?: { x: number; y: number }): void {
+    state.fontPreviewOrigin = origin ?? null
+    state.fontPreviewing = true
+  }
+
+  function endFontPreview(): void {
+    state.fontPreviewing = false
+    state.fontPreviewOrigin = null
   }
 
   // ---------- 应用内确认对话框 ----------
@@ -1169,17 +1251,18 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     state.pendingQuickPaste = null
   }
 
-  /** 快贴修饰键按住态显隐：只在列表视图、非多选模式下显示键帽（其余视图/多选下快贴无此语义）。 */
+  /** 快贴修饰键按住态显隐：列表与编辑器显示键帽，多选模式下关闭列表快贴。 */
   function setQuickKeysVisible(visible: boolean): void {
-    const next = visible && state.view === 'list' && !state.batchMode
+    const next = visible && (state.view === 'editor' || (state.view === 'list' && !state.batchMode))
     if (state.quickKeysVisible !== next) state.quickKeysVisible = next
   }
 
   // ---------- 编辑器 ----------
 
   /**
-   * 校验并暂存一张待保存的图片像素（新增/换图共用）：分配图片槽 ID、把 dataURL 留在内存，
-   * 保存时随正文标记落盘；非法/超限/超量时提示并返回 null。
+   * 校验并立即持久化编辑中新加的图片，返回正文引用的槽 ID；槽 ID 绑定 SHA-256 内容地址，
+   * 运行时 dataURL 仅作缓存，异常退出后的草稿可凭元数据从文件存储恢复。
+   * 文件存储不可用时写入旧槽存储；校验或持久化失败返回 null 并提示。
    */
   function editorStageImage(dataUrl: string): string | null {
     const parsed = parseDataUrl(dataUrl)
@@ -1197,14 +1280,55 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       return null
     }
     const slot = newMemoId()
+    const bytes = base64ToBytes(parsed.base64)
+    const dims = imageDimensions(bytes)
+    const stored = repo.storeImageBytes(bytes, parsed.mime)
+    if (!stored && !repo.saveImage(slot, dataUrl)) {
+      toast(t('toasts.saveFailed'), { kind: 'error' })
+      return null
+    }
+    const meta: MemoImage = {
+      id: slot,
+      mime: stored?.mime ?? parsed.mime,
+      hash: fnv1aHash(dataUrl),
+      sha256: stored?.sha256,
+      width: dims?.width ?? 0,
+      height: dims?.height ?? 0,
+      bytes: bytes.length
+    }
     state.editorImages = { ...state.editorImages, [slot]: dataUrl }
+    state.editorImageMeta = { ...state.editorImageMeta, [slot]: meta }
+    rebuildImageRefCounts()
     return slot
   }
 
+  /** 打开新建、编辑或恢复的表单，并为正文引用的图片恢复元数据与可用像素缓存。 */
   function openEditor(
-    form: Partial<EditorForm> & { mode: 'new' | 'edit' } & { initialImages?: string[] }
+    form: Partial<EditorForm> & { mode: 'new' | 'edit' } & {
+      initialImages?: string[]
+      draftImages?: Record<string, MemoImage>
+    }
   ): void {
+    repo.clearDraftNoticeDismissed()
+    state.draftNoticeVisible = false
     state.editorImages = {}
+    const originalImages = form.mode === 'edit' && form.memoId
+      ? state.memos.find((memo) => memo.id === form.memoId)?.images ?? []
+      : []
+    const referenced = new Set(uniqueImageIds(form.content ?? ''))
+    const draftImages = form.draftImages ?? {}
+    state.editorImageMeta = {
+      ...Object.fromEntries(
+        originalImages
+          .filter((image) => referenced.has(image.id) && !draftImages[image.id])
+          .map((image) => [image.id, image] as const)
+      ),
+      ...draftImages
+    }
+    for (const [slot, meta] of Object.entries(state.editorImageMeta)) {
+      const dataUrl = repo.loadImage(meta)
+      if (dataUrl) state.editorImages[slot] = dataUrl
+    }
     let content = form.content ?? ''
     // 剪贴板图片/主搜索栏存图入口：图片直接排进正文（图文混排，标记追加在末尾）
     for (const dataUrl of form.initialImages ?? []) {
@@ -1226,6 +1350,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     state.editorPop = null
     state.editorLocked = false
     switchView('editor')
+    rebuildImageRefCounts()
   }
 
   function editMemo(id: string): void {
@@ -1280,7 +1405,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     state.selectionId = saved.id
   }
 
-  /** 校验并保存编辑器表单，成功后返回列表并选中新保存的条目。 */
+  /** 校验并保存编辑器表单，成功后清除草稿、重算图片引用并回收无引用文件。 */
   function saveEditor(): boolean {
     const form = state.editor
     if (!form) return false
@@ -1306,6 +1431,12 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     const known = new Set<string>()
     for (const slotId of referenced) {
       const dataUrl = state.editorImages[slotId]
+      const stagedMeta = state.editorImageMeta[slotId]
+      if (stagedMeta) {
+        nextImages.push(stagedMeta)
+        known.add(slotId)
+        continue
+      }
       if (!dataUrl) {
         // 未变的既有图：元数据原样保留（含已识别的 OCR 文本）
         const prev = prevImages.find((img) => img.id === slotId)
@@ -1425,18 +1556,26 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
         dropImageCache(img.id)
       }
     }
+    for (const [slotId, img] of Object.entries(state.editorImageMeta)) {
+      if (!known.has(slotId) && !img.sha256) repo.removeImageSlot(slotId)
+    }
     state.editorImages = {}
+    state.editorImageMeta = {}
     if (new Blob([content]).size > CONTENT_WARN_BYTES) {
       toast(t('toasts.contentLarge', { kb: Math.round(new Blob([content]).size / 1024) }), { kind: 'info' })
     }
     toast(t('toasts.saved'), { kind: 'success', duration: 1400 })
     repo.clearDraft()
+    repo.clearDraftNoticeDismissed()
+    state.draftNoticeVisible = false
     // OCR 开启时保存含图条目后自动识别（异步，不阻塞保存反馈；只识别还没有文字的图）
     if (saved.images && saved.images.length > 0 && state.settings.imageOcrEnabled) {
       void runOcr(saved.id, { onlyMissing: true })
     }
     state.editor = null
     switchView('list')
+    rebuildImageRefCounts()
+    collectImageGarbage()
     revealAfterSave(saved)
     return true
   }
@@ -1450,7 +1589,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     return state.memos.reduce((min, m) => Math.min(min, m.order), 0)
   }
 
-  /** 关闭编辑器；脏表单先走应用内确认（原生 confirm 在宿主 WebView 可能被禁用）。 */
+  /** 关闭编辑器；脏表单先确认，确认后清理独占旧槽并回收无引用内容寻址文件。 */
   function closeEditor(force = false): void {
     const form = state.editor
     if (!force && form && isFormDirty(form)) {
@@ -1458,12 +1597,22 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       return
     }
     repo.clearDraft()
+    repo.clearDraftNoticeDismissed()
+    state.draftNoticeVisible = false
+    for (const [slotId, img] of Object.entries(state.editorImageMeta)) {
+      const belongsToMemo = form?.mode === 'edit' && state.memos
+        .find((memo) => memo.id === form.memoId)?.images?.some((image) => image.id === slotId)
+      if (!belongsToMemo && !img.sha256) repo.removeImageSlot(slotId)
+    }
     state.editorImages = {}
+    state.editorImageMeta = {}
     state.editorMeta = null
     state.editorPop = null
     state.editorLocked = false
     state.editor = null
     switchView('list')
+    rebuildImageRefCounts()
+    collectImageGarbage()
   }
 
   function isFormDirty(form: EditorForm): boolean {
@@ -1483,29 +1632,74 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     )
   }
 
-  /** 保存编辑草稿；图片像素不进草稿（体积大），引用暂存像素的标记一并剥离（恢复后不残留坏图）。 */
+  /** 持久化编辑草稿与图片槽元数据；像素在导入编辑器时已落入文件/附件存储，恢复按哈希读取。 */
   function saveDraft(): void {
     const form = state.editor
     if (!form || !isFormDirty(form)) return
-    // 既有图的标记保留（像素已落盘）；仅本次新增又未保存的图剥离
-    const ephemeral = new Set(Object.keys(state.editorImages))
-    const keep = new Set(uniqueImageIds(form.content).filter((id) => !ephemeral.has(id)))
-    repo.saveDraft({
-      ...form,
-      content: pruneUnknownTokens(form.content, keep),
-      html: form.html ? pruneRichImageSlots(form.html, keep) : form.html,
-      savedAt: Date.now()
-    })
+    const hadDraft = repo.getDraft() !== null
+    const referenced = new Set(uniqueImageIds(form.content))
+    const images: Record<string, MemoImage> = {}
+    for (const id of referenced) {
+      const staged = state.editorImageMeta[id]
+      if (staged) images[id] = staged
+      else {
+        const existing = state.memos.find((memo) => memo.id === form.memoId)?.images?.find((img) => img.id === id)
+        if (existing) images[id] = existing
+      }
+    }
+    if (!hadDraft) repo.clearDraftNoticeDismissed()
+    repo.saveDraft({ ...form, images, savedAt: Date.now() })
+    rebuildImageRefCounts()
+    collectImageGarbage()
   }
 
-  function tryRestoreDraft(): void {
-    const draft = repo.getDraft<EditorForm & { savedAt: number }>()
+  /** 删除已丢弃草稿独占的旧槽图片；内容寻址文件由引用计数垃圾回收处理。
+   * 备份仍保留同槽图片时保留其附件，避免影响恢复备份。
+   */
+  function removeUnreferencedDraftSlots(draft: PersistedEditorDraft | null): void {
+    const backup = repo.loadBackup()
+    for (const [slotId, image] of Object.entries(draft?.images ?? {})) {
+      if (!image || typeof image !== 'object' || image.sha256) continue
+      const usedByMemo = [...state.memos, ...(backup?.memos ?? [])]
+        .some((memo) => memo.images?.some((item) => item.id === slotId))
+      if (!usedByMemo) repo.removeImageSlot(slotId)
+    }
+  }
+
+  /** 检查本机草稿是否仍在有效期内；有效时只展示固定提示，不自动打断用户打开编辑器。 */
+  function detectRecoverableDraft(): boolean {
+    const draft = repo.getDraft<PersistedEditorDraft>()
     if (!draft || Date.now() - (draft.savedAt ?? 0) > DRAFT_MAX_AGE_MS) {
+      removeUnreferencedDraftSlots(draft)
       repo.clearDraft()
+      state.draftNoticeVisible = false
+      rebuildImageRefCounts()
+      collectImageGarbage()
+      return false
+    }
+    state.draftNoticeVisible = !repo.isDraftNoticeDismissed()
+    return true
+  }
+
+  /** 用户点击顶部提示后把草稿载入编辑器；草稿保留到用户保存或明确放弃，支持恢复后再次异常退出。 */
+  function restoreDraft(): void {
+    const draft = repo.getDraft<PersistedEditorDraft>()
+    if (!draft || Date.now() - (draft.savedAt ?? 0) > DRAFT_MAX_AGE_MS) {
+      removeUnreferencedDraftSlots(draft)
+      repo.clearDraft()
+      state.draftNoticeVisible = false
+      rebuildImageRefCounts()
+      collectImageGarbage()
       return
     }
-    openEditor({ ...draft, mode: draft.mode })
-    toast(t('toasts.restoredDraftNoImage'), { kind: 'info' })
+    state.draftNoticeVisible = false
+    openEditor({ ...draft, mode: draft.mode, draftImages: draft.images })
+  }
+
+  /** 手动关闭草稿提示；关闭偏好会持久化，直到草稿被恢复、丢弃或过期。 */
+  function dismissDraftNotice(): void {
+    repo.dismissDraftNotice()
+    state.draftNoticeVisible = false
   }
 
   // ---------- 删除 / 批量 ----------
@@ -1539,7 +1733,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
 
   /**
    * 物理删除一条备忘：删除前自动快照；为撤销保留旧图的像素（按图片槽），
-   * 撤销窗口内可完整恢复（含触发词与使用统计）。
+   * 并重算 SHA-256 引用数；撤销窗口内可完整恢复（含触发词与使用统计）。
    */
   function removeMemoInternal(id: string): void {
     const idx = state.memos.findIndex((m) => m.id === id)
@@ -1558,6 +1752,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     // 数据增删：其他分组的快照也可能引用被删条目，一并作废
     clearFilterSnapshots()
     pruneKbState()
+    rebuildImageRefCounts()
     toast(t('toasts.deleted'), {
       kind: 'info',
       actionLabel: t('toasts.undo'),
@@ -1565,13 +1760,14 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
         state.memos.push(memo)
         if (repo.saveMemo(memo)) restoreMemoPixels(pixels)
         syncKeywordFeature(memo)
+        rebuildImageRefCounts()
         state.selectionId = memo.id
         toast(t('toasts.restored'), { kind: 'success' })
       }
     })
   }
 
-  /** 物理删除并彻底清理一条备忘（无撤销路径；仅分组删除内部使用）。 */
+  /** 物理删除并彻底清理一条备忘（无撤销路径；仅分组删除内部使用），随后更新图片引用计数。 */
   function purgeMemo(id: string): void {
     const idx = state.memos.findIndex((m) => m.id === id)
     if (idx === -1) return
@@ -1580,6 +1776,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     for (const slot of allImageSlots(memo)) dropImageCache(slot)
     removeKeywordFeature(memo)
     if (state.selectionId === id) state.selectionId = visibleMemos.value[0]?.id ?? null
+    rebuildImageRefCounts()
   }
 
   /**
@@ -1655,6 +1852,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       }
     }
     state.selectionId = copy.id
+    rebuildImageRefCounts()
     toast(t('toasts.saved'), { kind: 'success', duration: 1200 })
   }
 
@@ -1689,7 +1887,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     persistQuiet(memo)
   }
 
-  /** 批量物理删除（多选模式）；快照 + 撤销（图片数据尽量随撤销还原）。 */
+  /** 批量物理删除（多选模式）；快照 + 撤销（图片数据尽量随撤销还原），并同步内容寻址引用计数。 */
   function batchDelete(ids: string[]): void {
     const targets = ids
       .map((id) => state.memos.find((m) => m.id === id))
@@ -1705,6 +1903,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       for (const slot of allImageSlots(memo)) dropImageCache(slot)
       removeKeywordFeature(memo)
     }
+    rebuildImageRefCounts()
     state.batchSelection.clear()
     if (state.selectionId && !state.memos.some((m) => m.id === state.selectionId)) {
       state.selectionId = visibleMemos.value[0]?.id ?? null
@@ -1721,6 +1920,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
           if (repo.saveMemo(memo)) restoreMemoPixels(pixels)
           syncKeywordFeature(memo)
         }
+        rebuildImageRefCounts()
         state.selectionId = targets[0]?.id ?? null
         toast(t('toasts.restored'), { kind: 'success' })
       }
@@ -1856,6 +2056,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     }
     state.groups.splice(idx, 1)
     repo.saveGroups(state.groups)
+    rebuildImageRefCounts()
+    collectImageGarbage()
     if (state.filter === `group:${id}`) setFilter('all')
   }
 
@@ -1882,10 +2084,20 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
 
   // ---------- 设置 ----------
 
+  /** 同步提交参与状态和排序，避免切换或重置时写入中间状态。保存失败时保留原配置。 */
+  function setQuickKeys(quickKeyOrder: string[], disabledQuickKeys: string[]): void {
+    const next = { ...state.settings, quickKeyOrder, disabledQuickKeys }
+    if (repo.saveSettings(next)) state.settings = next
+    else toast(t('toasts.saveFailed'), { kind: 'error' })
+  }
+
+  /** 保存单项偏好，切换语言时同步刷新宿主搜索结果中的触发词说明。 */
   function updateSetting<K extends keyof Settings>(key: K, value: Settings[K]): void {
+    const previousLocale = state.settings.locale
     state.settings = { ...state.settings, [key]: value }
     repo.saveSettings(state.settings)
     if (key === 'themeMode') applyTheme()
+    if (state.settings.locale !== previousLocale) reconcileKeywordFeatures()
   }
 
   function clearUsage(): void {
@@ -2602,6 +2814,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     })
   }
 
+  /** 读取导入文件，按当前语言展示解析错误，成功时进入相应导入流程。 */
   async function importFromFile(kind: 'json' | 'text'): Promise<void> {
     const file = await platform.files.pickAndReadText(
       kind === 'json' ? ['json'] : ['txt', 'md', 'csv', 'yml', 'yaml']
@@ -2618,7 +2831,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     }
     const parsed = parseImportPayload(file.text)
     if (!parsed.ok) {
-      toast(t('toasts.importFailed', { reason: parsed.error }), { kind: 'error' })
+      toast(t('toasts.importFailed', { reason: t(parsed.error) }), { kind: 'error' })
       return
     }
     lastImportPayload.value = parsed.payload
@@ -2808,6 +3021,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     clearFilterSnapshots()
     pruneKbState()
     reconcileKeywordFeatures()
+    rebuildImageRefCounts()
+    collectImageGarbage()
   }
 
   function cancelImport(): void {
@@ -2845,6 +3060,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     clearFilterSnapshots()
     pruneKbState()
     reconcileKeywordFeatures()
+    rebuildImageRefCounts()
+    collectImageGarbage()
     state.selectionId = state.memos[0]?.id ?? null
     toast(t('toasts.backupRestored', { count: backup.memos.length }), { kind: 'success' })
   }
@@ -2864,6 +3081,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     return `smkw/${memo.id}`
   }
 
+  /** 同步单条备忘的触发词，以当前语言生成主搜索栏说明，冲突时保留原注册项。 */
   function syncKeywordFeature(memo: Memo): void {
     const features = platform.features
     if (!features) return
@@ -2879,7 +3097,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     }
     features.set({
       code: keywordCode(memo),
-      explain: `粘贴：${memo.title || memo.content.slice(0, 20)}`,
+      explain: t('keywordAction', { title: memo.title || memo.content.slice(0, 20) }),
       cmds: [memo.keyword]
     })
   }
@@ -2984,8 +3202,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       void createNewFromClipboard()
       return
     }
-    // 主入口：若存在近期草稿则恢复
-    if (state.enterCount > 1) tryRestoreDraft()
+    // 普通入口只检测草稿并显示常驻提示，不自动打断当前列表操作
+    if (state.enterCount > 1) detectRecoverableDraft()
     // 插件隐藏期间数据可能被其他入口修改：reload 后旧快照不可信，作废
     clearFilterSnapshots()
     state.view = 'list'
@@ -3004,7 +3222,9 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     saveDraft()
   }
 
+  /** 所有应用内退出入口共用此动作：先同步保存脏编辑表单，再通知宿主退出。 */
   function exitPlugin(): void {
+    saveDraft()
     platform.outPlugin()
   }
 
@@ -3012,6 +3232,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
     state,
     repo,
     computed: {
+      listQuickKeys,
+      editorQuickKeys,
       results,
       visibleMemos,
       selectedMemo,
@@ -3043,6 +3265,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       setFilter,
       switchView,
       backToPrevious,
+      beginFontPreview,
+      endFontPreview,
       requestConfirm,
       requestMultiConfirm,
       resolveConfirm,
@@ -3072,6 +3296,8 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       onDbSync,
       createNewFromClipboard,
       saveDraft,
+      restoreDraft,
+      dismissDraftNotice,
       confirmPendingPaste,
       cancelPendingPaste,
       openEditor,
@@ -3104,6 +3330,7 @@ export function createAppStore(repo: Repository = createRepository(platform)) {
       setGroupManagerOpen,
       setToolbarMenuOpen,
       updateSetting,
+      setQuickKeys,
       patchSmartCopySettings,
       toggleSmartCopyType,
       ignoreSmartMatch,

@@ -154,7 +154,21 @@ export function gitBridge<T>(): T | undefined {
 
 /** 宿主能力（ZTools/uTools） */
 export function hostApi(): HostApi | undefined {
-  return pick<HostApi>('__ztools') || pick<HostApi>('__utools')
+  // 宿主注入的是 window.ztools（ZTools）与 window.utools（uTools），**没有下划线**。
+  // 这里原来只读 __ztools / __utools，而没有任何宿主会注入这两个名字，
+  // 结果 hostApi() 恒为 undefined：AI 面板永远提示「宿主没有可用的 AI 能力」，
+  // 系统通知、复制文本、搜索词回写、设为全局搜索（setFeature）也一并静默失效。
+  //
+  // 还要跳过 preload/host.js 在「宿主尚未注入」时挂的惰性 Proxy：
+  // 它对任何属性都返回 no-op 函数，typeof 判断会误判成「有这个能力」。
+  // uTools 下 preload 常先于宿主执行，shim 会把 window.ztools 占成 Proxy，
+  // 而真实对象只出现在 window.utools 上，所以必须逐个看、跳过 Proxy。
+  const keys = ['ztools', 'utools', '__ztools', '__utools']
+  for (const k of keys) {
+    const v = pick<HostApi>(k)
+    if (v && !(v as Record<string, unknown>).__cmark_host_proxy__) return v
+  }
+  return undefined
 }
 
 /** 启动期错误（preload 挂载失败时写入） */

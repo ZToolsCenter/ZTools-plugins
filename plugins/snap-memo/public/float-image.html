@@ -84,8 +84,13 @@
       var ty = 0
       var dragFrom = null
 
-      /** 父窗口入口：换图并复位视图（同窗复用时重复调用）。 */
-      window.showImage = function (url) {
+      /** 父窗口换图时同步界面语言并复位视图，兼容只传图片地址的调用。 */
+      window.showImage = function (url, labels) {
+        if (labels) {
+          document.documentElement.lang = labels.lang
+          document.title = labels.title
+          document.getElementById('close').title = labels.close + ' (Esc)'
+        }
         scale = 1
         tx = 0
         ty = 0

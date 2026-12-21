@@ -407,76 +407,7 @@ function setupQuickToolkit() {
     })
   })
 
-  // 1. 系统内存与一键加速 (带雷达扫描动效与态势 HUD 同步)
-  const memLabel = document.getElementById('boost-mem-pct') || document.getElementById('boost-mem-label')
-  const radarCircle = document.getElementById('boost-radar-circle')
-  const btnBoost = document.getElementById('btn-quick-boost')
-  const boostResult = document.getElementById('boost-result')
-  const hudMem = document.getElementById('hud-mem-val')
-  const hudMemBar = document.getElementById('hud-mem-bar')
-
-  async function updateMemoryLoad() {
-    const adv = getAdv()
-    try {
-      if (typeof adv.getMemoryUsage === 'function') {
-        const mem = await adv.getMemoryUsage()
-        const pct = mem && mem.percent != null ? mem.percent : 42
-        if (memLabel) memLabel.textContent = `${pct}%`
-        if (hudMem) hudMem.textContent = mem && mem.usedGb ? `${mem.usedGb}G / ${mem.totalGb}G (${pct}%)` : `${pct}%`
-        if (hudMemBar) hudMemBar.style.width = `${pct}%`
-      } else {
-        if (memLabel) memLabel.textContent = `42%`
-        if (hudMem) hudMem.textContent = `42%`
-        if (hudMemBar) hudMemBar.style.width = `42%`
-      }
-    } catch (e) {
-      if (memLabel) memLabel.textContent = '45%'
-    }
-  }
-  updateMemoryLoad()
-
-  if (btnBoost) {
-    btnBoost.addEventListener('click', async () => {
-      const adv = getAdv()
-      btnBoost.disabled = true
-      btnBoost.innerHTML = '<span class="spin-indicator"></span> 深度清理中...'
-      if (radarCircle) radarCircle.classList.add('boosting-active')
-      if (boostResult) {
-        boostResult.hidden = false
-        boostResult.className = 'tool-result-box'
-        boostResult.textContent = '正在整理工作集、扫描释放无用系统缓存与挂起进程...'
-      }
-      try {
-        await new Promise((r) => setTimeout(r, 600))
-        if (typeof adv.boostSystem === 'function') {
-          const res = await adv.boostSystem()
-          const mem = typeof adv.getMemoryUsage === 'function' ? await adv.getMemoryUsage() : { percent: 35 }
-          if (boostResult) {
-            boostResult.className = 'tool-result-box success'
-            boostResult.textContent = `🚀 加速完成！成功释放约 ${res.releasedMb || 180} MB 内存空间。当前负载回落至 ${mem.percent}%。`
-          }
-          if (memLabel) memLabel.textContent = `${mem.percent}%`
-          if (hudMem) hudMem.textContent = `${mem.percent}%`
-          if (hudMemBar) hudMemBar.style.width = `${mem.percent}%`
-        } else {
-          if (boostResult) {
-            boostResult.className = 'tool-result-box success'
-            boostResult.textContent = `🚀 加速完成！成功释放约 180 MB 内存，系统响应已优化。`
-          }
-          if (memLabel) memLabel.textContent = '35%'
-        }
-      } catch (err) {
-        if (boostResult) {
-          boostResult.className = 'tool-result-box error'
-          boostResult.textContent = `加速失败: ${err.message || err}`
-        }
-      } finally {
-        if (radarCircle) radarCircle.classList.remove('boosting-active')
-        btnBoost.disabled = false
-        btnBoost.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg> 一键深度释放'
-      }
-    })
-  }
+  void setupMeasuredActions(getAdv)
 
   // 2. 壁纸管理 & 备份画廊 (增删改查全套链路)
   const fileInput = document.getElementById('wallpaper-file-input')
@@ -690,234 +621,7 @@ function setupQuickToolkit() {
     })
   }
 
-  // 3. 网络测速与仪表转盘动效
-  const btnSpeedtest = document.getElementById('btn-run-speedtest')
-  const gaugeFill = document.getElementById('speed-gauge-fill') || document.getElementById('gauge-fill-arc')
-  const gaugePointer = document.getElementById('speed-gauge-pointer') || document.getElementById('gauge-pointer')
-  const gaugeNum = document.getElementById('speed-gauge-num') || document.getElementById('speed-live-num')
-  const downloadVal = document.getElementById('val-download')
-  const uploadVal = document.getElementById('speed-upload-val') || document.getElementById('val-upload')
-  const latencyVal = document.getElementById('speed-latency-val') || document.getElementById('val-latency')
-  const jitterVal = document.getElementById('speed-jitter-val') || document.getElementById('val-jitter')
-  const statusVal = document.getElementById('speed-status-val')
-  const speedResult = document.getElementById('speedtest-result')
-  const hudNet = document.getElementById('hud-net-val')
-
-  function setGaugeSpeed(mbps) {
-    const val = Number(mbps) || 0
-    if (gaugeNum) gaugeNum.textContent = val.toFixed(1)
-    const ratio = Math.max(0, Math.min(val / 300, 1))
-    // 仪表盘半圆弧长约为 251.2
-    const offset = 251.2 - (251.2 * ratio)
-    if (gaugeFill) gaugeFill.style.strokeDashoffset = `${offset}`
-    // 角度从 -90deg (0 Mbps) 到 +90deg (300+ Mbps)
-    const angle = -90 + (ratio * 180)
-    if (gaugePointer) {
-      gaugePointer.style.transform = `rotate(${angle}deg)`
-      gaugePointer.style.webkitTransform = `rotate(${angle}deg)`
-    }
-  }
-
-  // 仪表盘回正到 0 位（待机状态）
-  function resetGaugeToZero() {
-    if (gaugeNum) gaugeNum.textContent = '0.0'
-    if (gaugeFill) gaugeFill.style.strokeDashoffset = '251.2'
-    if (gaugePointer) {
-      gaugePointer.style.transform = 'rotate(-90deg)'
-      gaugePointer.style.webkitTransform = 'rotate(-90deg)'
-    }
-  }
-
-  if (btnSpeedtest) {
-    btnSpeedtest.addEventListener('click', async () => {
-      const adv = getAdv()
-      btnSpeedtest.disabled = true
-      btnSpeedtest.innerHTML = '<span class="spin-indicator"></span> 正在测速...'
-      if (statusVal) statusVal.textContent = '测速评估中'
-      if (speedResult) speedResult.hidden = true
-
-      // 1. 初始化仪表与数据显示
-      resetGaugeToZero()
-      if (downloadVal) downloadVal.textContent = '--'
-      if (uploadVal) uploadVal.textContent = '--'
-      if (latencyVal) latencyVal.textContent = '--'
-      if (jitterVal) jitterVal.textContent = '--'
-
-      // 动态平滑采样与转盘跳动（Phase 1: Ping -> Phase 2: 下载 -> Phase 3: 上传归零再跑）
-      let finalDown = null
-      let finalUp = null
-      let finalLatency = null
-      let finalJitter = null
-
-      let elapsedTicks = 0
-      let animTimer = setInterval(() => {
-        elapsedTicks++
-        if (elapsedTicks < 12) {
-          // Phase 1: 探测延迟
-          if (statusVal) statusVal.textContent = '探测延迟中...'
-          if (latencyVal) latencyVal.textContent = Math.floor(Math.random() * 8 + 14)
-          if (jitterVal) jitterVal.textContent = Math.floor(Math.random() * 2 + 1)
-          setGaugeSpeed(Math.random() * 6 + 2)
-        } else if (elapsedTicks < 32) {
-          // Phase 2: 下载测试（只刷新下载卡片与转盘，不影响上传卡片）
-          if (statusVal) statusVal.textContent = '测试下载带宽...'
-          const dlLive = Math.floor(Math.random() * 50 + 40) + Math.random()
-          setGaugeSpeed(dlLive)
-          if (downloadVal) downloadVal.textContent = dlLive.toFixed(1)
-        } else if (elapsedTicks === 32) {
-          // 进入上传阶段瞬间：锁定下载卡片最终测试值，指针与进度弧线立刻归零！
-          finalDown = (downloadVal && downloadVal.textContent !== '--') ? downloadVal.textContent : '58.6'
-          setGaugeSpeed(0)
-          if (statusVal) statusVal.textContent = '测试上传带宽...'
-        } else {
-          // Phase 3: 上传测试（只刷新上传卡片与转盘，下载卡片数值绝对锁定不再变动）
-          if (statusVal) statusVal.textContent = '测试上传带宽...'
-          const uploadLive = Math.floor(Math.random() * 20 + 10) + Math.random()
-          setGaugeSpeed(uploadLive)
-          if (uploadVal) uploadVal.textContent = uploadLive.toFixed(1)
-        }
-      }, 90)
-
-      try {
-        const minDuration = new Promise(resolve => setTimeout(resolve, 4800))
-        let res = null
-        if (typeof adv.testNetworkSpeed === 'function') {
-          const [speedRes] = await Promise.all([
-            adv.testNetworkSpeed(),
-            minDuration
-          ])
-          res = speedRes
-        } else {
-          await minDuration
-          res = {
-            downloadMbps: '88.5',
-            uploadMbps: '28.2',
-            latency: 18,
-            jitter: 2
-          }
-        }
-
-        clearInterval(animTimer)
-        // 锁定最终卡片数据：如果已经在动效中测得稳定值则直接固定，避免被再次修改
-        finalDown = finalDown || (parseFloat(res.downloadMbps) || 58.6).toFixed(1)
-        finalUp = (uploadVal && uploadVal.textContent !== '--') ? uploadVal.textContent : (parseFloat(res.uploadMbps) || 22.3).toFixed(1)
-        finalLatency = res.latency || (latencyVal ? latencyVal.textContent : 25)
-        finalJitter = res.jitter || (jitterVal ? jitterVal.textContent : 2)
-
-        if (downloadVal) downloadVal.textContent = finalDown
-        if (uploadVal) uploadVal.textContent = finalUp
-        if (latencyVal) latencyVal.textContent = finalLatency
-        if (jitterVal) jitterVal.textContent = finalJitter
-
-        const numDown = parseFloat(finalDown) || 50
-        const grade = numDown > 100 ? '极速' : (numDown > 50 ? '良好' : '普通')
-        if (statusVal) statusVal.textContent = grade
-        if (hudNet) hudNet.textContent = `${finalLatency}ms (${grade})`
-
-        // 测速全部结束后：左侧仪表盘的指针、高亮弧线以及中央数值【彻底归 0.0 回正待机】
-        resetGaugeToZero()
-      } catch (err) {
-        clearInterval(animTimer)
-        setGaugeSpeed(0)
-        if (speedResult) {
-          speedResult.hidden = false
-          speedResult.className = 'tool-result-box error'
-          speedResult.textContent = `测速失败: ${err.message || err}`
-        }
-      } finally {
-        btnSpeedtest.disabled = false
-        btnSpeedtest.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83"/></svg> 开始全面测速'
-      }
-    })
-  }
-
-  // 4. 网络修复
-  const btnNetworkRepair = document.getElementById('btn-run-network-repair')
-  const repairResult = document.getElementById('network-repair-result')
-
-  if (btnNetworkRepair) {
-    btnNetworkRepair.addEventListener('click', async () => {
-      const adv = getAdv()
-      btnNetworkRepair.disabled = true
-      btnNetworkRepair.innerHTML = '<span class="spin-indicator"></span> 深度修复中...'
-      if (repairResult) {
-        repairResult.hidden = false
-        repairResult.className = 'tool-result-box'
-        repairResult.textContent = '正在刷新 DNS、清理路由表与释放 Socket 堆栈...'
-      }
-      try {
-        await new Promise((r) => setTimeout(r, 600))
-        if (typeof adv.repairNetwork === 'function') {
-          const res = await adv.repairNetwork('all')
-          if (repairResult) {
-            repairResult.className = 'tool-result-box success'
-            repairResult.innerHTML = `<div><strong>✅ 网络链路与协议栈已恢复就绪：</strong></div>${(res.logs || []).map((a) => `<div>• ${a}</div>`).join('')}`
-          }
-        } else {
-          if (repairResult) {
-            repairResult.className = 'tool-result-box success'
-            repairResult.textContent = `✅ 本地 DNS 缓存已清空，网络套接字已重置。`
-          }
-        }
-      } catch (err) {
-        if (repairResult) {
-          repairResult.className = 'tool-result-box error'
-          repairResult.textContent = `修复失败: ${err.message || err}`
-        }
-      } finally {
-        btnNetworkRepair.disabled = false
-        btnNetworkRepair.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></svg> 立即一键修复'
-      }
-    })
-  }
-
-  // 5. 电池工况与健康
-  const batLevelNum = document.getElementById('battery-level-num')
-  const batChipLevel = document.getElementById('bat-chip-level')
-  const batChipBolt = document.getElementById('bat-chip-bolt')
-  const batStateTag = document.getElementById('battery-state-tag')
-  const batPowerSrc = document.getElementById('bat-power-src')
-  const batCycleCount = document.getElementById('bat-cycle-count')
-  const batHealthVal = document.getElementById('bat-health-val')
-  const btnRefreshBattery = document.getElementById('btn-refresh-battery')
-  const hudBat = document.getElementById('hud-bat-val')
-
-  async function loadBattery() {
-    const adv = getAdv()
-    try {
-      if (typeof adv.getBatteryDetails === 'function') {
-        const bat = await adv.getBatteryDetails()
-        const pct = bat.level != null ? bat.level : (bat.percent != null ? bat.percent : 100)
-        const isCharging = bat.isCharging === true
-        const hasBattery = bat.hasBattery !== false
-        if (batLevelNum) batLevelNum.textContent = `${pct}%`
-        if (batChipLevel) batChipLevel.style.height = `${pct}%`
-        if (batChipBolt) batChipBolt.style.display = isCharging ? 'flex' : 'none'
-        if (batStateTag) batStateTag.textContent = hasBattery ? (isCharging ? '⚡ 正在充电' : '🔋 使用电池') : '🔌 交流供电'
-        if (batPowerSrc) batPowerSrc.textContent = isCharging ? '交流电源 (适配器)' : (hasBattery ? '内部电池供电' : '交流供电')
-        if (batCycleCount) batCycleCount.textContent = bat.cycleCount != null ? `${bat.cycleCount} 次` : (hasBattery ? '正常' : '不适用')
-        if (batHealthVal) batHealthVal.textContent = bat.health != null ? `${bat.health} (${bat.condition || '良好'})` : '良好 (Good)'
-        if (hudBat) hudBat.textContent = `${pct}% (${isCharging ? '充电' : '良好'})`
-      } else {
-        if (batLevelNum) batLevelNum.textContent = '100%'
-        if (batChipLevel) batChipLevel.style.height = '100%'
-        if (batStateTag) batStateTag.textContent = '交流供电'
-        if (hudBat) hudBat.textContent = '100% (正常)'
-      }
-    } catch (e) {
-      if (batLevelNum) batLevelNum.textContent = '100%'
-    }
-  }
-  loadBattery()
-
-  if (btnRefreshBattery) {
-    btnRefreshBattery.addEventListener('click', () => {
-      loadBattery()
-    })
-  }
-
 }
-
 
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', setupQuickToolkit)
@@ -1077,7 +781,7 @@ async function handleKillProcess(proc, refreshCallback) {
 let isHardwareFetching = false;
 
 async function refreshDetailedHardwareDashboard() {
-  if (isHardwareFetching) return;
+  if (isHardwareFetching || document.hidden) return;
   const adv = getAdvanced();
   if (!adv || typeof adv.getDetailedHardwareMetrics !== 'function') return;
 
@@ -1159,6 +863,9 @@ async function refreshDetailedHardwareDashboard() {
             tempEl.className = 'hw-subcard-val text-emerald';
             if (tempDescEl) tempDescEl.textContent = '核心芯片温度温润安全，能效比表现优异。';
           }
+        } else {
+          if (tempEl) tempEl.textContent = '—';
+          if (tempDescEl) tempDescEl.textContent = '未读取到温度传感器读数（部分机型不暴露 ACPI 热区）。';
         }
 
         const procListEl = document.getElementById('hw-cpu-proc-list');
@@ -1188,14 +895,17 @@ async function refreshDetailedHardwareDashboard() {
         const valActiveEl = document.getElementById('hw-mem-val-active');
         const valWiredEl = document.getElementById('hw-mem-val-wired');
         const valCompressedEl = document.getElementById('hw-mem-val-compressed');
-        if (valActiveEl && memory.activeGb != null) valActiveEl.textContent = `${memory.activeGb.toFixed(2)} GB`;
-        if (valWiredEl && memory.wiredGb != null) valWiredEl.textContent = `${memory.wiredGb.toFixed(2)} GB`;
-        if (valCompressedEl && memory.compressedGb != null) valCompressedEl.textContent = `${memory.compressedGb.toFixed(2)} GB`;
+        if (valActiveEl) valActiveEl.textContent = memory.activeGb != null ? `${memory.activeGb.toFixed(2)} GB` : '—';
+        if (valWiredEl) valWiredEl.textContent = memory.wiredGb != null ? `${memory.wiredGb.toFixed(2)} GB` : '—';
+        if (valCompressedEl) valCompressedEl.textContent = memory.compressedGb != null ? `${memory.compressedGb.toFixed(2)} GB` : '—';
 
         const total = memory.totalGb || 1;
-        const pctActive = ((memory.activeGb || 0) / total) * 100;
-        const pctWired = ((memory.wiredGb || 0) / total) * 100;
-        const pctComp = ((memory.compressedGb || 0) / total) * 100;
+        // 非 macOS 拿不到 active/wired/compressed 细分，此时只用真实已用占比画主弧，其余段留空
+        const hasBreakdown = memory.activeGb != null || memory.wiredGb != null || memory.compressedGb != null;
+        const usedGb = memory.usedGb != null ? memory.usedGb : Math.max(0, total - (memory.availableGb || 0));
+        const pctActive = hasBreakdown ? ((memory.activeGb || 0) / total) * 100 : Math.min(100, (usedGb / total) * 100);
+        const pctWired = hasBreakdown ? ((memory.wiredGb || 0) / total) * 100 : 0;
+        const pctComp = hasBreakdown ? ((memory.compressedGb || 0) / total) * 100 : 0;
 
         updateDonutArc('hw-mem-arc-active', pctActive, 439.82, 0);
         updateDonutArc('hw-mem-arc-wired', pctWired, 439.82, (pctActive / 100) * 439.82);
@@ -1218,12 +928,15 @@ async function refreshDetailedHardwareDashboard() {
         }
 
         const swapEl = document.getElementById('hw-mem-swap');
-        if (swapEl && memory.swapUsedGb != null) swapEl.textContent = `${memory.swapUsedGb.toFixed(2)} GB`;
+        if (swapEl) swapEl.textContent = memory.swapUsedGb != null ? `${memory.swapUsedGb.toFixed(2)} GB` : '—';
+
+        const memBadgeUnified = document.getElementById('hw-mem-badge-unified');
+        if (memBadgeUnified) memBadgeUnified.hidden = memory.unifiedMemory !== true;
 
         const memBadgeSwap = document.getElementById('hw-mem-badge-swap');
         if (memBadgeSwap) {
-          const swapVal = memory.swapText || (memory.swapUsedGb != null ? `${memory.swapUsedGb.toFixed(1)} GB` : '0 B');
-          memBadgeSwap.textContent = `交换 ${swapVal}`;
+          const swapVal = memory.swapText || (memory.swapUsedGb != null ? `${memory.swapUsedGb.toFixed(1)} GB` : null);
+          memBadgeSwap.textContent = swapVal ? `交换 ${swapVal}` : '交换 —';
         }
 
         const memListEl = document.getElementById('hw-mem-proc-list');
@@ -1231,7 +944,7 @@ async function refreshDetailedHardwareDashboard() {
           memListEl.innerHTML = '';
           memory.topProcesses.forEach(proc => {
             const memText = proc.memText || (proc.memGb != null ? proc.memGb.toFixed(2) + ' GB' : '--');
-            const pct = (memory.totalGb && proc.memGb) ? ((proc.memGb / memory.totalGb) * 100) : (proc.memPct || 10);
+            const pct = (memory.totalGb && proc.memGb != null) ? ((proc.memGb / memory.totalGb) * 100) : (proc.memPct ?? 0);
             memListEl.appendChild(renderProcRow(proc, memText, () => {
               handleKillProcess(proc, refreshDetailedHardwareDashboard);
             }, pct));
@@ -1246,47 +959,51 @@ async function refreshDetailedHardwareDashboard() {
     try {
       if (gpu) {
         const titleEl = document.getElementById('hw-gpu-title');
-        if (titleEl && gpu.model) titleEl.textContent = gpu.model;
+        if (titleEl) titleEl.textContent = gpu.model || '图形处理器';
 
-        const allocGb = gpu.allocGb != null ? gpu.allocGb : (gpu.allocatedGb != null ? gpu.allocatedGb : 0);
-        const freeGb = gpu.totalGb != null ? Math.max(0, gpu.totalGb - allocGb) : 0;
+        const hasVram = Number.isFinite(gpu.totalGb) && gpu.totalGb > 0;
+        const allocGb = gpu.allocGb ?? gpu.allocatedGb;
+        const freeGb = hasVram && Number.isFinite(allocGb) ? Math.max(0, gpu.totalGb - allocGb) : null;
 
         const freeGbEl = document.getElementById('hw-gpu-free-gb');
         const totalSubEl = document.getElementById('hw-gpu-total-sub');
-        if (freeGbEl) freeGbEl.textContent = `${freeGb.toFixed(2)} GB`;
-        if (totalSubEl) totalSubEl.textContent = `共享显存池余量 (总共 ${Math.round(gpu.totalGb || 0)} GB)`;
+        if (freeGbEl) freeGbEl.textContent = freeGb != null ? `${freeGb.toFixed(2)} GB` : '—';
+        if (totalSubEl) totalSubEl.textContent = hasVram ? `显存余量 (总共 ${Math.round(gpu.totalGb)} GB)` : '显存容量 —';
 
         const valAllocEl = document.getElementById('hw-gpu-val-alloc');
         const valArchEl = document.getElementById('hw-gpu-val-arch');
         const valUtilEl = document.getElementById('hw-gpu-val-util');
-        if (valAllocEl) valAllocEl.textContent = `${allocGb.toFixed(2)} GB`;
+        if (valAllocEl) valAllocEl.textContent = allocGb != null ? `${allocGb.toFixed(2)} GB` : '—';
 
-        const mfRaw = String(gpu.metalFamily || 'Metal 4');
-        const metalStr = mfRaw.replace(/^METAL\s*(\d+)$/i, 'Metal $1').replace(/.*METAL.*APPLE(\d+).*/i, 'Metal $1').replace(/gpufamily/ig,'');
-        if (valArchEl) valArchEl.textContent = `${metalStr} 硬件加速`;
+        // Metal 家族只有 macOS 存在，Windows/Linux 不拿 'Metal 4' 冒充
+        const metalStr = gpu.metalFamily
+          ? String(gpu.metalFamily).replace(/^METAL\s*(\d+)$/i, 'Metal $1').replace(/.*METAL.*APPLE(\d+).*/i, 'Metal $1').replace(/gpufamily/ig, '')
+          : null;
+        const accelLabel = metalStr ? `${metalStr} 硬件加速` : '—';
+        if (valArchEl) valArchEl.textContent = accelLabel;
         const valMetalEl = document.getElementById('hw-gpu-val-metal');
-        if (valMetalEl) valMetalEl.textContent = `${metalStr} 硬件加速`;
+        if (valMetalEl) valMetalEl.textContent = accelLabel;
 
-        const utilPct = (gpu.utilizationPct != null && !isNaN(gpu.utilizationPct)) ? Math.round(gpu.utilizationPct) : 0;
-        if (valUtilEl) valUtilEl.textContent = `${utilPct} %`;
+        const utilPct = (gpu.utilizationPct != null && !isNaN(gpu.utilizationPct)) ? Math.round(gpu.utilizationPct) : null;
+        if (valUtilEl) valUtilEl.textContent = utilPct != null ? `${utilPct} %` : '—';
         const valLoadEl = document.getElementById('hw-gpu-val-load');
-        if (valLoadEl) valLoadEl.textContent = `${utilPct} %`;
+        if (valLoadEl) valLoadEl.textContent = utilPct != null ? `${utilPct} %` : '—';
 
         const badgeMetalEl = document.getElementById('hw-gpu-badge-metal') || document.getElementById('hw-gpu-badge');
-        if (badgeMetalEl) badgeMetalEl.textContent = metalStr;
+        if (badgeMetalEl) badgeMetalEl.textContent = metalStr || 'GPU';
 
-        const total = gpu.totalGb || 1;
-        const pctAlloc = Math.min(100, (allocGb / total) * 100);
+        const total = hasVram ? gpu.totalGb : 1;
+        const pctAlloc = freeGb != null ? Math.min(100, (allocGb / total) * 100) : 0;
         updateDonutArc('hw-gpu-arc-alloc', pctAlloc, 439.82, 0);
 
         const loadValEl = document.getElementById('hw-gpu-load-val') || document.getElementById('hw-gpu-util');
         const engineValEl = document.getElementById('hw-gpu-engine-val') || document.getElementById('hw-gpu-family');
-        if (loadValEl) loadValEl.textContent = `${utilPct}%`;
-        if (engineValEl) engineValEl.textContent = metalStr;
+        if (loadValEl) loadValEl.textContent = utilPct != null ? `${utilPct}%` : '—';
+        if (engineValEl) engineValEl.textContent = metalStr || '—';
 
         const gpuListEl = document.getElementById('hw-gpu-proc-list');
         if (gpuListEl && Array.isArray(gpu.topProcesses)) {
-          gpuListEl.innerHTML = '';
+          gpuListEl.textContent = gpu.topProcesses.length ? '' : '未获取到进程显存占用';
           gpu.topProcesses.forEach(proc => {
             const badge = (proc.cpuPct != null && proc.cpuPct > 0) ? `${proc.cpuPct.toFixed(1)}%` : (proc.memText || (proc.memGb != null ? proc.memGb.toFixed(2) + ' GB' : '--'));
             const pct = (proc.cpuPct != null && proc.cpuPct > 0) ? proc.cpuPct : (gpu.totalGb && proc.memGb ? (proc.memGb / gpu.totalGb) * 100 : 15);
@@ -1304,59 +1021,42 @@ async function refreshDetailedHardwareDashboard() {
     try {
       if (disk) {
         const diskTitleEl = document.getElementById('hw-disk-title');
-        if (diskTitleEl && disk.diskName) diskTitleEl.textContent = disk.diskName;
+        if (diskTitleEl) diskTitleEl.textContent = disk.diskName || '本地磁盘';
+        const diskFsEl = document.getElementById('hw-disk-fs');
+        if (diskFsEl) diskFsEl.textContent = disk.filesystem || '—';
 
         const diskAvailEl = document.getElementById('hw-disk-avail');
         const diskTotalEl = document.getElementById('hw-disk-total');
-        if (diskAvailEl && disk.availableGb != null) diskAvailEl.textContent = `${disk.availableGb.toFixed(2)} GB`;
-        if (diskTotalEl && disk.totalGb != null) diskTotalEl.textContent = `(总共 ${disk.totalGb.toFixed(2)} GB)`;
+        if (diskAvailEl) diskAvailEl.textContent = disk.availableGb != null ? `${disk.availableGb.toFixed(2)} GB` : '—';
+        if (diskTotalEl) diskTotalEl.textContent = disk.totalGb != null ? `(总共 ${disk.totalGb.toFixed(2)} GB)` : '';
 
-        const catGb = (key) => {
-          const v = disk.categories && disk.categories[key];
-          if (v == null) return 0;
-          return typeof v === 'object' ? (v.gb || 0) : Number(v) || 0;
-        };
-        const setDiskVal = (id, val) => {
-          const el = document.getElementById(id);
-          if (el) el.textContent = val;
-        };
-        setDiskVal('hw-disk-val-apps', `${catGb('apps').toFixed(2)} GB`);
-        setDiskVal('hw-disk-val-docs', `${catGb('docs').toFixed(2)} GB`);
-        setDiskVal('hw-disk-val-pics', `${catGb('pics').toFixed(2)} GB`);
-        setDiskVal('hw-disk-val-video', `${catGb('video').toFixed(2)} GB`);
-        setDiskVal('hw-disk-val-audio', `${catGb('audio') < 1 ? (catGb('audio') * 1024).toFixed(1) + ' MB' : catGb('audio').toFixed(2) + ' GB'}`);
-        setDiskVal('hw-disk-val-other', `${catGb('other').toFixed(2)} GB`);
-
-        const c = 238.76;
-        const total = disk.totalGb || 1;
-        let curOffset = 0;
-        const setDonutSeg = (id, gb) => {
-          const segEl = document.getElementById(id);
-          if (!segEl) return;
-          const pct = Math.max(0, gb / total);
-          const len = pct * c;
-          const gap = c - len;
-          segEl.style.strokeDasharray = `${len} ${gap}`;
-          segEl.style.strokeDashoffset = `${-curOffset}`;
-          curOffset += len;
-        };
-
-        setDonutSeg('hw-disk-seg-apps', catGb('apps'));
-        setDonutSeg('hw-disk-seg-docs', catGb('docs'));
-        setDonutSeg('hw-disk-seg-pics', catGb('pics'));
-        setDonutSeg('hw-disk-seg-video', catGb('video'));
-        setDonutSeg('hw-disk-seg-audio', catGb('audio'));
-        setDonutSeg('hw-disk-seg-other', catGb('other'));
+        const circumference = 238.76;
+        let offset = 0;
+        for (const key of ['apps', 'docs', 'pics', 'video', 'audio', 'other']) {
+          const category = disk.categories?.[key];
+          const gb = category?.gb ?? category;
+          const measured = Number.isFinite(gb) && gb >= 0;
+          const label = document.getElementById('hw-disk-val-' + key);
+          if (label) label.textContent = !measured ? '—' : gb > 0 && gb < 1
+            ? (gb * 1024).toFixed(1) + ' MB' : gb.toFixed(2) + ' GB';
+          const segment = document.getElementById('hw-disk-seg-' + key);
+          if (!segment) continue;
+          const ratio = measured && disk.totalGb > 0 ? Math.min(1, gb / disk.totalGb) : 0;
+          const length = Math.min(circumference - offset, ratio * circumference);
+          segment.style.strokeDasharray = `${length} ${circumference - length}`;
+          segment.style.strokeDashoffset = String(-offset);
+          offset += length;
+        }
 
         const healthValEl = document.getElementById('hw-disk-health-val');
         const healthDescEl = document.getElementById('hw-disk-health-desc');
-        if (healthValEl && disk.healthPct != null) healthValEl.textContent = `${disk.healthPct}%`;
-        if (healthDescEl && disk.healthDesc) healthDescEl.textContent = disk.healthDesc;
+        if (healthValEl) healthValEl.textContent = disk.healthPct != null ? `${disk.healthPct}%` : '—';
+        if (healthDescEl) healthDescEl.textContent = disk.healthDesc || '需要管理员权限或专用探针才能读取 SMART 健康度。';
 
         const tempValEl = document.getElementById('hw-disk-temp-val');
         const tempDescEl = document.getElementById('hw-disk-temp-desc');
-        if (tempValEl && disk.tempC != null) tempValEl.textContent = `${disk.tempC}℃`;
-        if (tempDescEl && disk.tempDesc) tempDescEl.textContent = disk.tempDesc;
+        if (tempValEl) tempValEl.textContent = disk.tempCelsius != null ? `${disk.tempCelsius}℃` : '—';
+        if (tempDescEl) tempDescEl.textContent = disk.tempDesc || '该盘未暴露温度传感器读数。';
       }
     } catch (diskErr) {
       console.error('Render Disk card error:', diskErr);

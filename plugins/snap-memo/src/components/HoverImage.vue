@@ -10,7 +10,7 @@
 import { computed, ref, watch } from 'vue'
 import type { AppStore } from '../store/appStore'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -153,14 +153,17 @@ async function openSystem(): Promise<void> {
   align-items: center;
   justify-content: center;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 6px;
+  border-radius: var(--sm-radius-s);
   background: rgba(15, 19, 28, 0.86);
   color: #fff;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .himg-btn:hover {
   background: rgba(15, 19, 28, 0.97);
+}
+
+.himg-btn:active {
+  transform: translateY(0.5px);
 }
 </style>

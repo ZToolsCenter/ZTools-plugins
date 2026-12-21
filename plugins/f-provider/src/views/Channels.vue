@@ -1,950 +1,227 @@
 <script setup lang="ts">
-import { onMounted, ref, reactive, computed } from 'vue'
-import { ZInput, ZSelect, ZButton, ZTag, ZModal, useToast } from 'ztools-ui'
+import { computed, ref, watch } from 'vue'
+import { useConfirmDialog, useToast, ZModal } from 'ztools-ui'
 import { useNativeEngine } from '../composables/useNativeEngine'
 import { useLatexEngine } from '../composables/useLatexEngine'
 import ProviderLogo from '../components/ProviderLogo.vue'
+import UiIcon from '../components/UiIcon.vue'
+import UiSelect from '../components/UiSelect.vue'
 import wechatLogo from '../assets/wechat.png'
 
-/**
- * 渠道页（原「设置」页改名，合并了「引擎管理」+「翻译设置」）：统一卡片网格。
- *  - 每张卡片只展示基础信息（头像 / 名称 / 状态 / 简述），尺寸一致，一排 3 张。
- *  - 引擎卡：状态标签 + 进度/错误内联；操作（下载/重下/删除）集中在卡片底部。
- *  - 翻译服务卡（百度/谷歌/有道/微软）：基础信息 + 「配置」按钮，点击弹出 Modal 改凭据。
- *
- * 凭据敏感字段（百度/有道）走 dbCryptoStorage，非敏感配置走 dbStorage
- * ——由 preload 的 setTranslateSettings 自动分流；微软改用免 key 端点后无配置项。
- *
- * 改名缘由：本页管的是「用哪家引擎 / 翻译服务及其凭据」，即渠道本身；
- * 插件自身的行为开关（导航常驻 / 聚合段落 / 历史记录）在 views/Settings.vue。
- */
-
 const { success, error } = useToast()
-
-// ─── OCR 引擎 ────────────────────────────────────────────────────────
-const {
-  nativeState,
-  downloadPercent,
-  downloadLoaded,
-  downloadTotal,
-  nativeError,
-  nativeVersion,
-  nativeMissing,
-  nativeReady,
-  isBusy,
-  checkNative,
-  downloadNative,
-  removeNative,
-  formatBytes
-} = useNativeEngine()
-
-// 状态映射为 ZTag 类型与文案
-function engineTag(): {
-  type: 'success' | 'primary' | 'warning' | 'danger' | 'info'
-  text: string
-} {
-  switch (nativeState.value) {
-    case 'ready':
-      return { type: 'success', text: '已安装' }
-    case 'downloading':
-      return { type: 'primary', text: '下载中' }
-    case 'extracting':
-      return { type: 'primary', text: '安装中' }
-    case 'missing':
-      return { type: 'warning', text: '未安装' }
-    case 'error':
-      return { type: 'danger', text: '错误' }
-    default:
-      return { type: 'info', text: '检查中' }
-  }
+const { confirm } = useConfirmDialog()
+const native = useNativeEngine()
+const latex = useLatexEngine()
+const host = !!window.services
+const status = { checking: '检查中', missing: '未安装', downloading: '下载中', extracting: '安装中', ready: '已安装', error: '下载失败' }
+const engines = computed(() => [
+  { id: 'native', title: '文字与表格', desc: '微信 OCR · 约 80 MB', state: native.nativeState.value, percent: native.downloadPercent.value,
+    detail: native.nativeError.value, download: native.downloadNative, cancel: native.cancelNative, remove: native.removeNative },
+  { id: 'latex', title: '公式识别', desc: 'LaTeX · 约 180 MB', state: latex.latexState.value, percent: latex.downloadPercent.value,
+    detail: latex.latexError.value, download: latex.downloadLatex, cancel: latex.cancelLatex, remove: latex.removeLatex }
+])
+const expanded = ref('')
+const models = ref<{ id: string; label: string }[]>([])
+const items = {
+  'ai-ocr': 'AI 识别', 'image-host': '图片传输', microsoft: '微软翻译', google: '谷歌翻译', baidu: '百度翻译', youdao: '有道翻译', 'ai-translation': 'AI 翻译'
 }
-
-async function handleDownload(): Promise<void> {
-  const ok = await downloadNative()
-  if (!ok && nativeError.value) error(nativeError.value)
-}
-
-function handleRemove(): void {
-  removeNative()
-}
-
-// ─── LaTeX 公式识别引擎 ────────────────────────────────────────────────
-// 与 OCR 引擎完全独立的下载/状态机：复用 useLatexEngine（结构与 useNativeEngine 一致）。
-// 由于两个 composable 都导出 downloadPercent / downloadLoaded / downloadTotal /
-// isBusy / formatBytes，这里对 LaTeX 的同名状态做别名解构，避免与 OCR 冲突。
-const {
-  latexState,
-  downloadPercent: latexPercent,
-  downloadLoaded: latexLoaded,
-  downloadTotal: latexTotal,
-  latexError,
-  latexVersion,
-  latexMissing,
-  latexReady,
-  isBusy: latexBusy,
-  checkLatex,
-  downloadLatex,
-  removeLatex,
-  formatBytes: latexFormatBytes
-} = useLatexEngine()
-
-// LaTeX 状态映射为 ZTag 类型与文案（与 engineTag 同构）
-function latexTag(): {
-  type: 'success' | 'primary' | 'warning' | 'danger' | 'info'
-  text: string
-} {
-  switch (latexState.value) {
-    case 'ready':
-      return { type: 'success', text: '已安装' }
-    case 'downloading':
-      return { type: 'primary', text: '下载中' }
-    case 'extracting':
-      return { type: 'primary', text: '安装中' }
-    case 'missing':
-      return { type: 'warning', text: '未安装' }
-    case 'error':
-      return { type: 'danger', text: '错误' }
-    default:
-      return { type: 'info', text: '检查中' }
-  }
-}
-
-async function handleLatexDownload(): Promise<void> {
-  const ok = await downloadLatex()
-  if (!ok && latexError.value) error(latexError.value)
-}
-
-function handleLatexRemove(): void {
-  removeLatex()
-}
-
-// ─── 翻译设置 ────────────────────────────────────────────────────────
-const baidu = ref({ appID: '', appKey: '' })
-const youdao = ref({ appKey: '', appSecret: '' })
-
-// AI 翻译：复用宿主已配置的 AI 模型，仅存模型选择与 prompt 模板（不存密钥）。
-// AI 识别：统一视觉模型设置，识图 / 公式 / 表格共用同一个模型；提示词内置，不提供编辑。
-const aiTranslation = ref({ model: '', systemPrompt: '' })
-const aiOcr = ref({ model: '' })
-// 图床设置（AI 识别共用）：默认开启，关闭则 AI 识别回退 base64 直传。
-const imageHost = ref<ImageHostSettings>({ enabled: true, type: 'img-scdn' })
-// 宿主已配置的 AI 模型列表（ztools.allAiModels()），用于模型下拉。
-const aiModels = ref<{ id: string; label: string }[]>([])
-// 模型下拉选项：未配置模型时只给一个禁用占位，避免误选空值。
-const aiModelOptions = computed(() => {
-  if (!aiModels.value.length) return [{ label: '尚未配置 AI 模型', value: '', disabled: true }]
-  return [{ label: '使用 ZTools 默认模型', value: '' }, ...aiModels.value.map((m) => ({ label: m.label, value: m.id }))]
-})
-
-// 图床类型下拉：后续新增图床在此加一项 + ImageHostType 联合类型扩一项。
-const imageHostTypeOptions = [
-  { label: 'img.scdn.io', value: 'img-scdn' }
+type Service = keyof typeof items
+const groups: { title: string; keys: Service[] }[] = [
+  { title: 'AI 识别与图片传输', keys: ['ai-ocr', 'image-host'] },
+  { title: '翻译服务', keys: ['microsoft', 'google', 'baidu', 'youdao', 'ai-translation'] }
 ]
+const active = ref<Service>('ai-ocr')
+const modal = ref(false)
+const available = ref(false)
+const model = ref('')
+/** 宿主模型列表可能延后返回，列表缺失时仍显示已保存的模型。 */
+const modelOptions = computed(() => {
+  const options = models.value.map(item => ({ value: item.id, label: item.label || item.id }))
+  if (model.value && !options.some(item => item.value === model.value)) {
+    options.unshift({ value: model.value, label: model.value })
+  }
+  return [{ value: '', label: active.value === 'ai-ocr' ? '未选择视觉模型' : '使用 ZTools 默认模型' }, ...options]
+})
+const prompt = ref('')
+const viaHost = ref(true)
+const litterboxFallback = ref(false)
+const account = ref('')
+const secret = ref('')
+const summaries = ref<Partial<Record<Service, string>>>({ google: '无需密钥', microsoft: '无需密钥' })
+const infoOnly = computed(() => active.value === 'google' || active.value === 'microsoft')
 
-async function loadSettings(): Promise<void> {
+/** 行摘要只反映保存的配置，不将已填写凭据视作请求验证通过。 */
+function refresh() {
+  if (!host) return
   try {
     const b = window.services.getTranslateSettings('baidu')
-    baidu.value = { appID: b.appID || '', appKey: b.appKey || '' }
     const y = window.services.getTranslateSettings('youdao')
-    youdao.value = { appKey: y.appKey || '', appSecret: y.appSecret || '' }
-    // AI 翻译 / AI 识别配置回填
-    const at = window.services.getTranslateSettings('ai-translation')
-    aiTranslation.value = { model: at.model || '', systemPrompt: at.systemPrompt || '' }
-    const ao = window.services.getOcrSettings('ai-ocr')
-    aiOcr.value = { model: ao.model || '' }
-    // 图床配置回填（enabled 默认 true：旧数据无该 key 时兜底为开启）
-    const ih = window.services.getImageHostSettings()
-    imageHost.value = {
-      enabled: ih.enabled !== false,
-      type: (ih.type as ImageHostType) || 'img-scdn'
-    }
-    // 拉取宿主已配置的 AI 模型列表，用于模型下拉
-    try {
-      const list = await window.ztools.allAiModels()
-      aiModels.value = (list || []).map((m) => ({ id: m.id, label: m.label }))
-    } catch (e) {
-      console.error('加载宿主 AI 模型列表失败', e)
-      aiModels.value = []
-    }
-  } catch (e) {
-    console.error('加载翻译设置失败', e)
-  }
+    Object.assign(summaries.value, {
+      baidu: b.appID && b.appKey ? '已填写凭据' : '待配置',
+      youdao: y.appKey && y.appSecret ? '已填写凭据' : '待配置',
+      'ai-translation': window.services.getTranslateSettings('ai-translation').model || '使用宿主默认模型',
+      'ai-ocr': window.services.getOcrSettings('ai-ocr').model || '待选择视觉模型',
+      'image-host': window.services.getImageHostSettings().enabled !== false ? '经图床上传' : '直传模型'
+    })
+    available.value = true
+  } catch { available.value = false; error('服务配置读取失败，请重新打开设置') }
 }
 
-// 逐卡保存的 loading 态
-const saving = ref(false)
-
-async function saveProvider(
-  p:
-    | 'baidu'
-    | 'youdao'
-    | 'microsoft'
-    | 'ai-translation'
-    | 'ai-ocr'
-    | 'image-host'
-): Promise<void> {
-  saving.value = true
+/** 打开时读取单项配置，取消后不污染列表状态或其他服务。 */
+function open(id: Service) {
+  active.value = id
   try {
-    if (p === 'baidu') window.services.setTranslateSettings('baidu', { ...baidu.value })
-    else if (p === 'youdao')
-      window.services.setTranslateSettings('youdao', { ...youdao.value })
-    else if (p === 'ai-translation')
-      window.services.setTranslateSettings('ai-translation', { ...aiTranslation.value })
-    else if (p === 'ai-ocr') window.services.setOcrSettings('ai-ocr', { model: aiOcr.value.model })
-    else if (p === 'image-host')
-      window.services.setImageHostSettings({ ...imageHost.value })
-    success('已保存')
-    closeModal()
-  } catch (e: any) {
-    error(e?.message ? String(e.message) : '保存失败')
-  } finally {
-    saving.value = false
-  }
+    if (id === 'baidu') {
+      const value = window.services.getTranslateSettings(id)
+      account.value = value.appID || ''
+      secret.value = value.appKey || ''
+    } else if (id === 'youdao') {
+      const value = window.services.getTranslateSettings(id)
+      account.value = value.appKey || ''
+      secret.value = value.appSecret || ''
+    } else if (id === 'ai-translation') {
+      const value = window.services.getTranslateSettings(id)
+      model.value = value.model || ''
+      prompt.value = value.systemPrompt || ''
+    } else if (id === 'ai-ocr') model.value = window.services.getOcrSettings(id).model || ''
+    else if (id === 'image-host') {
+      const settings = window.services.getImageHostSettings()
+      viaHost.value = settings.enabled !== false
+      litterboxFallback.value = settings.litterboxFallback === true
+    }
+    modal.value = true
+  } catch { error('无法读取该服务配置') }
+}
+watch(modal, show => { if (!show) account.value = secret.value = '' })
+
+/** 只持久化当前表单，凭据继续交给 preload 的隔离存储处理。 */
+function save() {
+  try {
+    switch (active.value) {
+      case 'baidu': window.services.setTranslateSettings('baidu', { appID: account.value, appKey: secret.value }); break
+      case 'youdao': window.services.setTranslateSettings('youdao', { appKey: account.value, appSecret: secret.value }); break
+      case 'ai-translation': window.services.setTranslateSettings('ai-translation', { model: model.value, systemPrompt: prompt.value }); break
+      case 'ai-ocr': window.services.setOcrSettings('ai-ocr', { model: model.value }); break
+      case 'image-host':
+        window.services.setImageHostSettings({
+          enabled: viaHost.value, type: 'img-scdn', litterboxFallback: viaHost.value && litterboxFallback.value
+        })
+        break
+      default: return
+    }
+    modal.value = false
+    refresh()
+    success('配置已保存')
+  } catch { error('保存失败，请检查服务配置') }
 }
 
-// ─── Provider 元数据 ─────────────────────────────────────────────────
-type ProviderKey =
-  | 'baidu'
-  | 'google'
-  | 'youdao'
-  | 'microsoft'
-  | 'ai-translation'
-  | 'ai-ocr'
-  | 'image-host'
-
-interface ProviderMeta {
-  key: ProviderKey
-  name: string
-  desc: string
-  docsUrl?: string
+/** 卸载前明确提示哪些本机识别能力将暂停。 */
+async function uninstall(engine: typeof engines.value[number]) {
+  const ok = await confirm({ title: `删除${engine.title}引擎`, message: '删除后需重新下载才能使用该本机引擎。历史记录不受影响。', type: 'danger', confirmText: '删除引擎' })
+  if (ok) { engine.remove(); expanded.value = '' }
 }
 
-const providers: ProviderMeta[] = [
-  {
-    key: 'baidu',
-    name: '百度翻译',
-    desc: '通用文本翻译，需配置 AppID 与 AppKey。',
-    docsUrl: 'https://fanyi-api.baidu.com/'
-  },
-  {
-    key: 'google',
-    name: '谷歌翻译',
-    desc: '官方免费接口，免授权开箱即用，国内需系统代理。'
-  },
-  {
-    key: 'youdao',
-    name: '有道翻译',
-    desc: '有道智云，需配置 AppKey 与 AppSecret。',
-    docsUrl: 'https://ai.youdao.com/'
-  },
-  {
-    key: 'microsoft',
-    name: '微软翻译',
-    desc: '免授权，走 Edge 浏览器内置翻译端点，开箱即用。'
-  },
-  {
-    key: 'ai-translation',
-    name: 'AI 翻译',
-    desc: '基于大语言模型翻译，复用 ZTools 已配置的 AI 模型，无需密钥。'
-  },
-  {
-    key: 'ai-ocr',
-    name: 'AI 识别',
-    desc: '统一视觉模型：识别图片文字 / 数学公式 / 表格，需选择支持视觉的模型，提示词内置。'
-  },
-  {
-    key: 'image-host',
-    name: '图床',
-    desc: 'AI 识别的图片来源：先上传图床再发 AI（省 token、防截断），默认开启，失败自动回退直传。',
-    docsUrl: 'https://img.scdn.io/api_docs.php'
-  }
-]
-
-// 各 provider 是否已配置（用于状态标签）
-const configured = computed(
-  () =>
-    ({
-      baidu: !!(baidu.value.appID && baidu.value.appKey),
-      google: true,
-      youdao: !!(youdao.value.appKey && youdao.value.appSecret),
-      microsoft: true,
-      'ai-translation': true, // 模型可留空走宿主默认，始终视为可用
-      'ai-ocr': !!aiOcr.value.model,
-      'image-host': imageHost.value.enabled
-    }) as Record<ProviderKey, boolean>
-)
-
-function providerStatus(
-  p: ProviderMeta
-): { type: 'success' | 'warning'; text: string } {
-  if (p.key === 'google' || p.key === 'microsoft' || p.key === 'ai-translation')
-    return { type: 'success', text: '已安装' }
-  if (p.key === 'image-host')
-    return imageHost.value.enabled
-      ? { type: 'success', text: '已启用' }
-      : { type: 'warning', text: '已停用' }
-  return configured.value[p.key]
-    ? { type: 'success', text: '已安装' }
-    : { type: 'warning', text: '待配置' }
+/** 读取宿主模型，未提供列表时保留已选模型。 */
+async function loadModels() {
+  try { models.value = (await window.ztools.allAiModels()) || [] } catch { models.value = [] }
 }
-
-// ─── 弹窗 ────────────────────────────────────────────────────────────
-const modalVisible = ref(false)
-const activeProvider = ref<ProviderMeta | null>(null)
-
-function openConfig(p: ProviderMeta): void {
-  activeProvider.value = p
-  modalVisible.value = true
-}
-
-function closeModal(): void {
-  modalVisible.value = false
-}
-
-onMounted(() => {
-  checkNative()
-  checkLatex()
-  loadSettings()
-})
+if (host) { native.checkNative(); latex.checkLatex(); refresh(); loadModels() }
 </script>
 
 <template>
-  <div class="settings">
-    <!-- 页头 -->
-    <header class="page-head">
-      <div>
-        <h2 class="page-title">渠道</h2>
-        <p class="page-sub">OCR 引擎与翻译服务</p>
+  <div class="services fp-options fp-reveal">
+    <div v-if="!host" class="fp-meta">浏览器预览 · 在 ZTools 中可查看安装状态和配置服务</div>
+    <h2 class="fp-heading">本机识别引擎</h2>
+    <section class="fp-sheet">
+      <div v-for="engine in engines" :key="engine.id" class="fp-option row">
+        <img v-if="engine.id === 'native'" :src="wechatLogo" alt="" width="24" height="24">
+        <span v-else class="formula" aria-hidden="true">∑</span>
+        <div class="name">{{ engine.title }}<div class="fp-meta">{{ engine.desc }}</div></div>
+        <span class="state fp-meta" role="status">{{ host ? status[engine.state] : '请在宿主中查看' }}{{ engine.state === 'downloading' ? ` ${engine.percent}%` : '' }}</span>
+        <button v-if="engine.state === 'ready'" class="fp-btn secondary" :aria-expanded="expanded === engine.id" @click="expanded = expanded === engine.id ? '' : engine.id">{{ expanded === engine.id ? '收起' : '管理' }}</button>
+        <button v-else-if="engine.state === 'downloading'" class="fp-btn secondary" @click="engine.cancel()">取消</button>
+        <button v-else class="fp-btn secondary" :disabled="!host || !['missing','error'].includes(engine.state)" @click="engine.download()">{{ engine.state === 'error' ? '重试' : '下载' }}</button>
+        <div v-if="expanded === engine.id && engine.state === 'ready'" class="more">
+          <button class="fp-btn secondary" @click="engine.download()">重新下载</button>
+          <button class="fp-btn fp-error" @click="uninstall(engine)">删除引擎</button>
+        </div>
+        <progress v-if="engine.state === 'downloading'" class="more" :value="engine.percent" max="100" />
+        <div v-if="engine.state === 'error'" class="more fp-error">{{ engine.detail }}</div>
       </div>
-    </header>
-
-    <!-- 卡片网格：引擎 + 翻译服务，统一尺寸，一排 3 张 -->
-    <div class="card-grid">
-      <!-- OCR 引擎卡 -->
-      <section class="card">
-        <header class="card-head">
-          <div class="card-avatar" :class="['s-' + nativeState]">
-            <img class="ocr-logo" :src="wechatLogo" alt="微信 OCR" draggable="false" />
-            <span v-if="nativeState === 'checking'" class="avatar-spin"></span>
-          </div>
-          <div class="card-title">
-            <span class="title-name">OCR 引擎</span>
-            <ZTag :type="engineTag().type" size="small">{{ engineTag().text }}</ZTag>
-          </div>
-        </header>
-
-        <div class="card-body">
-          <p class="card-desc">
-            微信内置 OCR 引擎，约 80MB，首次使用需下载。
-          </p>
-
-          <!-- 进度 / 错误 / 缺失 / 就绪：内联在卡片体内，保证卡片尺寸稳定 -->
-          <div v-if="nativeState === 'downloading'" class="inline-progress">
-            <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: downloadPercent + '%' }"></div>
-            </div>
-            <div class="progress-meta">
-              <span>{{ downloadPercent }}%</span>
-              <span>{{ formatBytes(downloadLoaded)
-              }}<template v-if="downloadTotal"> / {{ formatBytes(downloadTotal) }}</template></span>
-            </div>
-          </div>
-          <div v-else-if="nativeState === 'extracting'" class="inline-progress">
-            <div class="progress-bar">
-              <div class="progress-fill progress-indeterminate"></div>
-            </div>
-            <div class="progress-meta"><span>正在安装，请稍候</span></div>
-          </div>
-          <div v-else-if="nativeState === 'error'" class="inline-error">
-            下载失败：{{ nativeError }}
-          </div>
+    </section>
+    <template v-for="group in groups" :key="group.title">
+      <h2 class="fp-heading">{{ group.title }}</h2>
+      <section class="fp-sheet">
+        <div v-for="id in group.keys" :key="id" class="fp-option row">
+          <ProviderLogo :name="id" />
+          <span class="name">{{ items[id] }}</span>
+          <span class="state fp-meta" :title="summaries[id]">{{ summaries[id] || '请在宿主中查看' }}</span>
+          <button class="fp-btn secondary" :disabled="!available && id !== 'google' && id !== 'microsoft'" :aria-label="items[id] + '详情'" @click="open(id)">{{ id === 'google' || id === 'microsoft' ? '说明' : '配置' }}</button>
         </div>
-
-        <footer class="card-foot">
-          <span></span>
-          <span class="foot-actions">
-            <template v-if="nativeState === 'missing'">
-              <ZButton type="primary" size="small" :disabled="isBusy" @click="handleDownload">
-                下载
-              </ZButton>
-            </template>
-            <template v-else-if="nativeState === 'error'">
-              <ZButton type="primary" size="small" :disabled="isBusy" @click="handleDownload">
-                重试
-              </ZButton>
-            </template>
-            <template v-else-if="nativeReady">
-              <ZButton size="small" :disabled="isBusy" @click="handleDownload">重新下载</ZButton>
-              <ZButton size="small" :disabled="isBusy" @click="handleRemove">删除</ZButton>
-            </template>
-            <template v-else>
-              <ZButton size="small" disabled>{{ engineTag().text }}…</ZButton>
-            </template>
-          </span>
-        </footer>
       </section>
-
-      <!-- LaTeX 公式识别引擎卡 -->
-      <section class="card">
-        <header class="card-head">
-          <div class="card-avatar" :class="['s-' + latexState]">
-            <svg
-              class="latex-logo"
-              xmlns="http://www.w3.org/2000/svg"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path
-                fill="currentColor"
-                d="M5 4h3l2 4-1.5 1.5C9.5 12 11 13.5 13 14.5l1.5-1.5 4 2v3a1 1 0 0 1-1 1c-5 0-12-7-12-12a1 1 0 0 1 1-1Z"
-              />
-            </svg>
-            <span v-if="latexState === 'checking'" class="avatar-spin"></span>
-          </div>
-          <div class="card-title">
-            <span class="title-name">公式识别</span>
-            <ZTag :type="latexTag().type" size="small">{{ latexTag().text }}</ZTag>
-          </div>
-        </header>
-
-        <div class="card-body">
-          <p class="card-desc">
-            本地 ONNX 神经网络引擎，离线识别数学公式为 LaTeX，首次使用需下载。
-          </p>
-
-          <!-- 进度 / 错误：内联在卡片体内，与 OCR 卡保持一致 -->
-          <div v-if="latexState === 'downloading'" class="inline-progress">
-            <div class="progress-bar">
-              <div class="progress-fill" :style="{ width: latexPercent + '%' }"></div>
-            </div>
-            <div class="progress-meta">
-              <span>{{ latexPercent }}%</span>
-              <span>{{ latexFormatBytes(latexLoaded)
-              }}<template v-if="latexTotal"> / {{ latexFormatBytes(latexTotal) }}</template></span>
-            </div>
-          </div>
-          <div v-else-if="latexState === 'extracting'" class="inline-progress">
-            <div class="progress-bar">
-              <div class="progress-fill progress-indeterminate"></div>
-            </div>
-            <div class="progress-meta"><span>正在安装，请稍候</span></div>
-          </div>
-          <div v-else-if="latexState === 'error'" class="inline-error">
-            下载失败：{{ latexError }}
-          </div>
-        </div>
-
-        <footer class="card-foot">
-          <span></span>
-          <span class="foot-actions">
-            <template v-if="latexState === 'missing'">
-              <ZButton type="primary" size="small" :disabled="latexBusy" @click="handleLatexDownload">
-                下载
-              </ZButton>
-            </template>
-            <template v-else-if="latexState === 'error'">
-              <ZButton type="primary" size="small" :disabled="latexBusy" @click="handleLatexDownload">
-                重试
-              </ZButton>
-            </template>
-            <template v-else-if="latexReady">
-              <ZButton size="small" :disabled="latexBusy" @click="handleLatexDownload">重新下载</ZButton>
-              <ZButton size="small" :disabled="latexBusy" @click="handleLatexRemove">删除</ZButton>
-            </template>
-            <template v-else>
-              <ZButton size="small" disabled>{{ latexTag().text }}…</ZButton>
-            </template>
-          </span>
+    </template>
+    <ZModal v-model:show="modal" preset="card" :to="false">
+      <form class="service-form" @submit.prevent="save">
+        <h3 data-modal-drag-handle><ProviderLogo :name="active" />{{ items[active] }}</h3>
+        <template v-if="active === 'baidu' || active === 'youdao'">
+          <label>{{ active === 'baidu' ? 'AppID' : 'AppKey' }}<input v-model="account" class="fp-field" type="password" autocomplete="off"></label>
+          <label>{{ active === 'baidu' ? 'AppKey' : 'AppSecret' }}<input v-model="secret" class="fp-field" type="password" autocomplete="new-password"></label>
+          <a :href="active === 'baidu' ? 'https://fanyi-api.baidu.com/' : 'https://ai.youdao.com/'" target="_blank" rel="noopener">申请翻译凭据 <UiIcon name="external" :size="14" /></a>
+        </template>
+        <template v-else-if="active === 'ai-ocr' || active === 'ai-translation'">
+          <label>{{ active === 'ai-ocr' ? '视觉模型' : '翻译模型' }}
+            <UiSelect v-model="model" :label="active === 'ai-ocr' ? '视觉模型' : '翻译模型'" :options="modelOptions" />
+          </label>
+          <label v-if="active === 'ai-translation'">系统提示词（可用 {from} 与 {to}）<textarea v-model="prompt" rows="4" class="fp-field" /></label>
+          <div class="fp-meta">{{ !models.length ? '请先在 ZTools 设置中添加 AI 模型' : active === 'ai-ocr' ? '请选择支持图片输入的模型，文字、公式和表格共用此设置' : '使用 ZTools 中配置的模型和凭据' }}</div>
+        </template>
+        <template v-else-if="active === 'image-host'">
+          <label class="check fp-switch"><input v-model="viaHost" type="checkbox" role="switch">使用 img.scdn.io 图床</label>
+          <template v-if="viaHost">
+            <label class="check fp-switch"><input v-model="litterboxFallback" type="checkbox" role="switch">主图床上传失败时改用 Litterbox</label>
+            <span class="fp-meta">持有图床链接的人可查看图片。启用备用后，主图床上传失败时会将同一张图片发至 Litterbox，保留 1 小时。</span>
+          </template>
+          <span class="fp-meta">关闭图床或所有上传尝试都失败时，图片直接发送给视觉模型。</span>
+          <div><a href="https://img.scdn.io/api_docs.php" target="_blank" rel="noopener">SCDN 说明 <UiIcon name="external" :size="14" /></a> · <a href="https://litterbox.catbox.moe/faq.php" target="_blank" rel="noopener">Litterbox 说明 <UiIcon name="external" :size="14" /></a></div>
+        </template>
+        <div v-else>{{ items[active] }}通过 {{ active === 'microsoft' ? 'Edge' : 'Google' }} 在线翻译接口处理文字，无需填写密钥。连接失败时可切换服务。</div>
+        <footer>
+          <button type="button" class="fp-btn" @click="modal = false">{{ infoOnly ? '关闭' : '取消' }}</button>
+          <button v-if="!infoOnly" class="fp-btn primary" type="submit">保存</button>
         </footer>
-      </section>
-
-      <!-- 翻译服务卡 -->
-      <section
-        v-for="p in providers"
-        :key="p.key"
-        class="card"
-      >
-        <header class="card-head">
-          <div class="card-avatar">
-            <ProviderLogo :name="p.key" />
-          </div>
-          <div class="card-title">
-            <span class="title-name">{{ p.name }}</span>
-            <ZTag :type="providerStatus(p).type" size="small">
-              {{ providerStatus(p).text }}
-            </ZTag>
-          </div>
-        </header>
-
-        <div class="card-body">
-          <p class="card-desc">{{ p.desc }}</p>
-          <div v-if="p.key === 'baidu' && configured.baidu" class="inline-ready">凭据已配置</div>
-          <div v-else-if="p.key === 'youdao' && configured.youdao" class="inline-ready">凭据已配置</div>
-          <div v-else-if="p.key === 'google'" class="inline-hint">免授权开箱即用</div>
-          <div v-else-if="p.key === 'microsoft'" class="inline-hint">免授权开箱即用</div>
-        </div>
-
-        <footer class="card-foot">
-          <a
-            v-if="p.docsUrl"
-            class="docs-link"
-            :href="p.docsUrl"
-            target="_blank"
-            rel="noopener"
-          >
-            申请凭据 ↗
-          </a>
-          <span v-else></span>
-          <ZButton size="small" @click="openConfig(p)">配置</ZButton>
-        </footer>
-      </section>
-    </div>
-
-    <!-- 配置弹窗 -->
-    <ZModal v-model:show="modalVisible" preset="card" :to="false">
-      <template v-if="activeProvider">
-        <header class="modal-head" data-modal-drag-handle>
-          <div class="card-avatar sm">
-            <ProviderLogo :name="activeProvider.key" />
-          </div>
-          <h3 class="modal-title">{{ activeProvider.name }} · 配置</h3>
-        </header>
-
-        <div class="modal-body">
-          <!-- 百度 -->
-          <template v-if="activeProvider.key === 'baidu'">
-            <div class="field">
-              <label>AppID</label>
-              <ZInput v-model="baidu.appID" type="password" placeholder="百度翻译 AppID" clearable />
-            </div>
-            <div class="field">
-              <label>AppKey</label>
-              <ZInput v-model="baidu.appKey" type="password" placeholder="百度翻译 AppKey / 密钥" clearable />
-            </div>
-            <p class="field-hint">
-              申请地址：
-              <a href="https://fanyi-api.baidu.com/" target="_blank" rel="noopener">https://fanyi-api.baidu.com/</a>
-            </p>
-          </template>
-
-          <!-- 有道 -->
-          <template v-else-if="activeProvider.key === 'youdao'">
-            <div class="field">
-              <label>AppKey</label>
-              <ZInput v-model="youdao.appKey" type="password" placeholder="有道智云 AppKey" clearable />
-            </div>
-            <div class="field">
-              <label>AppSecret</label>
-              <ZInput v-model="youdao.appSecret" type="password" placeholder="有道智云 AppSecret" clearable />
-            </div>
-            <p class="field-hint">
-              申请地址：
-              <a href="https://ai.youdao.com/" target="_blank" rel="noopener">https://ai.youdao.com/</a>
-            </p>
-          </template>
-
-          <!-- 微软 -->
-          <template v-else-if="activeProvider.key === 'microsoft'">
-            <p class="field-hint">
-              使用 Edge 浏览器内置翻译接口 <code>edge.microsoft.com/translate/translatetext</code>，免授权、免密钥，开箱即用。
-            </p>
-            <p class="field-hint">
-              该端点为 Microsoft 官方免费渠道，无需用户配置任何凭据；国内网络通常无法直连，需走系统代理。
-            </p>
-          </template>
-
-          <!-- 谷歌 -->
-          <template v-else-if="activeProvider.key === 'google'">
-            <p class="field-hint">
-              使用 Google 翻译接口 <code>translate.googleapis.com/translate_a/t</code>，免授权、无需凭据。
-            </p>
-            <p class="field-hint">
-              该域名为 Google 官方地址，国内网络通常无法直连，需走系统代理；如不可用可改用其他 provider。
-            </p>
-          </template>
-
-          <!-- AI 翻译（走宿主 ztools.ai，复用宿主已配置的 AI 模型） -->
-          <template v-else-if="activeProvider.key === 'ai-translation'">
-            <div class="field">
-              <label>模型</label>
-              <ZSelect
-                v-model="aiTranslation.model"
-                :options="aiModelOptions"
-                placeholder="选择模型（留空走 ZTools 默认）"
-              />
-            </div>
-            <div class="field">
-              <label>系统提示词（支持 {from}/{to} 占位替换）</label>
-              <textarea
-                v-model="aiTranslation.systemPrompt"
-                class="ai-textarea"
-                rows="4"
-                placeholder="如：你是一个专业翻译。将用户输入翻译成 {to}，只输出译文，不要解释。"
-              ></textarea>
-            </div>
-            <p class="field-hint">无需密钥：复用 ZTools「AI 模型」中已配置的模型与 API Key。</p>
-          </template>
-
-          <!-- AI 识别（统一视觉模型：识图 / 公式 / 表格共用，提示词内置） -->
-          <template v-else-if="activeProvider.key === 'ai-ocr'">
-            <div class="field">
-              <label>视觉模型（识图 / 公式 / 表格共用）</label>
-              <ZSelect
-                v-model="aiOcr.model"
-                :options="aiModelOptions"
-                placeholder="选择支持视觉的模型"
-              />
-            </div>
-            <p class="field-hint">纯文本模型无法识图，请选择如 GPT-4o 等支持视觉输入的模型。</p>
-          </template>
-
-          <!-- 图床（AI 识别共用的图片上传通道） -->
-          <template v-else-if="activeProvider.key === 'image-host'">
-            <div class="field">
-              <label class="switch-field">
-                <input type="checkbox" v-model="imageHost.enabled" />
-                <span>启用图床上传</span>
-              </label>
-              <p class="field-hint">关闭后 AI 识别改用 base64 直传 vision 模型（大图易超 token / 触发截断）。</p>
-            </div>
-            <div class="field" v-if="imageHost.enabled">
-              <label>图床类型</label>
-              <ZSelect
-                v-model="imageHost.type"
-                :options="imageHostTypeOptions"
-                placeholder="选择图床"
-              />
-              <p class="field-hint">当前 img.scdn.io 走 Cloudflare R2 存储（storage_destination=r2），免鉴权。上传失败或被限流（429）时自动回退 base64 直传。</p>
-            </div>
-          </template>
-        </div>
-
-        <footer class="modal-foot">
-          <ZButton size="small" @click="closeModal">取消</ZButton>
-          <ZButton
-            v-if="activeProvider.key !== 'google' && activeProvider.key !== 'microsoft'"
-            type="primary"
-            size="small"
-            :loading="saving"
-            @click="saveProvider(activeProvider.key as 'baidu' | 'youdao' | 'ai-translation' | 'ai-ocr' | 'image-host')"
-          >
-            保存
-          </ZButton>
-        </footer>
-      </template>
+      </form>
     </ZModal>
   </div>
 </template>
 
 <style scoped>
-.settings {
-  padding: 24px 28px 40px;
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  box-sizing: border-box;
-}
-
-/* ── 页头 ── */
-.page-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-}
-
-.page-title {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 600;
-}
-
-.page-sub {
-  margin: 4px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-}
-
-code {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.06));
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 12px;
-}
-
-/* ── 卡片网格：一排 3 张，统一尺寸 ── */
-.card-grid {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 14px;
-}
-
-.card {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding: 16px 18px;
-  min-height: 168px;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color, #e5e6eb);
-  border-radius: 14px;
-  background: var(--card-bg, transparent);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
-  transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s;
-}
-
-.card:hover {
-  transform: translateY(-2px);
-  border-color: color-mix(in srgb, var(--primary-color, #1976d2), transparent 50%);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.06);
-}
-
-/* ── 卡片头部 ── */
-.card-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-
-.card-avatar {
-  position: relative;
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
-  border-radius: 10px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--hover-bg, rgba(0, 0, 0, 0.04));
-}
-
-.card-avatar.s-missing,
-.card-avatar.s-error {
-  background: color-mix(in srgb, #e53935, transparent 90%);
-}
-
-.card-avatar.s-ready {
-  background: color-mix(in srgb, #4caf50, transparent 90%);
-}
-
-.card-avatar.sm {
-  width: 32px;
-  height: 32px;
-}
-
-.ocr-logo {
-  width: 26px;
-  height: 26px;
-  object-fit: contain;
-  border-radius: 6px;
-}
-
-.latex-logo {
-  width: 24px;
-  height: 24px;
-  color: var(--text-secondary, #666);
-}
-
-.card-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.title-name {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.avatar-spin {
-  position: absolute;
-  inset: -3px;
-  border-radius: 12px;
-  border: 2px solid color-mix(in srgb, var(--primary-color, #1976d2), transparent 70%);
-  border-top-color: var(--primary-color, #1976d2);
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* ── 卡片正文 ── */
-.card-body {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.card-desc {
-  margin: 0;
-  font-size: 12.5px;
-  color: var(--text-secondary, #666);
-  line-height: 1.6;
-}
-
-.inline-ready {
-  font-size: 12px;
-  color: #4caf50;
-}
-
-.inline-hint {
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-}
-
-.inline-error {
-  font-size: 12px;
-  color: #e53935;
-  word-break: break-all;
-}
-
-.inline-version {
-  font-size: 11px;
-  color: var(--text-secondary, #999);
-}
-
-/* 进度条 */
-.progress-bar {
-  height: 8px;
-  border-radius: 4px;
-  background: var(--border-color, #e5e6eb);
-  overflow: hidden;
-}
-
-.progress-fill {
-  height: 100%;
-  background: var(--primary-color, #1976d2);
-  border-radius: 4px;
-  transition: width 0.2s ease;
-}
-
-.progress-indeterminate {
-  width: 40%;
-  animation: progress-slide 1.2s ease-in-out infinite;
-}
-
-@keyframes progress-slide {
-  0% {
-    margin-left: -40%;
-  }
-  100% {
-    margin-left: 100%;
-  }
-}
-
-.progress-meta {
-  display: flex;
-  justify-content: space-between;
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-}
-
-.inline-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-/* ── 卡片底部 ── */
-.card-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.foot-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.docs-link {
-  font-size: 12px;
-  color: var(--primary-color, #1976d2);
-  text-decoration: none;
-}
-
-.docs-link:hover {
-  text-decoration: underline;
-}
-
-/* ── 弹窗 ── */
-.modal-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 18px 20px 14px;
-  border-bottom: 1px solid var(--border-color, #e5e6eb);
-  cursor: move;
-}
-
-.modal-title {
-  margin: 0;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.modal-body {
-  padding: 18px 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.modal-foot {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding: 12px 20px 18px;
-  border-top: 1px solid var(--border-color, #e5e6eb);
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.field label {
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-}
-
-.field-hint {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-secondary, #999);
-  line-height: 1.6;
-}
-
-.field-hint a {
-  color: var(--primary-color, #1976d2);
-}
-
-/* AI provider 配置弹窗的多行 prompt 输入框 */
-.ai-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-primary, #333);
-  background: var(--bg-input, #fff);
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: 6px;
-  resize: vertical;
-  outline: none;
-}
-.ai-textarea:focus {
-  border-color: var(--primary-color, #1976d2);
-}
-
-/* ZModal 默认无宽度约束，这里限制弹窗宽度 */
-:deep(.zt-modal) {
-  width: 420px;
-  max-width: calc(100vw - 48px);
+.services > .fp-meta { padding-top: 12px; }
+section { overflow: hidden; }
+.more:not(progress) { animation: fp-reveal var(--fp-enter); }
+.row:has(> [aria-expanded=true]) { background: var(--fp-expanded); }
+.row > [aria-expanded=true] { border-color: color-mix(in srgb, var(--fp-sub) 24%, var(--fp-line)); }
+.more:not(progress, .fp-error) { display: flex; justify-content: flex-end; gap: 4px; }
+.state { text-align: right; }
+.service-form a { display: inline-flex; align-items: center; gap: 4px; justify-self: start; color: var(--fp-mark); text-decoration: none; }
+.service-form a:hover, .service-form a:active { text-decoration: underline; }
+.service-form a:active { color: var(--fp-ink); }
+.row { display: grid; grid-template-columns: 24px minmax(96px, 1fr) minmax(80px, 32%) auto; }
+.name { font-weight: 500; }
+.name div { font-weight: 400; }
+.state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.formula { font: 22px/24px Georgia, serif; text-align: center; }
+.more { grid-column: 2 / -1; width: 100%; text-align: right; overflow-wrap: anywhere; }
+.service-form { width: min(400px, calc(100vw - 48px)); max-height: calc(100vh - 56px); overflow: auto; display: grid; gap: 16px; padding: 20px; color: var(--fp-ink); background: var(--fp-sheet); border-radius: 12px; }
+h3, footer, .check { display: flex; align-items: center; gap: 8px; margin: 0; }
+h3 { font-weight: 500; font-size: 16px; cursor: default; }
+h3:active { color: var(--fp-mark); }
+footer { justify-content: flex-end; }
+label { display: grid; gap: 4px; min-width: 0; }
+.service-form .fp-select { width: 100%; }
+a { color: var(--fp-ink); }
+@media (max-width: 420px) {
+  .row { grid-template-columns: 24px minmax(0, 1fr) auto; gap: 4px 8px; }
+  .state { grid-column: 2; }
+  .row > button { grid-column: 3; grid-row: 1 / 3; }
 }
 </style>

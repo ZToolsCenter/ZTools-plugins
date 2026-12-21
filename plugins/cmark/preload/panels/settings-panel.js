@@ -811,6 +811,20 @@ module.exports = function attachSettingsPanel (win) {
     } catch (e) {}
     const repoEl = $('s-repo')
     if (repoEl) {
+      // 应用版本号：直接读插件目录下的 plugin.json。
+      // 不写死在代码里，否则改版本号要改两处（package.json / plugin.json 已经够多了）。
+      const readAppVersion = function () {
+        try {
+          const fs = require('fs')
+          const path = require('path')
+          // 本文件在 app/preload/panels/ 下，上两级就是插件的根目录
+          const p = path.join(__dirname, '..', '..', 'plugin.json')
+          const j = JSON.parse(fs.readFileSync(p, 'utf8'))
+          return String(j.version || '')
+        } catch (e) {
+          return ''
+        }
+      }
       const inspNow = (G && G.inspect) ? G.inspect() : { isRepo: false }
       let remoteNow = { hasRemote: false, url: '' }
       try { const rr = await G.remoteInfo(); if (rr && rr.ok) remoteNow = rr.data } catch (e) {}
@@ -831,6 +845,8 @@ module.exports = function attachSettingsPanel (win) {
       }
       const c2 = (G.config() || {}).data || {}
       let rows = ''
+      const appVer = readAppVersion()
+      if (appVer) rows += '<dt>版本</dt><dd class="mono">' + esc(appVer) + '</dd>'
       rows += '<dt>本地仓库</dt><dd>' + (inspNow.isRepo ? '已绑定' + (st.branch ? ' · ' + esc(st.branch) : '') : '未绑定') + '</dd>'
       rows += '<dt>远程仓库</dt><dd>' + (remoteNow.hasRemote ? '已绑定' : '未绑定') + '</dd>'
       if (inspNow.isRepo) {

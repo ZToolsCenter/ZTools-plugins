@@ -1484,9 +1484,9 @@ window.__CMARK = {
   },
 
   /**
-   * 保存目录树顺序到 .cmark/order.txt
+   * 保存目录树顺序到 .cmark/order
    *
-   * order.txt 的约定（沙盒里实测的真实库格式）：
+   * order 的约定（沙盒里实测的真实库格式）：
    *   目录项写裸名（IWAN、SDIWAN）
    *   笔记项写 note/<相对仓库根的路径>
    * 而 listTree 给出的 id 是纯相对路径，所以这里先做一次 id 转换再交给 ndb。
@@ -1783,7 +1783,7 @@ window.__CMARK = {
       }
       folders.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
       notes.sort((a, b) => a.name.localeCompare(b.name, 'zh'))
-      // 再按 .cmark/order.txt 里记的先后排一遍：拖拽排序的结果靠它生效，
+      // 再按 .cmark/order 里记的先后排一遍：拖拽排序的结果靠它生效，
       // 没记录过的条目保持字典序并排在后面
       const order = {}
       try {

@@ -10,10 +10,16 @@ import { DragActionDock } from './Task/DragActionDock';
 import { TaskDragController } from './Task/TaskDragController';
 import { KeyboardShortcutPanel } from './KeyboardShortcutPanel';
 import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts';
+import { useCalendar } from '../hooks/useCalendar';
 import { useAppContext } from '../context/AppContext';
+
+function isDialogOpen() {
+  return !!document.querySelector('[role="dialog"]');
+}
 
 function TodoAppContent() {
   const { state, dispatch } = useAppContext();
+  const { navigatePrev, navigateNext, goToToday } = useCalendar();
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null);
   const [showShortcuts, setShowShortcuts] = useState(false);
 
@@ -46,23 +52,53 @@ function TodoAppContent() {
 
   useKeyboardShortcuts({
     onSearch: () => {
+      if (isDialogOpen()) {
+        return;
+      }
       const searchInput = document.querySelector('.search-input input') as HTMLInputElement;
       if (searchInput) {
         searchInput.focus();
+        searchInput.select();
       }
     },
     onToggleView: () => {
+      if (isDialogOpen()) {
+        return;
+      }
       const newMode = state.viewMode === 'week' ? 'month' : 'week';
       dispatch({ type: 'SET_VIEW_MODE', payload: { viewMode: newMode } });
     },
     onEscape: () => {
       if (showShortcuts) {
         setShowShortcuts(false);
-      } else {
+      } else if (state.searchQuery) {
         dispatch({ type: 'SET_SEARCH_QUERY', payload: { query: '' } });
       }
     },
-    onShowShortcuts: toggleShortcuts
+    onShowShortcuts: () => {
+      if (isDialogOpen()) {
+        return;
+      }
+      toggleShortcuts();
+    },
+    onCalendarPrev: () => {
+      if (isDialogOpen() || state.layoutMode === 'pool-only') {
+        return;
+      }
+      navigatePrev();
+    },
+    onCalendarNext: () => {
+      if (isDialogOpen() || state.layoutMode === 'pool-only') {
+        return;
+      }
+      navigateNext();
+    },
+    onCalendarToday: () => {
+      if (isDialogOpen() || state.layoutMode === 'pool-only') {
+        return;
+      }
+      goToToday();
+    }
   });
 
   return (

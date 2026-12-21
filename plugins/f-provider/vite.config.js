@@ -7,7 +7,7 @@ import vue from '@vitejs/plugin-vue'
 // 单页入口：
 //   - index.html 主窗口（设置 / OCR 识别 / 翻译 / 代码翻译）
 //     截图识别（screen-ocr / screen-latex）也在此主窗口内完成：进入即自动截屏，
-//     识别结果在主窗口左右分栏展示，不再开独立结果窗口。
+//     原图和识别结果在主窗口上下排列，不再开独立结果窗口。
 export default defineConfig({
   plugins: [vue()],
   base: './',

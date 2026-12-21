@@ -1,409 +1,54 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import type { Component } from 'vue'
-import { useSegmentIndicator } from '../composables/useSegmentIndicator'
+import UiIcon from './UiIcon.vue'
 
-export interface NavChild {
-  /** 子项唯一 key（即叶子 activeKey） */
-  key: string
-  /** 子项显示名称 */
-  label: string
-  /** 是否禁用 */
-  disabled?: boolean
-  /** 该子项对应的页面组件（保留兼容，布局本身不直接渲染） */
-  component?: Component
-}
-
-export interface NavItem {
-  /** 主按钮 key；无 children 时即为叶子 activeKey */
-  key: string
-  /** 主按钮显示名称 */
-  label: string
-  /** 图标（SVG 字符串 / emoji） */
-  icon?: string
-  /** 该项对应的页面组件（保留兼容，布局本身不直接渲染） */
-  component?: Component
-  /** 是否禁用 */
-  disabled?: boolean
-  /** 右侧附加文案（保留兼容） */
-  extra?: string
-  /** 子项列表：存在多个时显示子切换条，单/无 children 时作普通叶子 */
-  children?: NavChild[]
-}
-
-const props = withDefaults(
-  defineProps<{
-    /** 当前选中项 key（叶子 key） */
-    modelValue: string
-    /** 主按钮列表 */
-    items: NavItem[]
-    /** 标题（保留兼容，底部栏不渲染） */
-    title?: string
-    /** 版本号（保留兼容，底部栏不渲染） */
-    version?: string | null
-    /**
-     * 悬浮导航栏常驻（插件设置 dockAlwaysVisible）。
-     * true：始终显示，无需鼠标靠近底部；false：鼠标进入底部触发区才滑入。
-     */
-    dockAlwaysVisible?: boolean
-  }>(),
-  {
-    title: '',
-    version: null,
-    dockAlwaysVisible: false
-  }
-)
-
-const emit = defineEmits<{ (e: 'update:modelValue', key: string): void }>()
-
-/**
- * 当前激活项所属的主组：
- *   - 无 children 的 item：自身即组，modelValue === item.key 时命中
- *   - 有 children 的 item：modelValue 等于任一 child.key 时命中
- */
-const activeGroup = computed(() =>
-  props.items.find(
-    (it) =>
-      props.modelValue === it.key ||
-      (it.children?.some((c) => c.key === props.modelValue) ?? false)
-  )
-)
-
-/** 激活主组是否有多个子项（决定是否渲染子切换条） */
-const showSubBar = computed(
-  () => !!activeGroup.value && (activeGroup.value.children?.length ?? 0) > 1
-)
-
-/** 鼠标悬停在页面底部触发区（用于显隐悬浮栏；常驻开关开启时无需触发） */
-const dockVisible = ref(false)
-
-/** 鼠标移入悬浮栏本身时锁定显示，避免抖动 */
-const dockHovered = ref(false)
-
-/** 子切换条展开状态：未激活主组时折叠，点击主组后可展开 */
-function onContentMove(e: MouseEvent) {
-  // 距视口底部 64px 内触发显示
-  const fromBottom = window.innerHeight - e.clientY
-  dockVisible.value = fromBottom <= 64
-}
-
-function onContentLeave() {
-  dockVisible.value = false
-}
-
-function onDockEnter() {
-  dockHovered.value = true
-}
-
-function onDockLeave() {
-  dockHovered.value = false
-}
-
-/** 是否显示悬浮栏：常驻开关优先，其次鼠标位置 / 悬停锁定 */
-const dockShow = computed(
-  () => props.dockAlwaysVisible || dockVisible.value || dockHovered.value
-)
-
-// 激活主按钮在 items 中的索引（驱动滑动高亮指示条）
-const activeIndex = computed(() =>
-  props.items.findIndex((it) => activeGroup.value?.key === it.key)
-)
-const {
-  containerRef: dockMainRef,
-  setItemRef: setDockItemRef,
-  pos: dockIndicator,
-  noAnim: dockNoAnim
-} = useSegmentIndicator(activeIndex, dockShow)
-
-/** 点击主按钮：有 children 则落到首个子项（若当前不在该组），否则直接切到自身 key */
-function selectMain(item: NavItem) {
-  if (item.disabled) return
-  if (item.children?.length) {
-    const belongs = item.children.some((c) => c.key === props.modelValue)
-    if (!belongs) emit('update:modelValue', item.children[0].key)
-    return
-  }
-  emit('update:modelValue', item.key)
-}
-
-function selectChild(child: NavChild) {
-  if (child.disabled) return
-  emit('update:modelValue', child.key)
-}
+const page = defineModel<string>({ required: true })
+const tabs = [
+  { id: 'recognize', name: '识别' },
+  { id: 'translate', name: '翻译' },
+  { id: 'history', name: '历史' }
+] as const
 </script>
 
 <template>
-  <div
-    class="setting-layout"
-    @mousemove="onContentMove"
-    @mouseleave="onContentLeave"
-  >
-    <!-- 内容区：始终按底部悬浮栏实际高度预留空间（等同常驻时的留白），
-         常驻时栏体常显、非常驻时唤出均不遮挡底部内容，各页无需自行补偿 -->
-    <main class="content" :class="{ 'has-sub': showSubBar }">
-      <slot />
-    </main>
-
-    <!-- 底部悬浮导航栏：鼠标靠近底部时滑入 -->
-    <transition name="dock-slide">
-      <nav
-        v-show="dockShow"
-        class="dock"
-        role="tablist"
-        aria-label="主导航"
-        @mouseenter="onDockEnter"
-        @mouseleave="onDockLeave"
-      >
-        <!-- 子项切换条：仅激活主组含多个 children 时出现 -->
-        <div
-          v-if="showSubBar"
-          class="sub-bar"
-          role="tablist"
-          :aria-label="activeGroup!.label + ' 子项'"
-        >
-          <button
-            v-for="child in activeGroup!.children"
-            :key="child.key"
-            type="button"
-            role="tab"
-            class="sub-item"
-            :class="{ active: modelValue === child.key, disabled: child.disabled }"
-            :disabled="child.disabled"
-            @click="selectChild(child)"
-          >
-            {{ child.label }}
-          </button>
-        </div>
-
-        <!-- 主按钮栏 -->
-        <div class="dock-main" ref="dockMainRef">
-          <!-- 滑动高亮指示条：吸附到当前激活主按钮位置 -->
-          <span
-            class="dock-indicator"
-            :class="{ 'no-anim': dockNoAnim }"
-            :style="{
-              transform: `translateX(${dockIndicator.x}px)`,
-              width: dockIndicator.w ? `${dockIndicator.w}px` : '0px'
-            }"
-          ></span>
-          <button
-            v-for="(item, i) in items"
-            :key="item.key"
-            :ref="(el) => setDockItemRef(el, i)"
-            type="button"
-            role="tab"
-            class="dock-item"
-            :class="{
-              active: activeGroup?.key === item.key,
-              disabled: item.disabled
-            }"
-            :disabled="item.disabled"
-            :aria-selected="activeGroup?.key === item.key"
-            @click="selectMain(item)"
-          >
-            <span v-html="item.icon" class="dock-icon"></span>
-            <span class="dock-label">{{ item.label }}</span>
-          </button>
-        </div>
-      </nav>
-    </transition>
+  <div class="shell">
+    <nav aria-label="主导航">
+      <div class="fp-segment work-tabs" :data-page="page">
+        <button v-for="tab in tabs" :key="tab.id" class="fp-btn" :aria-current="page === tab.id ? 'page' : undefined" @click="page = tab.id">
+          <UiIcon :name="tab.id" />{{ tab.name }}
+        </button>
+      </div>
+      <button class="fp-btn fp-end" aria-label="常见问题" title="常见问题" :aria-current="page === 'faq' ? 'page' : undefined" @click="page = 'faq'">
+        <UiIcon name="help" /><span>常见问题</span>
+      </button>
+      <button class="fp-btn" :aria-current="page === 'settings' ? 'page' : undefined" @click="page = 'settings'">
+        <UiIcon name="settings" />设置
+      </button>
+    </nav>
+    <main><slot /></main>
   </div>
 </template>
 
 <style scoped>
-.setting-layout {
-  position: relative;
-  width: 100%;
-  height: 100vh;
-  box-sizing: border-box;
-  overflow: hidden;
+.shell { height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); }
+nav { display: flex; align-items: center; padding: 8px var(--fp-gutter); gap: 4px; }
+/* 三个等宽工作页共用滑块，焦点和点击始终留在真实按钮上。 */
+.work-tabs { display: grid; position: relative; isolation: isolate; grid-template-columns: repeat(3, 1fr); }
+.work-tabs::before {
+  content: ''; position: absolute; z-index: -1; inset: 2px auto 2px 2px;
+  width: calc((100% - 8px) / 3); border-radius: var(--fp-radius);
+  background: var(--fp-raised); border: 1px solid var(--fp-hover); box-shadow: var(--fp-depth);
+  transition: transform var(--fp-enter), opacity var(--fp-ease); pointer-events: none;
 }
-
-/* ── 内容区 ── */
-.content {
-  width: 100%;
-  height: 100%;
-  overflow-y: auto;
-  box-sizing: border-box;
-  /* 始终按底部悬浮栏高度预留（60px ≈ 栏体高度 + 8px 底边距）：
-     满高布局的子页按 padding 后的内容高计算 100%，也会相应让出空间 */
-  padding-bottom: 60px;
-}
-
-/* 激活主组带子切换条时，再多留子条高度 */
-.content.has-sub {
-  padding-bottom: 84px;
-}
-
-/* ── 底部悬浮栏 ── */
-.dock {
-  position: fixed;
-  bottom: 8px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 100;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  /* 宽度自适应内容，仅施加上限避免超宽 */
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  padding: 5px;
-  border-radius: 12px;
-  background: var(--dock-bg, rgba(255, 255, 255, 0.82));
-  backdrop-filter: blur(14px) saturate(1.4);
-  -webkit-backdrop-filter: blur(14px) saturate(1.4);
-  border: 1px solid var(--border-color, rgba(0, 0, 0, 0.08));
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
-  box-sizing: border-box;
-}
-
-/* ── 进入/离开过渡 ── */
-.dock-slide-enter-active,
-.dock-slide-leave-active {
-  transition: opacity 0.18s ease, transform 0.18s ease;
-}
-
-.dock-slide-enter-from,
-.dock-slide-leave-to {
-  opacity: 0;
-  transform: translate(-50%, 12px);
-}
-
-/* 子项切换条（segmented control 风格） */
-.sub-bar {
-  display: flex;
-  gap: 2px;
-  padding: 2px;
-  background: var(--sub-bar-bg, rgba(0, 0, 0, 0.05));
-  border-radius: 8px;
-}
-
-.sub-item {
-  padding: 4px 10px;
-  border: none;
-  background: transparent;
-  color: inherit;
-  font-size: 11px;
-  line-height: 1.4;
-  border-radius: 6px;
-  cursor: pointer;
-  font-family: inherit;
-  transition: background 0.15s, color 0.15s;
-  white-space: nowrap;
-}
-
-.sub-item:hover:not(.disabled):not(.active) {
-  color: var(--primary-color, #1976d2);
-}
-
-.sub-item.active {
-  background: var(--sub-item-active-bg, #fff);
-  color: var(--primary-color, #1976d2);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
-}
-
-.sub-item.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* 主按钮栏 */
-.dock-main {
-  position: relative;
-  display: flex;
-  gap: 2px;
-}
-
-/* 滑动高亮指示条：绝对定位吸附到当前激活主按钮，背景即原 active 底色 */
-.dock-indicator {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: 8px;
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-  pointer-events: none;
-  z-index: 0;
-  transition:
-    transform 0.28s cubic-bezier(0.4, 0, 0.2, 1),
-    width 0.28s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.dock-indicator.no-anim {
-  transition: none;
-}
-
-.dock-item {
-  /* 横向排列 icon + label，强制不换行 */
-  display: inline-flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 5px;
-  white-space: nowrap;
-  padding: 5px 10px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary, inherit);
-  border-radius: 8px;
-  cursor: pointer;
-  font-family: inherit;
-  /* 置于指示条之上，使文字始终清晰 */
-  position: relative;
-  z-index: 1;
-  transition: background 0.15s, color 0.15s;
-}
-
-.dock-item:hover:not(.disabled):not(.active) {
-  background: var(--hover-bg, rgba(0, 0, 0, 0.05));
-}
-
-/* 激活态：仅着色 + 加粗，背景由 .dock-indicator 滑动提供 */
-.dock-item.active {
-  color: var(--primary-color, #1976d2);
-  font-weight: 600;
-}
-
-.dock-item.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.dock-icon {
-  display: inline-flex;
-  justify-content: center;
-  align-items: center;
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-
-:deep(.dock-icon svg) {
-  width: 18px;
-  height: 18px;
-}
-
-.dock-label {
-  font-size: 12px;
-  line-height: 1;
-  white-space: nowrap;
-}
-
-/* ── 暗色模式 ── */
-@media (prefers-color-scheme: dark) {
-  .dock {
-    background: var(--dock-bg, rgba(48, 49, 51, 0.82));
-    border-color: var(--border-color, rgba(255, 255, 255, 0.1));
-    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
-  }
-
-  .sub-bar {
-    background: var(--sub-bar-bg, rgba(255, 255, 255, 0.08));
-  }
-
-  .sub-item.active {
-    background: var(--sub-item-active-bg, rgba(255, 255, 255, 0.14));
-  }
-}
+.work-tabs[data-page=translate]::before { transform: translateX(calc(100% + 2px)); }
+.work-tabs[data-page=history]::before { transform: translateX(calc(200% + 4px)); }
+.work-tabs:not(:has([aria-current]))::before { opacity: 0; transition-property: opacity; }
+.work-tabs .fp-btn[aria-current=page] { background: transparent; border-color: transparent; box-shadow: none; color: var(--fp-mark); }
+.work-tabs .fp-btn:active { background: var(--fp-down); }
+nav > button { color: var(--fp-sub); }
+nav > .fp-btn[aria-current=page] { color: var(--fp-ink); background: var(--fp-raised); border-color: var(--fp-line); box-shadow: var(--fp-depth); }
+nav > [aria-current] svg { color: var(--fp-mark); }
+main { min-width: 0; overflow: hidden; padding: 0 var(--fp-gutter) var(--fp-gutter); }
+@media (max-width: 448px) { nav > .fp-end span { display: none; } }
+@media (max-width: 360px) { .fp-segment svg { display: none; } }
+@media (max-height: 460px) { nav { padding-block: 4px; } }
 </style>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
 import { ZPopover } from 'ztools-ui'
+import UiIcon from './UiIcon.vue'
 
 /**
  * OCR 可视化组件（识别页 / 截图识别页共用）。
@@ -25,8 +26,10 @@ const props = withDefaults(
     loading?: boolean
     /** 无图片时的空态文案。 */
     emptyText?: string
-    /** 隐藏内置结果列表（父组件自行渲染右侧结果面板时使用）。 */
+    /** 父组件自行渲染结果面板时隐藏内置列表。 */
     hideResult?: boolean
+    /** 外部逐行校对面板当前指向的原图行，-1 表示无选中。 */
+    activeLine?: number
     /** 隐藏图片预览区（仅保留结果列表，常用于历史记录文字 OCR 详情）。 */
     hideImage?: boolean
     /** 结果列表底部留白（px），用于避开外层悬浮导航栏遮挡。 */
@@ -48,16 +51,18 @@ const naturalWidth = ref(0)
 const naturalHeight = ref(0)
 const lastImg = ref<HTMLImageElement | null>(null)
 
-// 把图片按自然像素尺寸绘制到 canvas；canvas 在 imageSrc 渲染后才挂载，故用 nextTick。
+/** 等图片解码后绘制，忽略换图前的异步响应，同时补绘先打开的全屏预览。 */
 function loadAndDraw(dataUrl: string): Promise<void> {
   return new Promise((resolve) => {
     const img = new Image()
     img.onload = async () => {
+      if (dataUrl !== props.imageSrc) return resolve()
       naturalWidth.value = img.naturalWidth
       naturalHeight.value = img.naturalHeight
       lastImg.value = img
       await nextTick()
       drawToCanvas(img)
+      if (fullscreen.value) drawFullscreen()
       resolve()
     }
     img.onerror = () => resolve()
@@ -394,7 +399,7 @@ onUnmounted(() => {
             placement="top"
             :keep-alive-on-hover="true"
             :show-arrow="true"
-            :class="{ active: hoveredIndex === i }"
+            :class="{ active: (hoveredIndex ?? activeLine) === i }"
             :style="{
               left: o.left + '%',
               top: o.top + '%',
@@ -433,7 +438,7 @@ onUnmounted(() => {
           aria-label="全屏预览"
           @click="openFullscreen"
         >
-          ⛶
+          <UiIcon name="expand" />
         </button>
         <button
           v-if="inlineScale > 1 || inlineOffset.x !== 0 || inlineOffset.y !== 0"
@@ -448,7 +453,7 @@ onUnmounted(() => {
       </div>
     </div>
     <div v-else class="empty">
-      <div class="empty-icon" :class="{ spin: loading }">{{ loading ? '🔍' : '🖼️' }}</div>
+      <UiIcon class="empty-icon" :class="{ spin: loading }" :name="loading ? 'loader' : 'image'" :size="32" />
       <div class="empty-text">
         {{ loading ? '识别中…' : emptyText || '等待图片' }}
       </div>
@@ -468,7 +473,7 @@ onUnmounted(() => {
         v-for="(line, i) in lines"
         :key="i"
         class="result-line"
-        :class="{ active: hoveredIndex === i }"
+        :class="{ active: (hoveredIndex ?? activeLine) === i }"
         @mouseenter="hoveredIndex = i"
         @mouseleave="hoveredIndex = null"
         @click="copyText(line.text)"
@@ -505,7 +510,7 @@ onUnmounted(() => {
               placement="top"
               :keep-alive-on-hover="true"
               :show-arrow="true"
-              :class="{ active: hoveredIndex === i }"
+              :class="{ active: (hoveredIndex ?? activeLine) === i }"
               :style="{
                 left: o.left + '%',
                 top: o.top + '%',
@@ -537,7 +542,7 @@ onUnmounted(() => {
           aria-label="退出全屏"
           @click="closeFullscreen"
         >
-          ✕
+          <UiIcon name="close" />
         </button>
         <!-- 缩放指示 + 复位 -->
         <div class="fs-indicator">
@@ -549,7 +554,7 @@ onUnmounted(() => {
             :disabled="fsScale <= 1"
             @click.stop="zoomBy(1 / 1.2)"
           >
-            −
+            <UiIcon name="minus" />
           </button>
           <span class="fs-zoom-text">{{ Math.round(fsScale * 100) }}%</span>
           <button
@@ -559,7 +564,7 @@ onUnmounted(() => {
             aria-label="放大"
             @click.stop="zoomBy(1.2)"
           >
-            +
+            <UiIcon name="plus" />
           </button>
           <button
             type="button"
@@ -587,7 +592,7 @@ onUnmounted(() => {
   position: relative;
 }
 
-/* canvas-stage 铺满左侧预览区域，作为滚轮缩放/拖拽的接收容器（整片区域均可操作）；
+/* canvas-stage 铺满预览区域，作为滚轮缩放/拖拽的接收容器（整片区域均可操作）；
    内部 .canvas-wrap 承载 canvas + overlay 并叠加 transform（缩放/拖拽），居中放置。
    工具条与遮罩绝对定位在 stage 上，不跟随 transform 缩放或位移。 */
 .canvas-stage {
@@ -595,18 +600,21 @@ onUnmounted(() => {
   flex: 1;
   width: 100%;
   min-height: 0;
+  container-type: size;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
   line-height: 0;
-  cursor: grab;
+  cursor: default;
   user-select: none;
   touch-action: none;
 }
 
 .canvas-stage.is-dragging {
-  cursor: grabbing;
+  cursor: default;
+  outline: 1px solid var(--fp-focus);
+  outline-offset: -1px;
 }
 
 /* canvas-wrap：宽度由 canvas 等比决定，内部 overlay 按百分比定位 */
@@ -627,35 +635,29 @@ onUnmounted(() => {
   bottom: 8px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   z-index: 2;
-  opacity: 0;
-  transition: opacity 0.15s;
-}
-
-.canvas-stage:hover .stage-tools {
-  opacity: 1;
 }
 
 /* 全屏 / 复位按钮共享样式：不单独定位，由 .stage-tools 统一排列 */
 .fs-btn,
 .reset-btn {
-  height: 30px;
+  height: var(--fp-control);
   border: none;
-  border-radius: 7px;
+  border-radius: var(--fp-radius);
   background: rgba(0, 0, 0, 0.5);
   color: #fff;
   line-height: 1;
   display: flex;
   align-items: center;
   justify-content: center;
-  cursor: pointer;
-  transition: background 0.15s;
+  cursor: default;
+  transition: background-color var(--fp-ease);
 }
 
 .fs-btn {
-  width: 30px;
-  font-size: 17px;
+  width: var(--fp-control);
+  padding: 0;
 }
 
 .reset-btn {
@@ -671,7 +673,8 @@ onUnmounted(() => {
 .stage-canvas {
   display: block;
   max-width: 100%;
-  max-height: 56vh;
+  /* 跟随可拖动的预览区高度等比缩放，文字覆盖层仍与画布同尺寸。 */
+  max-height: 100cqh;
   width: auto;
   height: auto;
   object-fit: contain;
@@ -708,19 +711,19 @@ onUnmounted(() => {
   pointer-events: auto;
   border-radius: 2px;
   background: transparent;
-  transition: background 0.12s, box-shadow 0.12s;
+  transition: background-color var(--fp-ease);
 }
 
 .overlay-line.active {
-  background: rgba(25, 118, 210, 0.12);
-  box-shadow: 0 0 0 1px rgba(25, 118, 210, 0.6) inset;
+  background: color-mix(in srgb, var(--fp-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fp-focus);
 }
 
 /* 触发器填满 popover 根元素，承载透明文字与点击复制 */
 .overlay-trigger {
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -811,8 +814,8 @@ onUnmounted(() => {
   font-size: 14px;
   padding: 4px 8px;
   border-radius: 6px;
-  cursor: pointer;
-  transition: background 0.12s;
+  cursor: default;
+  transition: background-color var(--fp-ease);
 }
 
 .result-line:hover,
@@ -846,7 +849,7 @@ onUnmounted(() => {
   justify-content: center;
   padding: 24px;
   box-sizing: border-box;
-  cursor: zoom-out;
+  cursor: default;
 }
 
 .fs-wrap {
@@ -856,13 +859,15 @@ onUnmounted(() => {
   /* transform 由内联 style 注入（translate + scale） */
   transform-origin: center center;
   line-height: 0;
-  cursor: grab;
+  cursor: default;
   user-select: none;
   touch-action: none;
 }
 
 .fs-wrap.is-dragging {
-  cursor: grabbing;
+  cursor: default;
+  outline: 1px solid var(--fp-focus);
+  outline-offset: -1px;
 }
 
 .fs-canvas {
@@ -886,18 +891,18 @@ onUnmounted(() => {
   pointer-events: auto;
   border-radius: 2px;
   background: transparent;
-  transition: background 0.12s, box-shadow 0.12s;
+  transition: background-color var(--fp-ease);
 }
 
 .fs-wrap .overlay-line.active {
-  background: rgba(25, 118, 210, 0.12);
-  box-shadow: 0 0 0 1px rgba(25, 118, 210, 0.6) inset;
+  background: color-mix(in srgb, var(--fp-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px var(--fp-focus);
 }
 
 .fs-wrap .overlay-trigger {
   width: 100%;
   height: 100%;
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -919,19 +924,19 @@ onUnmounted(() => {
   position: fixed;
   top: 20px;
   right: 24px;
-  width: 38px;
-  height: 38px;
+  width: 40px;
+  height: 40px;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--fp-radius);
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
   font-size: 18px;
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s;
+  transition: background-color var(--fp-ease);
 }
 
 .fs-close:hover {
@@ -945,27 +950,28 @@ onUnmounted(() => {
   right: 72px;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  border-radius: 20px;
-  background: rgba(255, 255, 255, 0.12);
-  backdrop-filter: blur(6px);
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--fp-panel);
+  background: #24272c;
+  font-variant-numeric: tabular-nums;
 }
 
 .fs-zoom-btn {
-  width: 26px;
-  height: 26px;
+  width: var(--fp-control);
+  height: var(--fp-control);
+  padding: 0;
   border: none;
-  border-radius: 50%;
+  border-radius: var(--fp-radius);
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
   font-size: 17px;
   line-height: 1;
-  cursor: pointer;
+  cursor: default;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: background 0.15s;
+  transition: background-color var(--fp-ease);
 }
 
 .fs-zoom-btn:hover:not(:disabled) {
@@ -974,7 +980,7 @@ onUnmounted(() => {
 
 .fs-zoom-btn:disabled {
   opacity: 0.4;
-  cursor: not-allowed;
+  cursor: default;
 }
 
 .fs-zoom-text {
@@ -986,13 +992,14 @@ onUnmounted(() => {
 
 .fs-reset {
   border: none;
-  border-radius: 14px;
-  padding: 4px 10px;
+  border-radius: var(--fp-radius);
+  height: var(--fp-control);
+  padding: 4px 12px;
   background: rgba(255, 255, 255, 0.15);
   color: #fff;
   font-size: 12px;
-  cursor: pointer;
-  transition: background 0.15s;
+  cursor: default;
+  transition: background-color var(--fp-ease);
 }
 
 .fs-reset:hover {

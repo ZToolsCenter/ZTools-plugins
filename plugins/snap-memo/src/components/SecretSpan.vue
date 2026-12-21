@@ -14,7 +14,7 @@ import type { AppStore } from '../store/appStore'
 import { copyOrPasteSnippet } from './snippetCopy'
 import type { ModifierState } from '../core/quickKeys'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -89,7 +89,7 @@ function toggle(): void {
   display: inline-flex;
   align-items: baseline;
   gap: 1px;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: color-mix(in srgb, var(--sm-danger) 10%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sm-danger) 32%, transparent);
   vertical-align: baseline;
@@ -105,8 +105,7 @@ function toggle(): void {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  border-radius: 4px;
-  cursor: pointer;
+  border-radius: var(--sm-radius-xs);
 }
 
 .secret-main {
@@ -128,6 +127,11 @@ function toggle(): void {
 .secret-eye:focus-visible {
   background: color-mix(in srgb, var(--sm-danger) 14%, transparent);
   outline: none;
+}
+
+.secret-main:active,
+.secret-eye:active {
+  background: color-mix(in srgb, var(--sm-danger) 20%, transparent);
 }
 
 .secret-icon {

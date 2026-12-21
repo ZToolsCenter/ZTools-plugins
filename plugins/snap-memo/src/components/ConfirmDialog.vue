@@ -8,7 +8,7 @@
  */
 import { nextTick, onMounted, ref, watch } from 'vue'
 import type { AppStore } from '../store/appStore'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 const primaryRef = ref<HTMLButtonElement | null>(null)

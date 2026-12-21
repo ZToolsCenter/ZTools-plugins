@@ -16,6 +16,9 @@
  *   launchShellApp(aumid)                 => Promise<{ success }>     启动商店应用
  *   launchTarget(targetPath, args, cwd)   => Promise<{ success, error? }>
  *   readDirectory(dirPath)                => Array
+ *   readUserData()                        => string                 读取本地数据快照
+ *   writeUserData(text)                   => { success, error? }    写入本地数据快照
+ *   clearUserData()                       => { success, removed }   删除本地数据快照
  *
  * 设计要点：
  *  1. 所有异步 API 返回的 Promise 保证 settle（绝不悬挂），内部全部 try/catch。
@@ -1201,27 +1204,48 @@ function getUserDataFile() {
 
 /**
  * 读取外部数据文件（同步，启动时调用）
- * @returns {string} JSON 文本；不存在或读取失败返回空串
+ * 依次检查主文件与多份备份，返回「最新且有效」的一份：
+ * 优先取有应用数据的最新快照，避免空数据快照掩盖真实数据。
+ * @returns {string} JSON 文本；全部不存在或读取失败返回空串
  */
 function readUserData() {
   const file = getUserDataFile();
-  const candidates = [file, file + '.bak'];
+  const candidates = [file, file + '.bak', file + '.bak2'];
+
+  let newestWithItems = null; // { text, savedAt, count }
+  let newestAny = null;       // { text, savedAt }
+
   for (let i = 0; i < candidates.length; i++) {
     try {
       const f = candidates[i];
-      if (fs.existsSync(f)) {
-        const text = fs.readFileSync(f, 'utf8');
-        if (text && text.trim()) return text;
+      if (!fs.existsSync(f)) continue;
+      const text = fs.readFileSync(f, 'utf8');
+      if (!text || !text.trim()) continue;
+
+      let parsed;
+      try { parsed = JSON.parse(text); } catch (e) { continue; } // 跳过损坏快照
+      if (!parsed || typeof parsed !== 'object') continue;
+
+      const savedAt = Number(parsed.savedAt) || 0;
+      const count = Array.isArray(parsed.items) ? parsed.items.length : 0;
+
+      if (!newestAny || savedAt > newestAny.savedAt) {
+        newestAny = { text, savedAt };
+      }
+      if (count > 0 && (!newestWithItems || savedAt > newestWithItems.savedAt)) {
+        newestWithItems = { text, savedAt, count };
       }
     } catch (e) {
-      // 尝试下一个候选（.bak）
+      // 尝试下一个候选
     }
   }
-  return '';
+
+  const chosen = newestWithItems || newestAny;
+  return chosen ? chosen.text : '';
 }
 
 /**
- * 写入外部数据文件（原子写 + 旧文件备份）
+ * 写入外部数据文件（原子写 + 三代滚动备份）
  * @param {string} text JSON 文本
  * @returns {{success:boolean, error?:string, path?:string}}
  */
@@ -1237,9 +1261,14 @@ function writeUserData(text) {
     const tmp = file + '.' + Date.now().toString(36) + '.tmp';
     fs.writeFileSync(tmp, text, 'utf8');
 
-    // 保留上一份数据作为备份
+    // 滚动保留两代历史快照：main -> .bak -> .bak2
     try {
-      if (fs.existsSync(file)) fs.copyFileSync(file, file + '.bak');
+      if (fs.existsSync(file + '.bak')) {
+        fs.copyFileSync(file + '.bak', file + '.bak2');
+      }
+      if (fs.existsSync(file)) {
+        fs.copyFileSync(file, file + '.bak');
+      }
     } catch (e) {
       // 备份失败不影响主流程
     }
@@ -1248,6 +1277,29 @@ function writeUserData(text) {
     return { success: true, path: file };
   } catch (e) {
     return { success: false, error: e.message };
+  }
+}
+
+/**
+ * 删除外部数据文件及其全部备份（仅「重置所有数据」时调用）
+ * @returns {{success:boolean, removed:number, error?:string}}
+ */
+function clearUserData() {
+  const file = getUserDataFile();
+  const targets = [file, file + '.bak', file + '.bak2'];
+  let removed = 0;
+  try {
+    for (let i = 0; i < targets.length; i++) {
+      try {
+        if (fs.existsSync(targets[i])) {
+          fs.unlinkSync(targets[i]);
+          removed++;
+        }
+      } catch (e) { /* 单个文件删不掉继续下一个 */ }
+    }
+    return { success: true, removed };
+  } catch (e) {
+    return { success: false, removed, error: e.message };
   }
 }
 
@@ -1335,4 +1387,5 @@ window.winlaunchApi = {
   clearIconCache,
   readUserData,
   writeUserData,
+  clearUserData,
 };

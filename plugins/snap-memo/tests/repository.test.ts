@@ -107,6 +107,31 @@ beforeEach(() => {
   repo = createRepository(platform)
 })
 
+describe('界面语言', () => {
+  it('保存后重新创建仓库仍能读回所选语言', () => {
+    const defaults = repo.loadAll().settings
+    expect(defaults.locale).toBe('zh-CN')
+    expect(repo.saveSettings({ ...defaults, locale: 'en-US' })).toBe(true)
+    expect(createRepository(platform).loadAll().settings.locale).toBe('en-US')
+  })
+})
+
+describe('序号设置', () => {
+  it('重新加载时保留修饰键、禁用名单以及显式启用全部按键的选择', () => {
+    const defaults = repo.loadAll().settings
+    expect(defaults.disabledQuickKeys).toEqual(['0'])
+    const quickKeyOrder = ['F3', 'Semicolon', ...defaults.quickKeyOrder.slice().reverse()]
+    for (const disabledQuickKeys of [['1', 'a', 'z'], []]) {
+      expect(repo.saveSettings({ ...defaults, quickKeyModifier: 'shift', disabledQuickKeys, quickKeyOrder })).toBe(true)
+      expect(createRepository(platform).loadAll().settings).toMatchObject({
+        quickKeyModifier: 'shift',
+        quickKeyOrder,
+        disabledQuickKeys
+      })
+    }
+  })
+})
+
 describe('备份截断', () => {
   it('超过 500 条时截断并标记 truncated', () => {
     const many = Array.from({ length: BACKUP_MAX_MEMOS + 50 }, (_, i) => memo(`m${i}`))

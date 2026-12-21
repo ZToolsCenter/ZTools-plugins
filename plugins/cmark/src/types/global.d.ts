@@ -85,7 +85,7 @@ declare global {
       saveTreeOrder?: (data: unknown) => void
       reconcileTree?: (data: unknown) => void
       onFsChange?: (fn: () => void) => void
-      /** 只读状态：按 rel 查询，内部换算成 locked.txt 里的哈希 */
+      /** 只读状态：按 rel 查询，内部换算成 locked 里的哈希 */
       readNoteState?: (rel: string) => { locked: boolean; near?: boolean }
       /** 设置/取消只读 */
       setNoteLocked?: (rel: string, on: boolean) => { ok: boolean; message?: string }

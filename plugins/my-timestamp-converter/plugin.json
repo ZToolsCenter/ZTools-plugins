@@ -1,0 +1,38 @@
+{
+  "name": "my-timestamp-converter",
+  "title": "全时区时间戳工具",
+  "description": "全时区时间戳工具：60 个 UTC 时区任意切换，纳秒/毫秒/秒三档互转，带日期时间选择器、实时时间戳与点击复制",
+  "author": "张成丰",
+  "version": "1.0.0",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "timestamp-convert",
+      "explain": "全时区时间戳工具（纳秒/毫秒/秒、60个UTC时区、实时时间戳）",
+      "cmds": [
+        "全时区时间戳工具",
+        "时间戳转换",
+        "timeStamp",
+        "timestamp",
+        "时间戳",
+        {
+          "type": "regex",
+          "label": "时间戳转换",
+          "match": "/^\\d{5,}$/i",
+          "minLength": 5,
+          "maxLength": 25
+        },
+        {
+          "type": "regex",
+          "label": "时间戳转换",
+          "match": "/^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}/i",
+          "minLength": 10,
+          "maxLength": 25
+        }
+      ]
+    }
+  ],
+  "platform": ["win32", "darwin", "linux"]
+}

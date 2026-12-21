@@ -7,9 +7,8 @@
  * 键盘独占：→/回车 下一步、← 上一步、Esc 退出——主路由在 App 的全局键盘处理器里，
  * 这里只负责焦点收拢（打开时聚焦卡片、Tab 在卡片内环绕），避免按键穿透到列表触发真实粘贴。
  *
- * 「序号快贴」一步带一个可交互的迷你演示：真实监听修饰键按下/抬起，按下时搜索框交出焦点、
- * 列表冒出编号——这正是按住修饰键时真实列表里发生的事，只是缩小进卡片，
- * 这样跟着提示按键不会把内容贴到引导背后的应用上（App 侧同时关掉了真实快贴）。
+ * 「序号快贴」演示沿用首页的修饰键状态和实际可用的序号。引导期间只显示卡片内的键帽，
+ * App 会屏蔽真实列表的键帽和粘贴操作。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { platform } from '../platform'
@@ -23,8 +22,9 @@ import {
   type TourRect
 } from '../core/tour'
 import { quickModifierKeyLabel } from '../core/quickKeys'
+import { keyFace } from '../core/keyboardLayout'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -163,28 +163,12 @@ function applySpotlight(next: TourRect): void {
 
 // ---- 修饰键演示 ----
 
-/** 参与「焦点接管」演示的修饰键（与真实逻辑一致：任意一个按下都会把焦点交给列表）。 */
-const MODIFIER_KEYS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'OS'])
-const heldMods = ref<string[]>([])
-const held = computed(() => heldMods.value.length > 0)
+/** 直接沿用首页修饰键状态，演示期间真实键帽与粘贴由全局路由屏蔽。 */
+const demoKeys = computed(() => props.store.computed.listQuickKeys.value.map(keyFace))
+const held = computed(() => props.store.state.quickKeysVisible && demoKeys.value.length > 0)
 
 /** 演示用的迷你列表：三条像真会存进来的内容（命令 / 构建命令 / 密钥）。 */
 const demoRows = ['ssh deploy@prod', 'npm run build:prod', 'sk-9f2c…4a1e']
-
-function onModifierKeydown(e: KeyboardEvent): void {
-  if (stepIndex.value === null || !MODIFIER_KEYS.has(e.key)) return
-  if (!heldMods.value.includes(e.key)) heldMods.value = [...heldMods.value, e.key]
-}
-
-function onModifierKeyup(e: KeyboardEvent): void {
-  if (!MODIFIER_KEYS.has(e.key)) return
-  heldMods.value = heldMods.value.filter((k) => k !== e.key)
-}
-
-/** 窗口失焦（Alt+Tab 等）收不到 keyup，必须整体清空，否则演示会卡在「已按住」。 */
-function onWindowBlur(): void {
-  heldMods.value = []
-}
 
 // ---- 假鼠标演示：「移动到 X → 点击 → 等待 → 下一步」的编排播放器 ----
 // 三个场景演示右键菜单 / 悬浮快览 / 点代码片复制，全部用假数据渲染在卡片里，
@@ -245,13 +229,13 @@ const cursorStyle = computed(() => ({
   top: `${cursorPos.value.y}px`
 }))
 
-/** 演示用假数据：一张迷你备忘卡（标题 + 一行正文 + 代码片）与右键菜单项。 */
-const mouseDemo = {
-  title: '生产环境部署',
-  line: '先看测试结果再发布',
+/** 演示卡常驻挂载，切换语言后重新生成示例和菜单文案。 */
+const mouseDemo = computed(() => ({
+  title: t('tour.demoTitle'),
+  line: t('tour.demoLine'),
   chip: 'npm run deploy',
   menu: [t('menu.copy'), t('menu.edit'), t('menu.pin'), t('menu.delete')]
-}
+}))
 
 let mouseTimer: ReturnType<typeof setTimeout> | null = null
 let mouseRaf = 0
@@ -350,7 +334,6 @@ watch(cardRef, (el) => {
 watch(
   stepIndex,
   async (now, before) => {
-    heldMods.value = []
     if (now === null) {
       spotActive.value = false
       return
@@ -365,9 +348,6 @@ watch(
 onMounted(() => {
   window.addEventListener('resize', scheduleSync)
   window.addEventListener('scroll', scheduleSync, true)
-  window.addEventListener('keydown', onModifierKeydown, true)
-  window.addEventListener('keyup', onModifierKeyup, true)
-  window.addEventListener('blur', onWindowBlur)
 })
 
 onBeforeUnmount(() => {
@@ -375,9 +355,6 @@ onBeforeUnmount(() => {
   observer?.disconnect()
   window.removeEventListener('resize', scheduleSync)
   window.removeEventListener('scroll', scheduleSync, true)
-  window.removeEventListener('keydown', onModifierKeydown, true)
-  window.removeEventListener('keyup', onModifierKeyup, true)
-  window.removeEventListener('blur', onWindowBlur)
 })
 
 /** Tab 在卡片内环绕：引导是模态层，焦点不该跑到被遮罩的列表上。 */
@@ -437,20 +414,21 @@ function onCardKeydown(e: KeyboardEvent): void {
         <div v-if="step.id === 'quick'" class="tour-demo" :class="{ held }">
           <div class="demo-head">
             <span class="demo-label">{{ t('tour.demoLabel') }}</span>
-            <span class="demo-state">{{ held ? t('tour.demoHeld') : t('tour.demoHold', { quickMod }) }}</span>
+            <span v-if="!demoKeys.length" class="demo-state">{{ t('settingsPage.keyboardEmpty') }}</span>
+            <span v-else class="demo-state">{{ held ? t('tour.demoHeld') : t('tour.demoHold', { quickMod }) }}</span>
           </div>
           <div class="demo-search" :class="{ dim: held }">
             <Icon name="search" :size="12" />
-            <span class="demo-query">部署</span>
+            <span class="demo-query">{{ t('tour.demoQuery') }}</span>
             <span class="demo-caret" aria-hidden="true" />
           </div>
           <div class="demo-list" :class="{ focus: held }">
             <div v-for="(row, i) in demoRows" :key="row" class="demo-row" :style="{ '--i': String(i) }">
-              <span class="demo-key" aria-hidden="true">{{ i + 1 }}</span>
+              <span v-if="demoKeys[i]" class="demo-key" aria-hidden="true">{{ demoKeys[i] }}</span>
               <span class="demo-text">{{ row }}</span>
             </div>
           </div>
-          <p class="demo-note">{{ t('tour.demoNote') }}</p>
+          <p v-if="demoKeys.length" class="demo-note">{{ t('tour.demoNote') }}</p>
         </div>
 
         <!-- 鼠标操作演示：假鼠标指针在迷你备忘卡上演示 右键菜单 / 悬浮快览 / 点代码片复制 -->
@@ -646,7 +624,6 @@ function onCardKeydown(e: KeyboardEvent): void {
   background: transparent;
   color: var(--sm-text-3);
   font-size: var(--sm-font-xs);
-  cursor: pointer;
   transition:
     color var(--sm-dur-fast) var(--sm-ease-out),
     background var(--sm-dur-fast) var(--sm-ease-out);
@@ -655,6 +632,10 @@ function onCardKeydown(e: KeyboardEvent): void {
 .tour-skip:hover {
   color: var(--sm-text);
   background: var(--sm-hover);
+}
+
+.tour-skip:active {
+  background: var(--sm-active);
 }
 
 .tour-title {
@@ -798,7 +779,8 @@ function onCardKeydown(e: KeyboardEvent): void {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 15px;
+  min-width: 15px;
+  padding: 0 3px;
   height: 15px;
   border: 1px solid var(--sm-accent);
   border-radius: var(--sm-radius-xs);
@@ -812,7 +794,7 @@ function onCardKeydown(e: KeyboardEvent): void {
   transition:
     opacity var(--sm-dur-fast) var(--sm-ease-out),
     transform var(--sm-dur-fast) var(--sm-ease-out);
-  transition-delay: calc(var(--i) * 40ms);
+  transition-delay: calc(var(--i) * var(--sm-dur-stagger));
 }
 
 .tour-demo.held .demo-key {
@@ -1014,7 +996,7 @@ function onCardKeydown(e: KeyboardEvent): void {
 }
 
 .fake-cursor.clicking .fake-cursor-ripple {
-  animation: m-ripple 460ms var(--sm-ease-out);
+  animation: m-ripple var(--sm-dur-ripple) var(--sm-ease-out);
 }
 
 @keyframes m-ripple {
@@ -1039,7 +1021,7 @@ function onCardKeydown(e: KeyboardEvent): void {
 .seg {
   flex: 1;
   height: 3px;
-  border-radius: 2px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-border);
   transition: background var(--sm-dur-base) var(--sm-ease-out);
 }

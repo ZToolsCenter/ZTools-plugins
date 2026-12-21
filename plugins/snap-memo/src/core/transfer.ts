@@ -62,28 +62,28 @@ export function parseImagesField(raw: unknown): Record<string, string> {
 
 export type ParseImportResult = { ok: true; payload: ExportPayload } | { ok: false; error: string }
 
-/** 解析并校验导入 JSON；任何结构问题都以中文错误说明，不抛异常。 */
+/** 解析并校验导入 JSON；结构错误返回文案键，由界面按当前语言显示。 */
 export function parseImportPayload(text: string): ParseImportResult {
   let data: unknown
   try {
     data = JSON.parse(text)
   } catch {
-    return { ok: false, error: '不是有效的 JSON 文件' }
+    return { ok: false, error: 'dataPage.invalidJson' }
   }
-  if (!data || typeof data !== 'object') return { ok: false, error: '文件内容不是对象' }
+  if (!data || typeof data !== 'object') return { ok: false, error: 'dataPage.invalidObject' }
   const raw = data as Record<string, unknown>
   if (raw.app !== 'snap-memo') {
     // 第三方 snippets JSON（Alfred 导出 / 通用 trigger+text 数组）兜底识别
     const converted = parseSnippetsJson(data)
     if (converted.length > 0) return { ok: true, payload: snippetsToPayload(converted) }
-    return { ok: false, error: '不是速贴备忘导出的文件（缺少 app 标识），也不是可识别的 snippets 格式' }
+    return { ok: false, error: 'dataPage.unknownFormat' }
   }
-  if (!Array.isArray(raw.memos)) return { ok: false, error: '文件缺少 memos 字段' }
+  if (!Array.isArray(raw.memos)) return { ok: false, error: 'dataPage.missingMemos' }
   const memos = (raw.memos as unknown[]).map(sanitizeMemo).filter((m): m is Memo => m !== null)
   const groups = sanitizeGroupListSafe(raw.groups)
   const images = parseImagesField(raw.images)
   const settings = raw.settings ? sanitizeSettings(raw.settings) : undefined
-  if (memos.length === 0 && groups.length === 0) return { ok: false, error: '文件中没有可导入的数据' }
+  if (memos.length === 0 && groups.length === 0) return { ok: false, error: 'dataPage.emptyFile' }
   const payload: ExportPayload = { app: 'snap-memo', schemaVersion: CURRENT_SCHEMA_VERSION, exportedAt: 0, groups, memos, images }
   if (settings) payload.settings = settings
   return { ok: true, payload }

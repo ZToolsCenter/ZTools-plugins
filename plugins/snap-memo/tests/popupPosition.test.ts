@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { computePopupPlacement, POPUP_GAP, POPUP_MARGIN } from '../src/core/popupPosition'
+import { computeContextMenuPlacement, computePopupPlacement, POPUP_GAP, POPUP_MARGIN } from '../src/core/popupPosition'
+
+describe('computeContextMenuPlacement', () => {
+  const menu = { offsetWidth: 160, offsetHeight: 180 }
+  const viewport = { innerWidth: 600, innerHeight: 500 }
+
+  it.each([
+    [100, 100, '100px', '100px', 'left top'],
+    [550, 100, '390px', '100px', 'right top'],
+    [100, 450, '100px', '270px', 'left bottom'],
+    [550, 450, '390px', '270px', 'right bottom'],
+    [434, 314, '434px', '314px', 'left top'],
+    [0, 0, '6px', '6px', 'left top']
+  ] as const)('右键坐标 (%i, %i) 对应正确的展开位置和原点', (x, y, left, top, transformOrigin) => {
+    expect(computeContextMenuPlacement(x, y, menu, viewport)).toEqual({ left, top, transformOrigin })
+  })
+})
 
 /** 统一场景：580 高的插件窗口（与宿主窗口一致）。 */
 const VH = 580

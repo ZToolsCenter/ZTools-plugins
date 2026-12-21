@@ -135,6 +135,12 @@
     <section class="view research" id="view-settings" hidden>
       <div class="research-hero"><span class="eyebrow">RESEARCH BOX · SETTINGS</span><h2>科研小盒 <span id="appVersion" class="app-version">版本读取中</span></h2><p>管理 AI 连接，了解数据来源与保存方式。</p><div class="action-row"><a class="secondary" data-external href="https://github.com/Asa12138/micro-tools" target="_blank" rel="noopener noreferrer">☆ 在 GitHub 点个 Star</a><a class="text-button" data-external href="https://github.com/Asa12138/micro-tools/issues" target="_blank" rel="noopener noreferrer">问题反馈 ↗</a></div></div>
       <details class="panel app-release-notes"><summary id="appReleaseTitle">当前版本更新记录</summary><p class="help-text">显示当前运行的版本。安装更新后，退出插件并重新打开即可使用新版。</p><ul id="appReleaseNotes"></ul></details>
+      <section class="panel" aria-labelledby="optimizationTitle">
+        <h3 id="optimizationTitle">存储与性能</h3>
+        <p class="help-text" id="optimizationScope">清理朗读播放缓存，释放期刊检索索引。在线朗读下次播放时会重新生成，已下载的语音包、跟读录音和学习记录会保留。</p>
+        <div class="action-row"><button class="secondary" type="button" id="optimizePlugin" aria-describedby="optimizationScope">一键优化</button><span class="help-text" id="optimizationSummary">正在统计本机缓存…</span></div>
+        <div class="status" role="status" aria-live="polite" id="optimizationStatus"></div>
+      </section>
       <form class="panel form-stack" id="settingsForm"><h3>连接 AI</h3><p class="help-text">投稿助手、文献分类与英语素材处理共用配置。</p>
         <label>接入方式<select id="aiMode"><option value="host">使用 ZTools 已配置的 AI（推荐）</option><option value="direct">直接连接自己的 API / 本地模型</option></select></label>
         <div id="hostSettings" class="form-stack"><label>模型<select id="hostModel"><option value="">ZTools 默认模型</option></select></label><button type="button" class="secondary" id="openHostSettings">打开 ZTools AI 模型设置</button><p class="help-text">在 ZTools 主程序中添加平台、API key 和模型，再回到这里选择。凭据由 ZTools 管理。</p></div>

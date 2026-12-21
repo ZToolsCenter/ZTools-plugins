@@ -67,7 +67,6 @@ function dismiss(id: number): void {
   border: var(--sm-control-border-w) solid var(--sm-border);
   box-shadow: var(--sm-shadow-2);
   font-size: var(--sm-font-s);
-  cursor: pointer;
   max-width: 460px;
 }
 
@@ -85,8 +84,15 @@ function dismiss(id: number): void {
   background: none;
   color: var(--sm-accent-text);
   font-weight: 600;
-  cursor: pointer;
   padding: 2px 4px;
   flex: none;
+}
+
+.toast-action:hover {
+  color: var(--sm-text);
+}
+
+.toast-action:active {
+  transform: translateY(0.5px);
 }
 </style>

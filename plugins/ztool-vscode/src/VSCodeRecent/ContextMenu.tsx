@@ -42,7 +42,7 @@ export function ContextMenu({ items, x, y, onSelect, onClose }: ContextMenuProps
     }
   }, [x, y])
 
-  // 点击外部关闭
+  // 点击外部、滚动、Escape键关闭
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
@@ -56,12 +56,18 @@ export function ContextMenu({ items, x, y, onSelect, onClose }: ContextMenuProps
       }
     }
 
+    const handleScroll = () => {
+      onClose()
+    }
+
     document.addEventListener('mousedown', handleClickOutside)
     document.addEventListener('keydown', handleKeyDown)
+    document.addEventListener('scroll', handleScroll, true) // 捕获阶段，确保能捕获所有滚动事件
 
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       document.removeEventListener('keydown', handleKeyDown)
+      document.removeEventListener('scroll', handleScroll, true)
     }
   }, [onClose])
 

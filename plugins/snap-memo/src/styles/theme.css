@@ -1,7 +1,7 @@
 /**
  * 主题变量：明/暗两套，全部颜色走 CSS 变量（不写死）；
  * 强调色优先取宿主注入的 --plugin-primary-color（ZTools 主题色），缺失时回退品牌蓝。
- * 字号 5 级、圆角 3 级、阴影 2 级；行高由密度 data-density 控制。
+ * 字号 5 级（乘 --sm-font-scale 缩放，见下方字号段）、圆角 4 级、阴影 2 级；行高由密度 data-density 控制。
  * 动效令牌：时长 5 级、缓动 4 级、位移 2 级 —— 全项目一切 transition/animation
  * 只允许引用这些变量，禁止硬编码时长与曲线（预设见 base.css「动效预设」段）。
  */
@@ -20,29 +20,38 @@
   --sm-bg: #f7f8fa;
   --sm-surface: #ffffff;
   --sm-surface-2: #f1f3f6;
-  --sm-border: #e3e6eb;
-  --sm-border-strong: #cfd4dc;
+  --sm-border: #d9dee5;
+  --sm-border-strong: #c3cad4;
+  /* 文本三角色（对 surface ≥ 4.5:1，正文/小字实际 ≥ 6:1）：
+     text 主文字、text-2 次级与正文摘要、text-3 弱化的 meta/标签/键帽。
+     亮色 text-3 取旧 text-2，保持级差的同时整体压深一档 */
   --sm-text: #1f2430;
-  --sm-text-2: #5a6272;
-  --sm-text-3: #6b7382;
+  --sm-text-2: #3e4653;
+  --sm-text-3: #4d5563;
   --sm-hover: #f2f4f8;
-  /* 选中态：整圈描边 + 底色（不再用单侧 2px 卡签）。
-     底色只做轻微 accent 着色，描边把「这一条被选中」说清楚，四角都收口。 */
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 7%, var(--sm-surface));
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 42%, var(--sm-border));
+  /* 按压态：从 hover 与 border 掺出、比 hover 深一档的底色。
+     公式化取色 → 皮肤覆写 hover/border 后自动跟随，无需逐皮肤定义 */
+  --sm-active: color-mix(in srgb, var(--sm-hover) 62%, var(--sm-border));
+  /* 选中态：整圈描边为主、底色为辅（accent 只掺 4~8%，染色过浓会压过文字对比度）。
+     描边把「这一条被选中」说清楚，四角都收口。 */
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 4%, var(--sm-surface));
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 55%, var(--sm-border));
   --sm-select-shadow: none;
-  --sm-danger: #d64541;
+  --sm-danger: #c93a34;
   --sm-success: #2f9e68;
   --sm-warning-bg: #fff7e6;
   --sm-warning-text: #8a6116;
   --sm-mask: rgba(31, 36, 48, 0.4);
   --sm-highlight: rgba(255, 200, 0, 0.32);
 
-  --sm-font-xs: 12px;
-  --sm-font-s: 13px;
-  --sm-font-m: 14px;
-  --sm-font-l: 17px;
-  --sm-font-xl: 20px;
+  /* ---- 字号 5 级 ----
+     全部走 calc 乘 --sm-font-scale（= settings.baseFontSize / 14，由 App.vue 写到 html 上，
+     缺省 1 即默认 14px 基准）。改基准字号时整站同步缩放，meta/键帽等小件同比例跟随。 */
+  --sm-font-xs: calc(12px * var(--sm-font-scale, 1));
+  --sm-font-s: calc(14px * var(--sm-font-scale, 1));
+  --sm-font-m: calc(15px * var(--sm-font-scale, 1));
+  --sm-font-l: calc(18px * var(--sm-font-scale, 1));
+  --sm-font-xl: calc(21px * var(--sm-font-scale, 1));
 
   /* ---- 字体 ----
      英文走 Maple Mono（等宽）、中文走阿里巴巴普惠体 3.0，均由 core/fonts.ts 在安装后
@@ -53,11 +62,15 @@
   /* 代码/片段等场景：英文优先 Maple Mono，中文字符由普惠体接管，其余走系统等宽栈 */
   --sm-font-mono: 'Maple Mono', 'Alibaba PuHuiTi 3.0', 'SF Mono', Menlo, Consolas, 'Courier New', monospace;
 
-  --sm-radius-s: 6px;
-  --sm-radius-m: 10px;
-  --sm-radius-l: 14px;
-  /* 行内小件（键帽、徽标、缩略图角）用的最小圆角 */
-  --sm-radius-xs: 4px;
+  /* 圆角 4 级阶梯（xs<s<m<l，卡片与控件语言一致；皮肤只整体收窄不换阶梯形状）：
+     xs 3px 键帽/徽标/chip 等行内小件
+     s  4px 按钮/输入框/开关等控件、行内嵌套结构
+     m  6px 卡片/菜单/浮层等容器
+     l  10px 居中弹窗等大面板 */
+  --sm-radius-xs: 3px;
+  --sm-radius-s: 4px;
+  --sm-radius-m: 6px;
+  --sm-radius-l: 10px;
 
   --sm-shadow-1: 0 1px 2px rgba(20, 24, 34, 0.06);
   --sm-shadow-2: 0 8px 28px rgba(20, 24, 34, 0.14);
@@ -81,11 +94,17 @@
   --sm-chip-active-shadow: none;
 
   /* ---- 动效令牌 · 时长 ---- */
-  --sm-dur-instant: 50ms; /* 跟手交互（滚轮缩放、拖拽微跟随） */
-  --sm-dur-fast: 120ms; /* 悬停 / 按压等即时反馈 */
-  --sm-dur-base: 160ms; /* 一般状态过渡（开关、chip、浮层显隐） */
-  --sm-dur-slow: 220ms; /* 大面积变化（面板、弹窗、视图切换、列表重排） */
-  --sm-dur-pulse: 1100ms; /* 骨架屏呼吸等氛围动画的单个周期 */
+  --sm-motion-scale: 1; /* 由设置页写入 html，统一缩放全局动画时长 */
+  --sm-dur-instant: calc(50ms * var(--sm-motion-scale)); /* 跟手交互（滚轮缩放、拖拽微跟随） */
+  --sm-dur-menu-close: calc(80ms * var(--sm-motion-scale)); /* 右键菜单收起 */
+  --sm-dur-menu-open: calc(100ms * var(--sm-motion-scale)); /* 右键菜单展开 */
+  --sm-dur-fast: calc(120ms * var(--sm-motion-scale)); /* 悬停 / 按压等即时反馈 */
+  --sm-dur-base: calc(160ms * var(--sm-motion-scale)); /* 一般状态过渡（开关、chip、浮层显隐） */
+  --sm-dur-slow: calc(220ms * var(--sm-motion-scale)); /* 大面积变化（面板、弹窗、视图切换、列表重排） */
+  --sm-dur-spin: calc(800ms * var(--sm-motion-scale)); /* 加载指示旋转周期 */
+  --sm-dur-ripple: calc(460ms * var(--sm-motion-scale)); /* 引导演示的点击波纹 */
+  --sm-dur-stagger: calc(40ms * var(--sm-motion-scale)); /* 引导卡片逐项入场间隔 */
+  --sm-dur-pulse: calc(1100ms * var(--sm-motion-scale)); /* 骨架屏呼吸等氛围动画的单个周期 */
 
   /* ---- 动效令牌 · 缓动 ---- */
   --sm-ease-out: cubic-bezier(0, 0, 0.2, 1); /* 进入 / 展开：减速停靠 */
@@ -102,9 +121,13 @@
 @media (prefers-reduced-motion: reduce) {
   :root {
     --sm-dur-instant: 1ms;
+    --sm-dur-menu-close: 1ms;
+    --sm-dur-menu-open: 1ms;
     --sm-dur-fast: 1ms;
     --sm-dur-base: 1ms;
     --sm-dur-slow: 1ms;
+    --sm-dur-spin: 1ms;
+    --sm-dur-ripple: 1ms;
   }
 }
 
@@ -115,13 +138,14 @@
   --sm-border: #343a45;
   --sm-border-strong: #454c59;
   --sm-text: #e8eaf0;
-  --sm-text-2: #a8afc0;
-  --sm-text-3: #8a92a2;
+  --sm-text-2: #c6ccda;
+  --sm-text-3: #a6aebe;
   /* 深色底上的 accent 文字要提亮，和浅色底相反 */
   --sm-accent-text: color-mix(in srgb, var(--sm-accent) 70%, #ffffff);
   --sm-hover: #2b3039;
-  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 12%, var(--sm-surface));
-  --sm-select-border: color-mix(in srgb, var(--sm-accent) 46%, var(--sm-border));
+  --sm-active: color-mix(in srgb, var(--sm-hover) 62%, var(--sm-border));
+  --sm-select-bg: color-mix(in srgb, var(--sm-accent) 7%, var(--sm-surface));
+  --sm-select-border: color-mix(in srgb, var(--sm-accent) 60%, var(--sm-border));
   --sm-danger: #e5695f;
   --sm-danger-fill: color-mix(in srgb, var(--sm-danger) 88%, #000000);
   --sm-danger-fill-hover: color-mix(in srgb, var(--sm-danger) 80%, #000000);

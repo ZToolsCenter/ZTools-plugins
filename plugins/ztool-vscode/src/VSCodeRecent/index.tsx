@@ -7,6 +7,7 @@ import './index.css'
 
 const CUSTOM_NAMES_KEY = 'vscode-recent-custom-names'
 const PINNED_ITEMS_KEY = 'vscode-recent-pinned-items'
+const DELETED_ITEMS_KEY = 'vscode-recent-deleted-items'
 
 // 自定义名称存储
 function loadCustomNames(): Record<string, string> {
@@ -36,6 +37,20 @@ function savePinnedItems(ids: string[]) {
   window.ztools.dbStorage.setItem(PINNED_ITEMS_KEY, JSON.stringify(ids))
 }
 
+// 已删除项目存储
+function loadDeletedItems(): Set<string> {
+  try {
+    const data = window.ztools.dbStorage.getItem(DELETED_ITEMS_KEY)
+    return data ? new Set(JSON.parse(data)) : new Set()
+  } catch {
+    return new Set()
+  }
+}
+
+function saveDeletedItems(ids: Set<string>) {
+  window.ztools.dbStorage.setItem(DELETED_ITEMS_KEY, JSON.stringify(Array.from(ids)))
+}
+
 export default function VSCodeRecent() {
   const [items, setItems] = useState<RecentItem[]>([])
   const [view, setView] = useState<RecentItem[]>([])
@@ -44,6 +59,7 @@ export default function VSCodeRecent() {
   const [error, setError] = useState<string | null>(null)
   const [customNames, setCustomNames] = useState<Record<string, string>>({})
   const [pinnedIds, setPinnedIds] = useState<Set<string>>(new Set())
+  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set())
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editValue, setEditValue] = useState('')
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; item: RecentItem } | null>(null)
@@ -58,19 +74,24 @@ export default function VSCodeRecent() {
       try {
         const loadedItems = await window.services.vscodeRecent.list()
         itemsRef.current = loadedItems
-        
-        // 加载自定义名称和置顶
+
+        // 加载自定义名称、置顶和已删除项目
         const names = loadCustomNames()
         const pinned = loadPinnedItems()
+        const deleted = loadDeletedItems()
         setCustomNames(names)
         setPinnedIds(new Set(pinned))
-        
+        setDeletedIds(deleted)
+
+        // 过滤已删除的项目
+        const filtered = loadedItems.filter(item => !deleted.has(item.id))
+
         // 按置顶状态排序
-        const sorted = sortItems(loadedItems, new Set(pinned))
+        const sorted = sortItems(filtered, new Set(pinned))
         setItems(sorted)
         setView(sorted)
-        
-        fuseRef.current = new Fuse(loadedItems, {
+
+        fuseRef.current = new Fuse(filtered, {
           keys: ['title', 'subtitle'],
           threshold: 0.4,
           includeScore: true,
@@ -81,7 +102,7 @@ export default function VSCodeRecent() {
         setLoading(false)
       }
     }
-    
+
     loadItems()
   }, [])
 
@@ -199,6 +220,38 @@ export default function VSCodeRecent() {
     return pinnedIds.has(item.id)
   }, [pinnedIds])
 
+  // 删除项目
+  const deleteItem = useCallback((item: RecentItem) => {
+    const newDeletedIds = new Set(deletedIds)
+    newDeletedIds.add(item.id)
+    setDeletedIds(newDeletedIds)
+    saveDeletedItems(newDeletedIds)
+
+    // 从列表中移除
+    const newItems = items.filter(i => i.id !== item.id)
+    itemsRef.current = itemsRef.current.filter(i => i.id !== item.id)
+    setItems(newItems)
+    setView(newItems)
+
+    // 如果删除的是置顶项目，也移除置顶状态
+    if (pinnedIds.has(item.id)) {
+      const newPinnedIds = new Set(pinnedIds)
+      newPinnedIds.delete(item.id)
+      setPinnedIds(newPinnedIds)
+      savePinnedItems(Array.from(newPinnedIds))
+    }
+
+    // 移除自定义名称
+    if (customNames[item.id]) {
+      const newNames = { ...customNames }
+      delete newNames[item.id]
+      setCustomNames(newNames)
+      saveCustomNames(newNames)
+    }
+
+    window.ztools.showNotification('已删除该项目记录')
+  }, [deletedIds, items, pinnedIds, customNames])
+
   // 右键菜单
   const handleContextMenu = useCallback((e: React.MouseEvent, item: RecentItem) => {
     e.preventDefault()
@@ -212,7 +265,7 @@ export default function VSCodeRecent() {
   // 菜单项操作
   const handleMenuSelect = useCallback((key: string) => {
     if (!contextMenu) return
-    
+
     if (key === 'rename') {
       setEditingId(contextMenu.item.id)
       setEditValue(getDisplayTitle(contextMenu.item))
@@ -224,8 +277,10 @@ export default function VSCodeRecent() {
       saveCustomNames(newNames)
     } else if (key === 'pin') {
       togglePinned(contextMenu.item)
+    } else if (key === 'delete') {
+      deleteItem(contextMenu.item)
     }
-  }, [contextMenu, customNames, getDisplayTitle, togglePinned])
+  }, [contextMenu, customNames, getDisplayTitle, togglePinned, deleteItem])
 
   // 编辑保存
   const saveEdit = useCallback(() => {
@@ -287,6 +342,15 @@ export default function VSCodeRecent() {
         </svg>
       ),
     }] : []),
+    {
+      key: 'delete',
+      label: '删除记录',
+      icon: (
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+          <path d="M4 4h8M6 4V3a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1M5 4v9a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1V4"/>
+        </svg>
+      ),
+    },
   ] : []
 
   if (loading) {

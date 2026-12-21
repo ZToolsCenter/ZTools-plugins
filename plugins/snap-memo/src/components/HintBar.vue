@@ -10,7 +10,7 @@ import { computed, ref } from 'vue'
 import { platform } from '../platform'
 import type { AppStore } from '../store/appStore'
 import { quickModifierKeyLabel } from '../core/quickKeys'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -19,8 +19,10 @@ const mod = platform.isMac ? '⌘' : 'Ctrl'
 interface Hint {
   key: string
   label: string
+  compactLabel?: string
 }
 
+/** 按视图提供提示。编辑页的保存、取消快捷键由右侧按钮显示。 */
 const hints = computed<Hint[]>(() => {
   switch (props.store.state.view) {
     case 'list':
@@ -38,11 +40,9 @@ const hints = computed<Hint[]>(() => {
       ]
     case 'editor':
       return [
-        { key: `${mod}+V`, label: t('editor.imageHintPaste') },
+        { key: `${mod}+V`, label: t('editor.imageHintPaste'), compactLabel: t('hints.enter') },
         { key: '', label: t('editor.imageHintDrop') },
-        { key: 'Tab', label: t('editor.imageHintIndent') },
-        { key: `${mod}+↵`, label: t('editor.save') },
-        { key: 'Esc', label: t('hints.close') }
+        { key: 'Tab', label: t('editor.imageHintIndent') }
       ]
     default:
       return [{ key: 'Esc', label: t('hints.close') }]
@@ -78,7 +78,8 @@ function onScroll(): void {
     <TransitionGroup name="fade">
       <span v-for="hint in hints" :key="hint.key + hint.label" class="hint">
         <span v-if="hint.key" class="kbd">{{ hint.key }}</span>
-        <span class="hint-label">{{ hint.label }}</span>
+        <span class="hint-label" :class="{ 'full-label': hint.compactLabel }">{{ hint.label }}</span>
+        <span v-if="hint.compactLabel" class="hint-label compact-label" :title="hint.label">{{ hint.compactLabel }}</span>
       </span>
     </TransitionGroup>
   </footer>
@@ -134,6 +135,20 @@ function onScroll(): void {
 
 .hint-label {
   font-size: var(--sm-font-xs);
+}
+
+.compact-label {
+  display: none;
+}
+
+@media (max-width: 440px) {
+  .full-label {
+    display: none;
+  }
+
+  .compact-label {
+    display: inline;
+  }
 }
 
 @media (max-width: 659px) {

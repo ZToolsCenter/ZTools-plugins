@@ -1,7 +1,12 @@
 /**
  * 基础样式：reset、通用控件（按钮/输入/开关/chip）、滚动条、焦点环、动效预设。
  * 动效只用于状态过渡：时长/缓动一律引用 theme.css 的 --sm-dur-* / --sm-ease-* 令牌，
- * 组件内禁止硬编码；Vue 过渡统一用下方预设名（fade / slide / scale / pane / pop）。
+ * 组件内禁止硬编码；Vue 过渡统一用下方预设名（fade / slide / scale / context-pop / pane / pop）。
+ *
+ * 光标约定（原生桌面语义）：可点控件一律默认箭头（不设 cursor），靠悬停变色 + :active
+ * 按压反馈表达可点性；只有语义光标才显式声明——text 输入区、copy 点击即复制、
+ * zoom-in/out 看图、grab/grabbing 拖拽、progress 加载中、not-allowed 禁用。
+ * 禁止 cursor: pointer 手型——那是网页链接的语言，原生应用不用它。
  */
 
 *,
@@ -137,14 +142,21 @@ button {
   border-radius: var(--sm-radius-s);
   background: var(--sm-surface);
   color: var(--sm-text);
-  cursor: pointer;
-  transition: background var(--sm-dur-fast) var(--sm-ease-out), border-color var(--sm-dur-fast) var(--sm-ease-out);
+  transition:
+    background var(--sm-dur-fast) var(--sm-ease-out),
+    border-color var(--sm-dur-fast) var(--sm-ease-out);
   white-space: nowrap;
 }
 
 .sm-btn:hover {
   background: var(--sm-hover);
   border-color: var(--sm-border-strong);
+}
+
+/* 按压反馈：底色加深一档 + 微沉 0.5px（原生控件按下有位移感） */
+.sm-btn:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 .sm-btn:disabled {
@@ -209,7 +221,6 @@ button {
   border-radius: var(--sm-radius-s);
   background: transparent;
   color: var(--sm-text-3);
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out);
   flex: none;
 }
@@ -217,6 +228,11 @@ button {
 .sm-icon-btn:hover {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.sm-icon-btn:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
 }
 
 .sm-icon-btn.active {
@@ -262,15 +278,14 @@ button {
   font-size: var(--sm-font-s);
 }
 
-/* 开关 */
+/* 开关：胶囊形（半径=半高），不随圆角阶梯变化 */
 .sm-switch {
   position: relative;
   width: 36px;
   height: 20px;
-  border-radius: 10px;
+  border-radius: 999px;
   background: var(--sm-border-strong);
   border: none;
-  cursor: pointer;
   transition: background var(--sm-dur-base) var(--sm-ease-out);
   flex: none;
 }
@@ -307,7 +322,7 @@ button {
   background: transparent;
   border: 2px solid color-mix(in srgb, #fff 35%, transparent);
   border-top-color: #fff;
-  animation: sm-switch-spin 0.8s var(--sm-ease-linear) infinite;
+  animation: sm-switch-spin var(--sm-dur-spin) var(--sm-ease-linear) infinite;
 }
 
 @keyframes sm-switch-spin {
@@ -333,7 +348,6 @@ button {
   border: 1px solid transparent;
   background: transparent;
   color: var(--sm-text-2);
-  cursor: pointer;
   font-size: var(--sm-font-s);
   white-space: nowrap;
   transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out),
@@ -344,6 +358,10 @@ button {
 .sm-chip:hover {
   background: var(--sm-hover);
   color: var(--sm-text);
+}
+
+.sm-chip:active {
+  background: var(--sm-active);
 }
 
 .sm-chip.active {
@@ -369,6 +387,10 @@ button {
 /* 单选组（导入策略 / 设置项） */
 .sm-seg {
   display: inline-flex;
+  /* 控件是原子的：自身 overflow:hidden 会让 flex 的自动最小尺寸归零，行内空间不足时
+     会被压到比按钮还窄、内容被裁掉（大字号下必现）。flex:none 后收缩全部转给
+     可换行的文字列（.row-text），按钮始终保持完整宽度。 */
+  flex: none;
   border: var(--sm-control-border-w) solid var(--sm-border);
   border-radius: var(--sm-radius-s);
   overflow: hidden;
@@ -379,9 +401,16 @@ button {
   border: none;
   background: var(--sm-surface);
   color: var(--sm-text-2);
-  cursor: pointer;
   font-size: var(--sm-font-s);
   transition: background var(--sm-dur-fast) var(--sm-ease-out), color var(--sm-dur-fast) var(--sm-ease-out);
+}
+
+.sm-seg button:hover {
+  color: var(--sm-text);
+}
+
+.sm-seg button:active {
+  background: var(--sm-active);
 }
 
 .sm-seg button.active {
@@ -410,11 +439,11 @@ button {
 /* 高亮命中 */
 .hl {
   background: var(--sm-highlight);
-  border-radius: 2px;
+  border-radius: var(--sm-radius-xs);
 }
 
 /* 序号快贴键帽：按住设置的快贴修饰键时贴在「可复制内容」（代码片 / 智能片段 / 图片徽标）左上角的
-   小号编号（1~9 之后接 a~z）。节点由 core/quickKeyBadges 建在 fixed 覆盖层里——
+   小号编号（按可用数字和字母顺序分配）。节点由 core/quickKeyBadges 建在 fixed 覆盖层里——
    不能挂在元素自身的伪元素上：标题是 ellipsis、摘要是 line-clamp，都带 overflow: hidden，
    角标会被裁掉。覆盖层 pointer-events: none，点击一律穿透到下面的内容。 */
 .quick-key-layer {
@@ -425,6 +454,20 @@ button {
   pointer-events: none;
 }
 
+/* 当前层的键帽随按钮一起换行，不改变工具栏和弹层的尺寸。 */
+.rich-pop button[data-quick-key] {
+  position: relative;
+}
+
+.show-tool-keys button[data-quick-key]::after {
+  content: attr(data-quick-key);
+  top: 8px;
+  left: -2px;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.show-tool-keys button[data-quick-key]::after,
 .quick-key-badge {
   position: absolute;
   transform: translate(-28%, -82%);
@@ -446,6 +489,21 @@ button {
   animation: quick-key-in var(--sm-dur-fast) var(--sm-ease-out);
 }
 
+/* 色板保留中心色样，表格键帽居中，避免遮住相邻格。 */
+.show-tool-keys .rich-pop button[data-quick-key]::after {
+  left: 0;
+  animation: none;
+}
+
+.show-tool-keys .rich-pop .rich-grid-cell[data-quick-key]::after {
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: none;
+  background: transparent;
+  box-shadow: none;
+}
+
 @keyframes quick-key-in {
   from {
     opacity: 0;
@@ -461,7 +519,8 @@ button {
  * 全项目唯一动效入口：组件只选预设名，时长缓动全部来自 theme.css 令牌。
  * fade  纯透明度 —— 遮罩、视图切换、无位移元素的显隐；
  * slide 上滑淡入 + move —— toast、行内提示、小型列表增删（TransitionGroup）；
- * scale 缩放淡入 —— 右键菜单、悬浮快览、下拉弹层等指针附近的浮层；
+ * scale 缩放淡入 —— 悬浮快览、下拉弹层等指针附近的浮层；
+ * context-pop 从指针处展开 —— 首页和编辑器右键菜单；
  * pop   遮罩淡入淡出 + .modal 缩放入场 —— 所有居中弹窗（作用于遮罩一层）。
  */
 
@@ -513,6 +572,22 @@ button {
 .scale-leave-to {
   opacity: 0;
   transform: scale(0.96);
+}
+
+/* 首页和编辑器的右键菜单共用展开动效，缩放原点由菜单定位时确定。 */
+.context-pop-enter-active {
+  transition: opacity var(--sm-dur-menu-open) var(--sm-ease-out), transform var(--sm-dur-menu-open) var(--sm-ease-out);
+}
+
+.context-pop-leave-active {
+  pointer-events: none;
+  transition: opacity var(--sm-dur-menu-close) var(--sm-ease-in), transform var(--sm-dur-menu-close) var(--sm-ease-in);
+}
+
+.context-pop-enter-from,
+.context-pop-leave-to {
+  opacity: 0;
+  transform: scale(0.01);
 }
 
 /* pop：遮罩自身淡入淡出；.modal 内容叠加缩放入场（遮罩单层 Transition 驱动两层动效） */
@@ -569,7 +644,7 @@ button {
 }
 
 ::-webkit-scrollbar-thumb {
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-border-strong);
 }
 

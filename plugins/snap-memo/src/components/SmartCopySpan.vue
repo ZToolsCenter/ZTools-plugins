@@ -12,7 +12,7 @@ import { SMART_COPY_TYPE_LABEL_KEY } from '../core/smartCopy/types'
 import { highlightPieces } from './textSegments'
 import { copyOrPasteSnippet } from './snippetCopy'
 import type { ModifierState } from '../core/quickKeys'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{
   store: AppStore
@@ -56,16 +56,17 @@ function onContextMenu(e: MouseEvent): void {
 
 <style scoped>
 /* 淡色虚线下划线：与代码 chip 区分（chip 有底色边框，这里只走下划线，不干扰正文阅读）；
-   悬浮只做轻微底色反馈，不再弹操作条 */
+   悬浮只做轻微底色反馈，不再弹操作条。下划线是纯装饰（内容本身可读），
+   但过淡会在深底上发虚，掺入 text-2 保证虚线段落清晰可辨 */
 .smart-text {
   cursor: copy;
   text-decoration: underline;
   text-decoration-style: dashed;
-  text-decoration-color: color-mix(in srgb, var(--sm-accent) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--sm-accent) 55%, var(--sm-text-2));
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   word-break: break-all;
-  border-radius: 3px;
+  border-radius: var(--sm-radius-xs);
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 

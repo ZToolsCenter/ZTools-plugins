@@ -38,12 +38,13 @@ describe('buildExportPayload / parseImportPayload', () => {
   })
 
   it('导出携带设置，导入端净化后可用', () => {
-    const settings = { ...DEFAULT_SETTINGS, enterAction: 'copy' as const }
+    const quickKeyOrder = ['ArrowRight', 'F4', ...DEFAULT_SETTINGS.quickKeyOrder.slice().reverse()]
+    const settings = { ...DEFAULT_SETTINGS, quickKeyOrder, disabledQuickKeys: ['3'], enterAction: 'copy' as const }
     const payload = buildExportPayload([memo({ id: 'a', content: 'x' })], groups, 1, undefined, settings)
     expect(payload.settings).toMatchObject({ enterAction: 'copy' })
     const parsed = parseImportPayload(JSON.stringify(payload))
     expect(parsed.ok).toBe(true)
-    if (parsed.ok) expect(parsed.payload.settings?.enterAction).toBe('copy')
+    if (parsed.ok) expect(parsed.payload.settings).toMatchObject({ enterAction: 'copy', quickKeyOrder, disabledQuickKeys: ['3'] })
   })
 
   it('合法 JSON 往返一致', () => {

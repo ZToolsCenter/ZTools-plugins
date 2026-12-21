@@ -16,7 +16,7 @@ module.exports = function createJournalTools(api, directory) {
   function ready() {
     const state = api.ensureLoaded()
     if (!state.ok) throw new Error('期刊数据库加载失败：' + state.error)
-    if (!snapshot) {
+    if (!snapshot || (api.allTotal && !recordIds.has(api.get(0)))) {
       const hash = crypto.createHash('sha256')
       for (const file of ['journals.json.gz', 'ccf.json.gz']) {
         hash.update(file + '\0')
@@ -25,7 +25,8 @@ module.exports = function createJournalTools(api, directory) {
         else hash.update(fs.readFileSync(path.join(directory, file === 'journals.json.gz' ? datasets.jcr.file : datasets.ccf.file)))
       }
       const years = new Set()
-      recordIds = new Map()
+      // Releasing the desktop index must also release its record objects.
+      recordIds = new WeakMap()
       for (let i = 0; i < api.allTotal; i++) {
         const record = api.get(i)
         recordIds.set(record, i)

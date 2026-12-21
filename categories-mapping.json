@@ -129,6 +129,7 @@
     "list": [
       "ascll-art-font",
       "ascii-tree",
+      "cmark",
       "file-tree",
       "goose-note",
       "markdown",

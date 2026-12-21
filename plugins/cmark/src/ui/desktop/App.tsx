@@ -540,7 +540,7 @@ export default function App() {
 
   // 校准「全局搜索指令」的图标：旧版本注册动态指令时把 icon 写成 'logo'（缺扩展名），
   // ZTools 拼出来是 .../cmark-x.y.z.asar/logo，文件不存在 —— 目标指令列表里就是破图。
-  // 注册记录在 ZTools 的库里，改代码不会自动更新，所以每次启动按 near.txt 重注册一遍。
+  // 注册记录在 ZTools 的库里，改代码不会自动更新，所以每次启动按 near 重注册一遍。
   // 延时是因为要先等 ndb 扫描完成，否则 readNoteState 拿不到 near 标记。
   useEffect(() => {
     // 第一次 2.5s：多数情况下 ndb 已扫完。

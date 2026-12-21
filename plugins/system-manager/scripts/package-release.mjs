@@ -29,6 +29,12 @@ async function syncDirectory(targetPath) {
   }
 }
 
+// Windows 的 FlushFileBuffers 要求句柄带写权限，只读句柄必然 EPERM。
+async function syncFile(targetPath) {
+  const handle = await open(targetPath, 'r+')
+  try { await handle.sync() } finally { await handle.close() }
+}
+
 const packageJson = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'))
 const version = requireStrictSemver(packageJson.version)
 const files = await walk(distRoot)
@@ -58,7 +64,7 @@ try {
     expected.delete(entry.name)
   }
   if (expected.size) throw new Error(`ZIP 缺少 dist 文件：${[...expected.keys()].join(', ')}`)
-  await syncPath(temporary)
+  await syncFile(temporary)
   await rename(temporary, target)
   await syncDirectory(releaseRoot)
 } catch (error) {

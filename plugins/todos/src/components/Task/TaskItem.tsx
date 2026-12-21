@@ -22,6 +22,12 @@ interface TaskItemProps {
   /** 子任务进度，有子任务时才传 */
   subtaskDone?: number;
   subtaskTotal?: number;
+  /** roving tabindex：当前唯一进入 Tab 序列的任务 */
+  tabStopTaskId?: string | null;
+  /** 任务行获得焦点（键盘进入任务列表） */
+  onFocusTask?: (taskId: string) => void;
+  /** 打开排期弹层（D 键） */
+  onOpenDatePicker?: (taskId: string) => void;
 }
 
 export const TaskItem = React.memo(function TaskItem({
@@ -36,7 +42,10 @@ export const TaskItem = React.memo(function TaskItem({
   onHover,
   onSelect,
   subtaskDone,
-  subtaskTotal
+  subtaskTotal,
+  tabStopTaskId,
+  onFocusTask,
+  onOpenDatePicker
 }: TaskItemProps) {
   const { updateTask } = useTasks();
   const [isEditing, setIsEditing] = useState(false);
@@ -48,6 +57,9 @@ export const TaskItem = React.memo(function TaskItem({
   const lastClickRef = useRef(0);
   const suppressSelectRef = useRef(false);
   const suppressDescSelectRef = useRef(false);
+  const pointerDownRef = useRef(false);
+  const restoreTitleFocusRef = useRef(false);
+  const restoreDescFocusRef = useRef(false);
 
   const colorMode = useTaskColorMode();
   const taskColor = getTaskColor(task, colorMode);
@@ -56,10 +68,19 @@ export const TaskItem = React.memo(function TaskItem({
   const callbacksRef = useRef({ onComplete, onDelete });
   callbacksRef.current = { onComplete, onDelete };
 
-  const handleTitleDoubleClick = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const startTitleEdit = () => {
     setEditValue(task.title);
     setIsEditing(true);
+  };
+
+  const handleTitleDoubleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    startTitleEdit();
+  };
+
+  const startDescEdit = () => {
+    setEditDescValue(task.description || '');
+    setIsEditingDesc(true);
   };
 
   const handleTitleClick = (e: React.MouseEvent) => {
@@ -70,32 +91,39 @@ export const TaskItem = React.memo(function TaskItem({
     lastClickRef.current = now;
   };
 
-  const commitEdit = () => {
+  const commitEdit = (restoreFocus = false) => {
     const trimmed = editValue.trim();
     if (trimmed && trimmed !== task.title) {
       updateTask(task.id, { title: trimmed });
     }
+    if (restoreFocus) {
+      restoreTitleFocusRef.current = true;
+    }
     setIsEditing(false);
   };
 
-  const cancelEdit = () => {
+  const cancelEdit = (restoreFocus = false) => {
+    if (restoreFocus) {
+      restoreTitleFocusRef.current = true;
+    }
     setIsEditing(false);
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      commitEdit();
+      e.stopPropagation();
+      commitEdit(true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
-      cancelEdit();
+      e.stopPropagation();
+      cancelEdit(true);
     }
   };
 
   const handleDescDoubleClick = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setEditDescValue(task.description || '');
-    setIsEditingDesc(true);
+    startDescEdit();
   };
 
   const handleDescClick = (e: React.MouseEvent) => {
@@ -106,25 +134,73 @@ export const TaskItem = React.memo(function TaskItem({
     lastClickRef.current = now;
   };
 
-  const commitDescEdit = () => {
+  const commitDescEdit = (restoreFocus = false) => {
     const trimmed = editDescValue.trim();
     if (trimmed !== (task.description || '')) {
       updateTask(task.id, { description: trimmed || undefined });
     }
+    if (restoreFocus) {
+      restoreDescFocusRef.current = true;
+    }
     setIsEditingDesc(false);
   };
 
-  const cancelDescEdit = () => {
+  const cancelDescEdit = (restoreFocus = false) => {
+    if (restoreFocus) {
+      restoreDescFocusRef.current = true;
+    }
     setIsEditingDesc(false);
   };
 
   const handleDescKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
-      cancelDescEdit();
+      e.stopPropagation();
+      cancelDescEdit(true);
     } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
       e.preventDefault();
-      commitDescEdit();
+      e.stopPropagation();
+      commitDescEdit(true);
+    }
+  };
+
+  const handleItemKeyDown = (e: React.KeyboardEvent) => {
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, [contenteditable="true"]')) {
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      return;
+    }
+
+    switch (e.key) {
+      case ' ':
+        e.preventDefault();
+        e.stopPropagation();
+        onComplete(task.id);
+        break;
+      case 'Enter':
+        e.preventDefault();
+        e.stopPropagation();
+        if (e.shiftKey) {
+          startDescEdit();
+        } else {
+          startTitleEdit();
+        }
+        break;
+      case 'Delete':
+        e.preventDefault();
+        e.stopPropagation();
+        onDelete(task.id);
+        break;
+      case 'd':
+      case 'D':
+        e.preventDefault();
+        e.stopPropagation();
+        onOpenDatePicker?.(task.id);
+        break;
+      default:
+        break;
     }
   };
 
@@ -139,6 +215,21 @@ export const TaskItem = React.memo(function TaskItem({
     if (isEditingDesc && descInputRef.current) {
       descInputRef.current.focus();
       descInputRef.current.select();
+    }
+  }, [isEditingDesc]);
+
+  // 提交 / 取消行内编辑后把焦点还给任务行
+  useEffect(() => {
+    if (!isEditing && restoreTitleFocusRef.current) {
+      restoreTitleFocusRef.current = false;
+      itemRef.current?.focus();
+    }
+  }, [isEditing]);
+
+  useEffect(() => {
+    if (!isEditingDesc && restoreDescFocusRef.current) {
+      restoreDescFocusRef.current = false;
+      itemRef.current?.focus();
     }
   }, [isEditingDesc]);
 
@@ -350,7 +441,28 @@ export const TaskItem = React.memo(function TaskItem({
     <div
       ref={itemRef}
       data-task-id={task.id}
+      role="listitem"
+      tabIndex={task.id === tabStopTaskId ? 0 : -1}
+      aria-label={`${task.title}${task.status === 'done' ? '，已完成' : ''}`}
+      aria-current={isSelected ? 'true' : undefined}
       className={`task-item ${task.status === 'done' ? 'completed' : ''} ${isOverdue ? 'overdue' : ''} ${isToday ? 'today' : ''} ${isHighlighted ? 'highlighted' : ''} ${isSelected ? 'selected' : ''}`}
+      onPointerDown={() => {
+        pointerDownRef.current = true;
+        window.setTimeout(() => {
+          pointerDownRef.current = false;
+        }, 0);
+      }}
+      onFocus={(e) => {
+        if (e.target !== e.currentTarget) {
+          return;
+        }
+        const fromPointer = pointerDownRef.current;
+        pointerDownRef.current = false;
+        if (!fromPointer) {
+          onFocusTask?.(task.id);
+        }
+      }}
+      onKeyDown={handleItemKeyDown}
       onClick={(e) => {
         if (e.button !== 0) return;
         if (suppressSelectRef.current) {
@@ -377,8 +489,9 @@ export const TaskItem = React.memo(function TaskItem({
             className="task-title-input"
             value={editValue}
             onChange={e => setEditValue(e.target.value)}
-            onBlur={commitEdit}
+            onBlur={() => commitEdit()}
             onKeyDown={handleInputKeyDown}
+            aria-label="编辑任务标题"
           />
         ) : (
           <span className="task-title" onClick={handleTitleClick} onDoubleClick={handleTitleDoubleClick}>{task.title}</span>
@@ -389,8 +502,9 @@ export const TaskItem = React.memo(function TaskItem({
             className="task-desc-input"
             value={editDescValue}
             onChange={e => setEditDescValue(e.target.value)}
-            onBlur={commitDescEdit}
+            onBlur={() => commitDescEdit()}
             onKeyDown={handleDescKeyDown}
+            aria-label="编辑任务描述"
             rows={2}
           />
         ) : (

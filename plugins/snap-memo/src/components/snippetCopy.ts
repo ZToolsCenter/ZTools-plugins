@@ -6,7 +6,7 @@
 import { platform } from '../platform'
 import type { AppStore } from '../store/appStore'
 import { isQuickModifierHeld, type ModifierState } from '../core/quickKeys'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 export async function copyOrPasteSnippet(
   store: AppStore,

@@ -32,6 +32,17 @@ export function Header() {
     dispatch({ type: 'SET_TASK_COLOR_MODE', payload: { taskColorMode: mode } });
   }, [dispatch]);
 
+  // 搜索框内按 Esc：清空搜索并把焦点还给任务列表
+  const handleSearchEscape = useCallback(() => {
+    dispatch({ type: 'SET_SEARCH_QUERY', payload: { query: '' } });
+    window.setTimeout(() => {
+      const firstTask = document.querySelector(
+        '.task-pool-content .task-item[data-task-id]'
+      ) as HTMLElement | null;
+      firstTask?.focus();
+    }, 0);
+  }, [dispatch]);
+
   return (
     <header className="header">
       <div className="header-left">
@@ -46,6 +57,7 @@ export function Header() {
         <SearchInput
           value={state.searchQuery}
           onChange={(query) => dispatch({ type: 'SET_SEARCH_QUERY', payload: { query } })}
+          onEscape={handleSearchEscape}
           placeholder="搜索任务..."
           className="header-search"
         />
@@ -54,9 +66,11 @@ export function Header() {
           <ViewToggle viewMode={viewMode} onChange={handleChangeView} />
         )}
         <button
+          type="button"
           className="settings-btn"
           onClick={() => setShowSettings(true)}
           title="工作空间设置"
+          aria-label="工作空间设置"
         >
           <Settings size={18} />
         </button>

@@ -9,6 +9,7 @@ export function ViewToggle({ viewMode, onChange }: ViewToggleProps) {
   return (
     <div className="view-toggle" role="group" aria-label="日历视图">
       <button
+        type="button"
         className={`view-btn ${viewMode === 'week' ? 'active' : ''}`}
         onClick={() => onChange('week')}
         aria-pressed={viewMode === 'week'}
@@ -17,6 +18,7 @@ export function ViewToggle({ viewMode, onChange }: ViewToggleProps) {
         周
       </button>
       <button
+        type="button"
         className={`view-btn ${viewMode === 'month' ? 'active' : ''}`}
         onClick={() => onChange('month')}
         aria-pressed={viewMode === 'month'}

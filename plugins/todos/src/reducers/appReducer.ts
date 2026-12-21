@@ -238,6 +238,35 @@ export function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         selectedTaskId: action.payload.taskId === state.selectedTaskId ? null : action.payload.taskId
       };
+
+    case 'FOCUS_TASK':
+      return {
+        ...state,
+        selectedTaskId: action.payload.taskId
+      };
+
+    case 'RESTORE_TASKS': {
+      const { workspace, tasks } = action.payload;
+      const current = [...(state.workspaces[workspace] || [])];
+      const existingIds = new Set(current.map(task => task.id));
+      [...tasks]
+        .sort((a, b) => a.index - b.index)
+        .forEach(({ task, index }) => {
+          if (existingIds.has(task.id)) {
+            return;
+          }
+          const insertAt = Math.max(0, Math.min(index, current.length));
+          current.splice(insertAt, 0, task);
+          existingIds.add(task.id);
+        });
+      return {
+        ...state,
+        workspaces: {
+          ...state.workspaces,
+          [workspace]: current
+        }
+      };
+    }
     
     case 'SET_LAYOUT_MODE':
       return {

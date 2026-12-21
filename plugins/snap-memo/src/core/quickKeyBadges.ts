@@ -11,7 +11,8 @@
  * 虚拟滚动窗口外的条目没有 DOM；同一段正文可能在标题与摘要里各渲染一次（按数据编号会重号）；
  * 编号必须等于屏幕上的阅读顺序。代价是滚动/重渲染后要重绘（见 scheduleQuickKeysPaint）。
  */
-import { QUICK_KEY_LIMIT, quickKeyLabel } from './quickKeys'
+import { quickKeyEventIndex, quickKeyLabel, type QuickKeys } from './quickKeys'
+import type { QuickKeyModifier } from './types'
 
 /** 可复制内容的标记属性（值为 text / image）。 */
 export const COPYABLE_ATTR = 'data-copyable'
@@ -28,6 +29,7 @@ let targets: QuickKeyTarget[] = []
 const badges: HTMLElement[] = []
 let layer: HTMLElement | null = null
 let frame = 0
+let pendingKeys: QuickKeys = ''
 /**
  * 绘制开关（新手引导期间关闭）：引导把键帽演示收进了卡片，真实列表上的编号会画在遮罩之上，
  * 与演示里的编号同时出现反而看不清。放在模块里而不是调用方，是为了让滚动重绘等所有入口一起生效。
@@ -57,9 +59,11 @@ function clipRect(): DOMRect | null {
   return el ? el.getBoundingClientRect() : null
 }
 
-/** 绘制入口：重新扫描编号并摆好键帽，返回参与编号的数量。 */
-export function paintQuickKeys(): number {
-  if (suppressed) {
+/** 按当前可用字符顺序给可见内容编号，立即绘制时取消尚未执行的旧键位重绘。 */
+export function paintQuickKeys(keys: QuickKeys): number {
+  if (frame) cancelAnimationFrame(frame)
+  frame = 0
+  if (suppressed || !keys.length) {
     clearQuickKeys()
     return 0
   }
@@ -68,7 +72,7 @@ export function paintQuickKeys(): number {
   const next: QuickKeyTarget[] = []
   if (track) {
     for (const el of track.querySelectorAll<HTMLElement>(`[${COPYABLE_ATTR}]`)) {
-      const label = quickKeyLabel(next.length)
+      const label = quickKeyLabel(next.length, keys)
       if (!label) break
       const rect = el.getBoundingClientRect()
       if (rect.width === 0 && rect.height === 0) continue
@@ -107,23 +111,66 @@ function trimBadges(used: number): void {
   }
 }
 
-/** 清掉全部键帽。 */
+/** 清掉全部键帽，取消尚未执行的列表重绘，防止松手后重新出现。 */
 export function clearQuickKeys(): void {
+  if (frame) cancelAnimationFrame(frame)
+  frame = 0
   trimBadges(0)
   targets = []
 }
 
-/** 下一帧重绘（滚动/数据变化时用；多次调用合并成一次）。 */
-export function scheduleQuickKeysPaint(): void {
+/** 按当前焦点层分配序号：工具栏与弹层各自从第一个键开始，重新绑定或卸载前清除旧键位。 */
+export function bindEditorQuickKeys(
+  bar: HTMLElement,
+  table: HTMLElement | null,
+  keys: QuickKeys,
+  pop: HTMLElement | null = null
+): () => void {
+  const buttons = pop
+    ? [...pop.querySelectorAll<HTMLButtonElement>('button:enabled')]
+    : [...bar.querySelectorAll<HTMLButtonElement>('button.rich-tool')]
+  if (!pop && table) buttons.push(...table.querySelectorAll<HTMLButtonElement>('button.rich-tool'))
+  buttons.forEach((button, index) => {
+    const label = quickKeyLabel(index, keys)
+    if (label) button.dataset.quickKey = label
+  })
+  return () => {
+    for (const button of buttons) delete button.dataset.quickKey
+  }
+}
+
+/** 只触发指定层中已分配的按钮，弹层未命中时不回退到工具栏。长按只消费事件，不重复点击。 */
+export function activateEditorQuickKey(
+  event: KeyboardEvent,
+  modifier: QuickKeyModifier,
+  keys: QuickKeys,
+  scope: 'toolbar' | 'popover' = 'toolbar'
+): boolean {
+  if (suppressed) return false
+  const label = quickKeyLabel(quickKeyEventIndex(event, modifier, keys), keys)
+  if (!label) return false
+  const selector = scope === 'popover'
+    ? '.rich-wrap .rich-pop button[data-quick-key]'
+    : '.rich-wrap button.rich-tool[data-quick-key]'
+  // 按键面文字匹配，避免将反斜杠等符号拼入 CSS 选择器。
+  const buttons = document.querySelectorAll<HTMLButtonElement>(selector)
+  const button = Array.from(buttons).find((item) => item.dataset.quickKey === label)
+  if (!button || button.disabled) return false
+  if (!event.repeat) button.click()
+  return true
+}
+
+/** 合并同一帧内的滚动和数据更新，始终使用最后一次请求的序号顺序。 */
+export function scheduleQuickKeysPaint(keys: QuickKeys): void {
+  pendingKeys = keys
   if (frame) return
   frame = requestAnimationFrame(() => {
     frame = 0
-    paintQuickKeys()
+    paintQuickKeys(pendingKeys)
   })
 }
 
-/** 取某个序号对应的可复制内容（越界返回 null）。 */
+/** 只从本次实际绘制的目标中取值，兼容用户启用 0 后的第 36 个键。 */
 export function quickKeyTarget(index: number): QuickKeyTarget | null {
-  if (index < 0 || index >= QUICK_KEY_LIMIT) return null
   return targets[index] ?? null
 }

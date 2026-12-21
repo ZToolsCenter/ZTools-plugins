@@ -1,5 +1,5 @@
 /**
- * 简体中文文案（全部用户可见字符串集中在此；后续 i18n 只需新增语言包并切换注入）。
+ * 简体中文文案，同时作为其他语言包的类型基准。
  */
 export const zhCN = {
   appName: '速贴备忘',
@@ -12,6 +12,8 @@ export const zhCN = {
   settings: '设置',
   dataManage: '导入导出',
   imageMemo: '图片备忘',
+  keywordAction: '粘贴：{title}',
+  fatalError: '插件发生异常（可复制以下信息反馈）：',
   toolbar: {
     more: '更多'
   },
@@ -46,6 +48,8 @@ export const zhCN = {
     restored: '已恢复',
     restoredDraft: '已恢复未保存的草稿',
     restoredDraftNoImage: '已恢复未保存的草稿（图片不随草稿保留，需重新粘贴）',
+    draftNotice: '检测到上次修改未保存，点此继续修改草稿',
+    dismissDraftNotice: '关闭未保存草稿提示',
     duplicateFound: '已存在相同内容：{title}',
     contentTooLarge: '内容超过 256KB，已拒绝保存',
     contentEmpty: '内容为空：请填写文字或添加图片',
@@ -111,10 +115,14 @@ export const zhCN = {
     duplicateHint: '内容与现有备忘重复',
     duplicateGoTo: '查看',
     confirmDiscard: '有未保存的修改，确认放弃？',
-    previewLabel: '占位符解析预览'
+    previewLabel: '变量预览',
+    previewResize: '调整变量预览高度',
+    previewEmpty: '结果为空'
   },
   settingsPage: {
     title: '设置',
+    language: '语言',
+    enterActionHint: 'Shift+回车执行另一种操作',
     sectionAppearance: '外观',
     sectionBehavior: '行为',
     sectionData: '数据与识别',
@@ -123,15 +131,40 @@ export const zhCN = {
     themeLight: '亮色',
     themeDark: '暗色',
     skin: '界面风格',
-    skinHint: '整套配色与材质；与上面的明暗设置互不影响',
+    skinHint: '与明暗设置互不影响',
     skinGraphite: '石墨',
     skinWabi: '侘寂',
     skinRetro: '复古',
     skinBrutal: '野兽派',
     skinSketch: '铅笔手绘',
     quickKeyModifier: '序号快贴修饰键',
-    quickKeyModifierHint:
-      '按住该键显示序号，修饰键+数字/字母或单击片段直接粘贴；该键的组合优先用于快贴（如 Ctrl 下 Ctrl+A 贴第 10 个片段），部分组合可能被系统或宿主拦截',
+    quickKeyModifierHint: '按住显示序号，再按序号键粘贴片段或使用编辑工具',
+    quickKeyModifierShiftHint: '按住 Shift 显示序号。编辑正文时，命中序号会优先触发工具，无法输入对应的大写字母或符号。',
+    disabledQuickKeys: '序号禁用按键',
+    disabledQuickKeysHint: '首页和编辑页共用，已有 {count} 个键参与序号分配',
+    viewKeys: '查看',
+    backToSettings: '返回设置',
+    resetKeys: '恢复默认',
+    keyboardLabel: '104 键全键盘',
+    keyboardHint: '按下实体键查看位置，点击键帽加入或移出序号。两区数字共用一个序号',
+    keyboardOrder: '分配顺序',
+    keyboardOrderHint: '拖动键帽排序，或聚焦后按 ← → 微调',
+    keyboardOrderItem: '第 {index} 位，{key}，按左右方向键调整位置',
+    keyboardEnabled: '参与序号',
+    keyboardDisabled: '不参与序号',
+    keyboardFixed: '修饰键',
+    keyboardAdd: '点击加入末尾',
+    keyboardRemove: '第 {index} 位，点击移出',
+    keyboardSystem: '部分组合键会被系统或宿主拦截',
+    keyboardModifier: '修饰键，不能用作序号',
+    keyboardNumpad: '小键盘 {key}',
+    keyboardCount: '已启用 {count} / {total}',
+    keyboardPreview: '实际顺序',
+    keyboardList: '首页',
+    keyboardEditor: '编辑页',
+    keyboardEmpty: '无可用序号',
+    keyboardReserved: '各页会自动跳过已有快捷键，保留原来的用法。',
+    keyboardShift: '编辑正文时，Shift 组合键优先触发对应工具。若要输入大写字母或符号，可在上方移除冲突的按键。',
     enterAction: '回车行为',
     enterActionPaste: '粘贴到当前应用',
     enterActionCopy: '仅复制',
@@ -143,22 +176,22 @@ export const zhCN = {
     density: '列表密度',
     densityComfortable: '舒适',
     densityCompact: '紧凑',
+    baseFontSize: '基准字体大小',
+    baseFontSizePreview: '预览中…松开恢复设置',
+    animationSpeed: '动画速度',
+    animationSpeedHint: '全局动画时长倍率，0 为关闭动画',
     listMode: '条目展示模式',
     listModeBrief: '简洁（两行摘要）',
     listModeFull: '完整（平铺内容）',
-    listModeHint: '完整模式直接在条目内平铺全部内容',
     sensitiveCopyable: '敏感内容自动作为可复制项',
-    sensitiveCopyableHint:
-      '给正文某段加上敏感标记时，该片段同时是可复制项：列表里遮罩显示、点一下即复制明文（复制输出恒为明文）；关闭后敏感片段只做隐藏展示，不提供单独复制入口',
+    sensitiveCopyableHint: '关闭后敏感片段仅遮罩显示，不可复制',
     restoreClipboard: '粘贴后恢复原剪贴板',
-    restoreClipboardHint: '粘贴完成约 0.5 秒后写回原内容（原剪贴板为图片时一并恢复）',
     recordUsage: '记录使用情况',
-    recordUsageHint: '用于智能排序；关闭后可清空已有记录',
+    recordUsageHint: '供「智能」排序使用',
     clearUsage: '清空使用记录',
     clearUsageConfirm: '清空全部使用记录？智能排序将退回默认顺序，且无法恢复。',
     imageOcr: '图片文字识别（OCR）',
-    imageOcrHint:
-      '开启后保存图片备忘时自动调用 ZTools 默认 OCR 提供商（如微信 OCR）识别图中文字，识别结果可被搜索到',
+    imageOcrHint: '识别图片中的文字，识别结果可被搜索',
     ocrUnavailable: '当前宿主不支持 OCR 提供商（需在 ZTools「设置 → 提供商」中启用），无法识别图片文字'
   },
   dataPage: {
@@ -201,9 +234,27 @@ export const zhCN = {
       '图片按内容哈希存成文件（同一张图只存一份），只在本机：不进数据库，也不随同步。换设备时请用「导出 JSON」→「导入 JSON」搬移，JSON 里带图片像素。',
     storagePath: '图片目录',
     storageCopyPath: '复制路径',
-    storageUnavailable: '当前宿主没有提供插件数据目录：图片暂存数据库附件（不随同步）。'
+    storageUnavailable: '当前宿主没有提供插件数据目录：图片暂存数据库附件（不随同步）。',
+    invalidJson: '不是有效的 JSON 文件',
+    invalidObject: '文件内容不是对象',
+    unknownFormat: '不是速贴备忘导出的文件（缺少 app 标识），也不是可识别的 snippets 格式',
+    missingMemos: '文件缺少 memos 字段',
+    emptyFile: '文件中没有可导入的数据'
+  },
+  files: {
+    floatTitle: '图片悬浮窗',
+    selectImage: '选择图片',
+    images: '图片',
+    readImageFailed: '读取图片失败',
+    selectImport: '选择导入文件',
+    dataFiles: '数据文件',
+    readFailed: '读取文件失败',
+    saveExport: '保存导出文件',
+    noDownloadResult: '下载未返回结果',
+    callFailed: '调用失败'
   },
   fillIn: {
+    value: '内容',
     title: '填写变量',
     confirm: '粘贴',
     cancel: '取消',
@@ -318,6 +369,7 @@ export const zhCN = {
     codeDone: '完成',
     codeDelete: '删除代码块',
     codeLanguage: '代码语言',
+    plain: '纯文本',
     // 表格悬浮条
     tableAddRow: '加一行',
     tableAddCol: '加一列',
@@ -390,9 +442,9 @@ export const zhCN = {
     rowPageDesc: '翻页选择',
     rowEnter: '回车 / ⇧+回车',
     rowEnterDesc: '粘贴到当前应用 / 仅复制',
-    rowQuickNum: '{quickMod}+1~9 / {quickMod}+A~Z',
+    rowQuickNum: '{quickMod}+序号键',
     rowQuickNumDesc:
-      '粘贴第 N 个可复制内容（按住 {quickMod} 显示序号，主键盘与小键盘数字均可，{quickMod}+单击片段同样直接粘贴）',
+      '按住 {quickMod} 查看序号，按对应键后松开即可粘贴。主键盘与小键盘数字通用，也可按住 {quickMod} 单击片段',
     rowTab: 'Tab / ⇧+Tab',
     rowTabDesc: '切换分组（焦点在输入框或按钮上时 Tab 恢复原生移动）',
     rowSpace: 'Space',
@@ -411,6 +463,9 @@ export const zhCN = {
     rowPinDesc: '置顶 / 取消置顶',
     rowSave: '{mod}+回车',
     rowSaveDesc: '编辑器内保存',
+    rowEditorQuick: '{quickMod}+序号键',
+    rowEditorQuickDesc: '按住 {quickMod} 按序号选工具，菜单展开后继续按新序号选项。可在设置中调整键位，已有编辑快捷键会自动跳过',
+    rowEditorQuickShift: '按住 Shift 按序号选工具，再按菜单中的序号。编辑正文时，命中序号优先执行工具，未命中则正常输入。',
     rowImagePaste: '{mod}+V',
     rowImagePasteDesc: '正文粘贴 / 拖入图片，插入行内图；粘贴网页内容保留加粗、链接、列表、代码块等格式',
     rowBold: '{mod}+B / {mod}+I / {mod}+U',
@@ -446,9 +501,12 @@ export const zhCN = {
     replay: '重新播放引导',
     stepOf: '步骤 {current} / {total}',
     demoLabel: '示例',
+    demoQuery: '部署',
+    demoTitle: '生产环境部署',
+    demoLine: '先看测试结果再发布',
     demoHold: '按住 {quickMod} 试试',
     demoHeld: '编号出来了',
-    demoNote: '按数字键，松手就贴',
+    demoNote: '按对应的序号键，松开修饰键粘贴',
     mouseScene: {
       contextmenu: '右键条目 → 操作菜单',
       peek: '悬浮缩略图 → 快览浮层',
@@ -472,8 +530,8 @@ export const zhCN = {
     pasteBody: '不用先复制，也不用切窗口。⇧+回车只复制，不粘贴。',
     pasteNote: '底栏列着当前可用的键，忘了看一眼',
     quickTitle: '按住 {quickMod}，按编号贴',
-    quickBody: '按住 {quickMod}，列表里冒出编号。按数字键，松手就贴上。',
-    quickNote: '任意一个修饰键都能唤出编号，不用先点搜索框',
+    quickBody: '按住 {quickMod} 查看序号，按对应的序号键，松开 {quickMod} 即可粘贴。',
+    quickNote: '在「设置」的「序号禁用按键」里可以调整可用键位',
     newTitle: '{mod}+N，存下剪贴板',
     newBody: '复制了想留的内容，按 {mod}+N 直接存；改已有的按 {mod}+E。',
     newNote: '编辑器里 {mod}+回车 保存，Esc 退出',
@@ -510,9 +568,10 @@ export const zhCN = {
   },
   smartCopy: {
     section: '智能快捷复制',
-    masterHint: '自动识别便签里值得一键复制的内容（仅展示层标记，不改原文；`反引号` 手动标记始终优先）',
+    masterLabel: '总开关',
+    masterHint: '自动标记值得复制的内容，点击即复制；不改原文',
     addressModel: '地址识别模型',
-    addressModelHint: '本地模型（约 19MB），从文本里提取完整收货/办公地址；完全离线运行，文本不出本机',
+    addressModelHint: '本地运行，文本不出本机',
     addressModelMissing: '未下载，开启「地址」类型时会先下载',
     addressModelDownloading: '正在下载 {percent}%…',
     addressModelVerifying: '下载完成，正在校验并加载…',
@@ -563,25 +622,7 @@ export const zhCN = {
     clearSearch: '清空搜索',
     toastUndo: '撤销上一步'
   }
-} as const
-
-export type Dict = typeof zhCN
-
-/** 文案取值：t('toasts.saved')；支持 {var} 插值。 */
-export function makeT(dict: Dict) {
-  return (key: string, vars?: Record<string, string | number>): string => {
-    const parts = key.split('.')
-    let cur: unknown = dict
-    for (const p of parts) {
-      cur = (cur as Record<string, unknown>)?.[p]
-      if (cur === undefined) return key
-    }
-    let text = String(cur)
-    if (vars) {
-      for (const [k, v] of Object.entries(vars)) text = text.replaceAll(`{${k}}`, String(v))
-    }
-    return text
-  }
 }
 
-export const t = makeT(zhCN)
+/** 中文词典推导出完整的嵌套键结构，其他语言的值可使用任意字符串。 */
+export type Dict = typeof zhCN

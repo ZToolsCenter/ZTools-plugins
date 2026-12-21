@@ -45,7 +45,7 @@ function _buildMultipartBody(boundary, multipart) {
 // ─── 图床适配器注册表（可扩展）─────────────────────────────────────────────
 // 每个图床一个对象：{ name, description, upload(buf, ext, mime) -> { url } }。
 // upload 内 this 绑定为 services，可复用 this._httpRequest（代理/重定向/超时统一）。
-// 后续新增图床只需在此表加一项 + ImageHostType 联合类型扩一项即可。
+// 主图床与可选备用共用注册表，上传顺序及用户授权由 uploadImage 控制。
 const IMAGE_HOST_ADAPTORS = {
   'img-scdn': {
     name: 'img.scdn.io',
@@ -73,6 +73,32 @@ const IMAGE_HOST_ADAPTORS = {
         throw new Error(msg)
       }
       return { url: json.url }
+    }
+  },
+  litterbox: {
+    name: 'Litterbox',
+    description: '匿名临时图床，保留 1 小时，仅作可选备用',
+    // 按原格式上传图片 Buffer，验证返回的临时直链后才交给模型。不可访问时抛错以回退直传。
+    async upload(buf, ext, mime) {
+      const headers = { 'User-Agent': 'wechat-ocr-provider/1.3.0' }
+      const resp = await this._httpRequest('POST', 'https://litterbox.catbox.moe/resources/internals/api.php', {
+        headers,
+        multipart: {
+          fields: { reqtype: 'fileupload', time: '1h' },
+          files: { fileToUpload: { filename: 'upload.' + ext, contentType: mime, data: buf } }
+        },
+        maxRedirects: 0,
+        timeoutMs: 12000
+      })
+      const url = resp.body.trim()
+      if (!/^https:\/\/litter\.catbox\.moe\/[a-z0-9]+\.[a-z0-9]+$/i.test(url)) {
+        throw new Error('Litterbox 未返回有效图片直链')
+      }
+      const check = await this._httpRequest('HEAD', url, { headers, maxRedirects: 0, timeoutMs: 5000 })
+      if (check.status !== 200 || !/^image\//i.test(check.headers['content-type'] || '')) {
+        throw new Error('Litterbox 直链未返回图片')
+      }
+      return { url }
     }
   }
 }
@@ -111,6 +137,10 @@ const AI_VISION_PROMPTS = {
 }
 
 window.services = {
+  /** 仅按内置清单加载共享字体，渲染层无需提供文件路径或下载地址。 */
+  loadUiFonts() {
+    return require(path.join(__dirname, 'uiFonts.cjs')).loadUiFonts(window.ztools)
+  },
   // 读文件
   readFile(file) {
     return fs.readFileSync(file, { encoding: 'utf-8' })
@@ -1622,14 +1652,13 @@ setImageHostSettings(data) {
   window.ztools.dbStorage.setItem('ocr.image-host', data)
 },
 
-// 把图片上传到已启用图床，返回可访问 URL；关闭/未知类型/上传失败返回 null。
-// image 可为 本地路径 / data URI / http(s) URL；已是 URL 直接原样返回不二次转存。
+// 本地路径 / data URI 先上传主图床，仅在用户允许且主图床失败时尝试 Litterbox。
+// 已有 HTTP(S) URL 直接返回。关闭、未知主图床或所有上传失败时返回 null，由调用方直传。
 async uploadImage(image) {
   if (!image) return null
   const cfg = this.getImageHostSettings()
   if (!cfg || !cfg.enabled) { console.debug('[image-host] disabled, skip'); return null }
-  const adapter = IMAGE_HOST_ADAPTORS[cfg.type]
-  if (!adapter) { console.debug('[image-host] unknown type, skip:', cfg.type); return null }
+  if (cfg.type !== 'img-scdn') { console.debug('[image-host] unknown primary, skip:', cfg.type); return null }
   // 已是 http(s) URL（如已有图床链接或网络图片），图床无需二次转存，直接返回。
   if (/^https?:\/\//i.test(image)) { console.debug('[image-host] http(s) url passthrough'); return image }
   // 归一化为 { buf, ext, mime }
@@ -1649,17 +1678,21 @@ async uploadImage(image) {
     ext = (path.extname(image).replace(/^\./, '').toLowerCase()) || 'png'
     mime = mimeMap[ext] || 'image/png'
   }
-  console.debug('[image-host] uploading', { type: cfg.type, ext, mime, bytes: buf.length })
-  const t0 = Date.now()
-  try {
-    const out = await adapter.upload.call(this, buf, ext, mime)
-    const url = (out && out.url) || null
-    console.debug('[image-host] upload ok', { ms: Date.now() - t0, urlLen: url ? url.length : 0 })
-    return url
-  } catch (e) {
-    console.warn('[image-host] upload failed (' + (Date.now() - t0) + 'ms), fallback to base64:', e && e.message ? e.message : e)
-    return null
+  const hosts = cfg.litterboxFallback === true ? [cfg.type, 'litterbox'] : [cfg.type]
+  for (const type of hosts) {
+    const t0 = Date.now()
+    try {
+      const { url } = await IMAGE_HOST_ADAPTORS[type].upload.call(this, buf, ext, mime)
+      if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) throw new Error('无效图片链接')
+      console.debug('[image-host] upload ok', { type, ms: Date.now() - t0 })
+      return url
+    } catch (e) {
+      // 不将图床返回的正文、图片 URL 或其他隐私数据写入日志。
+      const status = /^HTTP \d{3}/.exec(e?.message || '')?.[0]
+      console.warn('[image-host] upload failed', { type, ms: Date.now() - t0, status })
+    }
   }
+  return null
 },
 
 // 把中性语言码映射到 provider 自家码；不支持的语种返回 null。

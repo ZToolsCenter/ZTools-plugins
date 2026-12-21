@@ -9,7 +9,7 @@ import { computed, ref, watch } from 'vue'
 import type { AppStore } from '../store/appStore'
 import { allImageSlots } from '../core/inlineImage'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -189,12 +189,15 @@ const transformStyle = computed(() => ({
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.12);
   color: #fff;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .nav:hover {
   background: rgba(255, 255, 255, 0.26);
+}
+
+.nav:active {
+  transform: translateY(-50%) scale(0.94);
 }
 
 .nav.prev {
@@ -215,7 +218,7 @@ const transformStyle = computed(() => ({
   color: rgba(255, 255, 255, 0.75);
   background: rgba(15, 19, 28, 0.5);
   padding: 2px 10px;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-m);
   pointer-events: none;
 }
 
@@ -224,19 +227,22 @@ const transformStyle = computed(() => ({
   right: 14px;
   bottom: 10px;
   border: none;
-  border-radius: 10px;
+  border-radius: var(--sm-radius-m);
   background: rgba(255, 255, 255, 0.12);
   color: rgba(255, 255, 255, 0.8);
   font-size: var(--sm-font-xs);
   font-variant-numeric: tabular-nums;
   line-height: 1;
   padding: 5px 9px;
-  cursor: pointer;
   transition: background var(--sm-dur-fast) var(--sm-ease-out);
 }
 
 .zoom-badge:hover {
   background: rgba(255, 255, 255, 0.26);
+}
+
+.zoom-badge:active {
+  transform: translateY(0.5px);
 }
 
 .zoom-hint {

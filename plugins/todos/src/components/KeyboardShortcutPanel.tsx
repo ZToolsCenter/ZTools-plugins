@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { ArrowRight, Check, MousePointerClick, Pencil, Trash2 } from 'lucide-react';
+import { useFocusTrap } from '../hooks/useFocusTrap';
 import './KeyboardShortcutPanel.css';
 
 interface KeyboardShortcutPanelProps {
@@ -8,12 +9,22 @@ interface KeyboardShortcutPanelProps {
 }
 
 export function KeyboardShortcutPanel({ visible, onClose }: KeyboardShortcutPanelProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useFocusTrap(panelRef, { active: visible, onClose });
+
   if (!visible) return null;
 
   return (
     <div className="shortcut-panel-overlay" data-testid="shortcut-panel-overlay" onClick={onClose}>
-      <div className="shortcut-panel" onClick={(e) => e.stopPropagation()}>
-        <h3>操作指引</h3>
+      <div
+        ref={panelRef}
+        className="shortcut-panel"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="shortcut-panel-title"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <h3 id="shortcut-panel-title">操作指引</h3>
         <div className="shortcut-columns">
           <div className="shortcut-section">
             <h4>快捷键</h4>
@@ -45,9 +56,84 @@ export function KeyboardShortcutPanel({ visible, onClose }: KeyboardShortcutPane
               </div>
             </div>
             <div className="shortcut-item">
+              <span className="shortcut-label">日历上一页</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Alt</span>
+                <span className="shortcut-key">←</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">日历下一页</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Alt</span>
+                <span className="shortcut-key">→</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">日历回到今天</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Alt</span>
+                <span className="shortcut-key">T</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
               <span className="shortcut-label">操作指引</span>
               <div className="shortcut-keys">
                 <span className="shortcut-key">?</span>
+              </div>
+            </div>
+          </div>
+          <div className="shortcut-section">
+            <h4>任务操作</h4>
+            <div className="shortcut-item">
+              <span className="shortcut-label">移动焦点</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">↑</span>
+                <span className="shortcut-key">↓</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">完成 / 取消完成</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Space</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">编辑标题</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Enter</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">编辑描述</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Shift</span>
+                <span className="shortcut-key">Enter</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">删除（可撤销）</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">Delete</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">设置日期</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">D</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">添加子任务</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">A</span>
+              </div>
+            </div>
+            <div className="shortcut-item">
+              <span className="shortcut-label">折叠 / 展开</span>
+              <div className="shortcut-keys">
+                <span className="shortcut-key">←</span>
+                <span className="shortcut-key">→</span>
               </div>
             </div>
           </div>
@@ -86,7 +172,7 @@ export function KeyboardShortcutPanel({ visible, onClose }: KeyboardShortcutPane
           </div>
         </div>
         <div className="shortcut-panel-close">
-          <button onClick={onClose}>关闭 (Esc)</button>
+          <button type="button" onClick={onClose}>关闭 (Esc)</button>
         </div>
       </div>
     </div>

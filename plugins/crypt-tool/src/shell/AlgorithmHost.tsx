@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useState } from 'react'
 import type { AlgorithmModule, CategoryId, DirectionMode } from '../registry/types'
 import { categoryLabel } from '../registry'
 import { FieldNoteContext, Icon } from '../shared'
@@ -40,14 +40,21 @@ function AlgorithmHost({ module }: Props) {
     setActiveNote(null)
   }
 
+  useEffect(() => {
+    if (!notesOpen) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNotesOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [notesOpen])
+
   return (
     <div className="ct-main">
       <header className="ct-head">
         <div className="ct-head-row">
           <div className="ct-crumb">
             <span>{categoryLabel(meta.category)}</span>
-            <span className="ct-crumb-sep">/</span>
-            <span className="ct-crumb-id">alg:{meta.id}</span>
           </div>
           <div className="ct-head-tools">
             {meta.reversible ? (
@@ -105,6 +112,14 @@ function AlgorithmHost({ module }: Props) {
             />
           </FieldNoteContext.Provider>
         </div>
+        {notesOpen ? (
+          <button
+            type="button"
+            className="ct-notes-scrim"
+            aria-label="关闭边注"
+            onClick={() => setNotesOpen(false)}
+          />
+        ) : null}
         {notesOpen ? (
           <NotesPanel meta={meta} activeNote={activeNote} onClose={() => setNotesOpen(false)} />
         ) : null}

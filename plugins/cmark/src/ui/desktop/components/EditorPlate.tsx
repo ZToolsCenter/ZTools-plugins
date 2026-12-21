@@ -11,7 +11,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Plate, PlateContent, ParagraphPlugin, createPlatePlugin, usePlateEditor } from 'platejs/react'
-import { Text } from 'slate'
+import { Node as SlateNode, Range as SlateRange, Text } from 'slate'
 import {
   BasicMarksPlugin,
   HighlightPlugin,
@@ -79,6 +79,7 @@ import {
   TableCellElement,
   TableElement,
   TableRowElement,
+  BrElement,
 } from './plate-elements'
 import { EquationDialogHost, openEquationDialog } from './EquationDialog'
 import { notes } from '../../../runtime/legacy-bridge'
@@ -142,6 +143,68 @@ const SearchHitPlugin = createPlatePlugin({
         searchHit: true,
       })
       idx = text.indexOf(q, idx + q.length)
+    }
+    return ranges as never
+  },
+})
+
+/**
+ * 私用区占位符不可见（`<br/>` / `[TOC]` / `[[双链]]`）。
+ *
+ * `core/domain/md-marks.ts` 在进 remark 之前把这些非标准语法换成 U+E00A..U+E00C，
+ * 序列化时再换回来（否则 remark 会把它们当 HTML / 转义成别的东西，保存一次就丢）。
+ * 但这些码位在字体里没有字形，浏览器会画成一个空心方块——用户看到的就是
+ * 「笔记里多了一个口一样的图标」。
+ *
+ * 这里给这些字符打一个 mark，再用 CSS 把字号压到 0：视觉上是一段空白（`<br/>`
+ * 本来就该看起来像换行），文本本身一个字节都不动，往返仍能还原成 `<br/>`。
+ */
+const MD_PH_TEST = /[\uE009\uE00A\uE00B\uE00C]/
+
+/** 行内换行节点（源码里的 <br/>）：inline void，渲染成真正的 <br>，不带任何标记 */
+const BrPlugin = createPlatePlugin({
+  key: 'br',
+  // 不用 isVoid：Slate 给 void 元素自动加 contenteditable=false，
+  // 光标只能停在它前后，用户点这一行定位不到 caret、Shift+Enter 之后也无法继续输入。
+  // 做成普通可编辑行内元素，caret 能落在它内部的空文本上。
+  node: { isElement: true, isInline: true },
+  render: { node: BrElement },
+})
+
+const MdPlaceholderPlugin = createPlatePlugin({
+  key: 'mdPh',
+  node: { isLeaf: true },
+  render: {
+    leaf: ({ children, leaf }) => {
+      if (!(leaf as { mdPh?: boolean }).mdPh) return <>{children}</>
+      return <span className="md-ph">{children}</span>
+    },
+  },
+  decorate: ({ entry }) => {
+    const arr = entry as unknown
+    let node: unknown
+    let path: number[] | undefined
+    if (Array.isArray(arr)) {
+      node = arr[0]
+      path = arr[1] as number[]
+    } else if (arr && typeof arr === 'object') {
+      const e = arr as { node?: unknown; path?: number[] }
+      node = e.node
+      path = e.path
+    }
+    if (!Array.isArray(path)) return []
+    if (!Text.isText(node as never)) return []
+    const text = String((node as { text?: string }).text || '')
+    if (!text || !MD_PH_TEST.test(text)) return []
+    const ranges: { anchor: { path: number[]; offset: number }; focus: { path: number[]; offset: number }; mdPh: boolean }[] = []
+    const re = new RegExp(MD_PH_TEST.source, 'g')
+    let m: RegExpExecArray | null
+    while ((m = re.exec(text))) {
+      ranges.push({
+        anchor: { path, offset: m.index },
+        focus: { path, offset: m.index + 1 },
+        mdPh: true,
+      })
     }
     return ranges as never
   },
@@ -248,6 +311,9 @@ export function Editor() {
       LinkPlugin.configure({ render: { node: LinkElement } }),
       ImagePlugin.configure({ render: { node: ImageElement } }),
       SearchHitPlugin,
+      // 私用区占位符（<br/> 等）不能画成方块，见 MdPlaceholderPlugin 注释
+      BrPlugin,
+      MdPlaceholderPlugin,
       MarkdownPlugin.configure({
         options: {
           // GFM 才有表格、任务列表、删除线；公式要 remark-math
@@ -327,6 +393,80 @@ export function Editor() {
       if (target && !target.closest('.plate-content')) return
       if ((ev as unknown as { isComposing?: boolean }).isComposing) return
 
+      // ---------- 0) Shift+Enter：插入行内换行节点（写回 <br/>） ----------
+      // 口径：换行统一用 <br/>（跨编辑器兼容）；普通回车仍是新段落。
+      // 代码块里 Shift+Enter 就是换行，不拦截。
+      if (ev.key === 'Enter' && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        try {
+          const blk = (ed.api.block as unknown as () => [Record<string, unknown>, number[]] | undefined)()
+          const bt = String(((blk?.[0] as { type?: string }) || {}).type || '')
+          if (bt !== 'code_block') {
+            ev.preventDefault()
+            ev.stopPropagation()
+            ed.tf.insertNodes({ type: 'br', children: [{ text: '' }] } as never)
+            // 插入后 caret 会停在 br 内部，接着输入的文字就成了 br 的子节点，
+            // 序列化时会被整块替换成 <br/> 而丢失。这里把 caret 移到 br 之后。
+            try {
+              ed.tf.move({ distance: 1, unit: 'offset' } as never)
+            } catch (e) {}
+            return
+          }
+        } catch (e) {}
+      }
+
+      // ---------- 0.4) 光标停在 br 之后的行首：退格删掉这个 br ----------
+      // 用户在 "123<Shift+Enter>456" 的第二行行首按退格，期望是两行合并成 123456，
+      // 而不是把上一行最后一个字（3）连 br 一起删掉。
+      if (ev.key === 'Backspace' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        try {
+          const sel = (editorRefLive.current as unknown as { selection?: unknown }).selection as
+            | { anchor: { path: number[]; offset: number }; focus: { path: number[]; offset: number } }
+            | null
+          if (sel && SlateRange.isCollapsed(sel as never) && sel.anchor.offset === 0) {
+            const path = sel.anchor.path
+            const parentPath = path.slice(0, -1)
+            const idx = path[path.length - 1]
+            const parent = SlateNode.get(editorRefLive.current as never, parentPath) as { children?: { type?: string }[] }
+            const prev = parent && Array.isArray(parent.children) ? parent.children[idx - 1] : undefined
+            if (prev && String(prev.type || '') === 'br') {
+              ev.preventDefault()
+              ev.stopPropagation()
+              ;(editorRefLive.current as unknown as { tf: Record<string, (...a: unknown[]) => unknown> }).tf.removeNodes({
+                at: [...parentPath, idx - 1],
+              } as never)
+              return
+            }
+          }
+        } catch (e) {}
+      }
+
+      // ---------- 0.5) 只有 br 的空行：退格直接删掉整段 ----------
+      // 只删 br 的话段落会变成空段落，保存时规则又会把它写回 <br/>，
+      // 用户会发现「这一行删不掉」。这里直接移除整个段落。
+      if (ev.key === 'Backspace' && !ev.shiftKey && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        try {
+          const blk = (ed.api.block as unknown as () => [Record<string, unknown>, number[]] | undefined)()
+          const node = blk?.[0] as { type?: string; children?: { type?: string; text?: string }[] } | undefined
+          const path = blk?.[1] as number[] | undefined
+          const kids = node && Array.isArray(node.children) ? node.children : []
+          // Slate 会在 void inline 两侧补空 text 叶子，所以不能直接看 length，
+          // 要把「空文本」过滤掉，只剩一个 br 才是「这一行只有换行」
+          const meaningful = kids.filter((k) => {
+            const t = String((k as { type?: string }).type || '')
+            const txt = typeof (k as { text?: string }).text === 'string' ? String((k as { text?: string }).text) : ''
+            return t === 'br' || (txt.replace(/\u200b/g, '') !== '')
+          })
+          const onlyBr = meaningful.length === 1 && String((meaningful[0] as { type?: string }).type || '') === 'br'
+          const total = Array.isArray(ed.children) ? ed.children.length : 0
+          if (path && onlyBr && total > 1) {
+            ev.preventDefault()
+            ev.stopPropagation()
+            ed.tf.removeNodes({ at: path } as never)
+            return
+          }
+        } catch (e) {}
+      }
+
       // ---------- 1) 代码块逃逸：只在最后一行按 ↓ 时跳出去 ----------
       // 回车不做逃逸：写代码经常要在末尾留空行，回车一按就跳出去会打断输入。
       // 跳出给三个明确入口：↓ 键、块下方判定带、点下方段落。
@@ -390,7 +530,49 @@ export function Editor() {
       else if (/^[1-6]$/.test(key)) { ev.preventDefault(); api.toggleBlock('heading', Number(key) as 1 | 2 | 3) }
     }
     window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
+
+    /**
+     * 空行（段落里只有换行节点）里输入第一个字：先把那个 br 吃掉。
+     *
+     * 常规编辑器行为 —— 光标停在空行上打字，这一行就变成文字行，
+     * 不应该还留着一个 <br/> 让文字下面继续空一行。
+     * 用 beforeinput 而不是 keydown：输入法、粘贴、拖字都走这条路径，
+     * 而且它在浏览器真正插入文本之前触发，删掉 br 后插入位置正好。
+     */
+    const onBeforeInput = (ev: Event) => {
+      if (locked) return
+      const tgt = ev.target as HTMLElement | null
+      if (tgt && !tgt.closest('.plate-content')) return
+      const ie = ev as InputEvent
+      if (ie.inputType !== 'insertText' || !ie.data) return
+      const ed2 = editorRefLive.current as unknown as {
+        api?: Record<string, (...a: unknown[]) => unknown>
+        tf?: Record<string, (...a: unknown[]) => unknown>
+      }
+      if (!ed2?.api || !ed2?.tf) return
+      try {
+        const blk = (ed2.api.block as unknown as () => [Record<string, unknown>, number[]] | undefined)()
+        const node = blk?.[0] as { children?: { type?: string; text?: string }[] } | undefined
+        const path = blk?.[1] as number[] | undefined
+        const kids = node && Array.isArray(node.children) ? node.children : []
+        const meaningful = kids
+          .map((k, idx) => ({ k, idx }))
+          .filter(({ k }) => {
+            const t = String((k as { type?: string }).type || '')
+            const txt = typeof (k as { text?: string }).text === 'string' ? String((k as { text?: string }).text) : ''
+            return t === 'br' || txt.replace(/\u200b/g, '') !== ''
+          })
+        if (path && meaningful.length === 1 && String((meaningful[0].k as { type?: string }).type || '') === 'br') {
+          ed2.tf.removeNodes({ at: [...path, meaningful[0].idx] } as never)
+        }
+      } catch (e) {}
+    }
+    window.addEventListener('beforeinput', onBeforeInput, true)
+
+    return () => {
+      window.removeEventListener('keydown', onKey, true)
+      window.removeEventListener('beforeinput', onBeforeInput, true)
+    }
   }, [locked])
 
   /**
@@ -660,6 +842,7 @@ export function Editor() {
     setEditor(editor as unknown as Parameters<typeof setEditor>[0])
     return () => setEditor(null)
   }, [editor, setEditor, sourceMode])
+
 
   // 源码模式是纯文本编辑，富文本 API 一律不可用：置空后工具栏按钮自动 disabled，
   // 不会再出现「点了没反应」的错觉

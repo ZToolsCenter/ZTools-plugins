@@ -105,6 +105,7 @@ window.EnglishWordbookUI=function({api,host,container,message,query,pronunciatio
  async function startCards(book){
   const token=renderToken,[saved,cardSeconds,prefs]=await Promise.all([api.wordbooks('progress',{id:book.id}),api.wordbooks('studyTime',{id:book.id}),api.wordbooks('preferences')]);if(token!==renderToken)return;preferences=prefs;const timeSession=crypto.randomUUID();
   closeDialog();onPracticeChange?.(true);const d=document.getElementById('enWordPractice');d.replaceChildren();d.hidden=false;d.setAttribute('aria-label','单词卡片速记');
+  let nextCheckpoint=10;
   let queue=[...book.words],index=0,flipped=false,closed=false,elapsed=0,last=performance.now(),active=false,hover=true,focused=document.hasFocus();
   const toolbar=el('header',null,'en-word-practice-toolbar'),name=el('div'),count=el('span'),clock=el('span'),frontLabel=el('label','卡片正面'),front=el('select'),orderLabel=el('label','出题顺序'),order=el('select');front.setAttribute('aria-label','卡片正面内容');front.append(new Option('英文','term'),new Option('中文释义','meaning'),new Option('音标','phone'));frontLabel.append(front);order.setAttribute('aria-label','速记出题顺序');order.append(new Option('顺序','sequential'),new Option('随机','random'));orderLabel.append(order);name.append(el('small',book.title+' · 卡片速记'),count);
   const back=button('‹ 返回单词本',async()=>{closeDialog();await practiceWrites;await onPracticeChange?.(false)},'text-button');toolbar.append(back,name,clock,frontLabel,orderLabel,pronunciationOptions());
@@ -125,7 +126,7 @@ window.EnglishWordbookUI=function({api,host,container,message,query,pronunciatio
   function tick(){const now=performance.now();if(active){const delta=Math.max(0,Math.min(2,(now-last)/1000));elapsed+=delta;onStudyTime?.(delta)}last=now;active=!closed&&!document.hidden&&focused&&document.hasFocus()&&hover;clock.textContent='今日 '+duration(getTodaySeconds?.()||0)+' · 词本累计 '+duration((saved.seconds||0)+cardSeconds+elapsed)}
   const focus=()=>{tick();focused=true;tick()},blur=()=>{tick();focused=false;tick();onStudyTime?.(0)},visibility=()=>{tick();if(document.hidden)onStudyTime?.(0)};window.addEventListener('focus',focus);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',visibility);window.addEventListener('pagehide',closeDialog);d.onpointerenter=()=>{tick();hover=true;tick()};d.onpointerleave=()=>{tick();hover=false;tick()};
   function persistCardTime(){const seconds=elapsed;practiceWrites=practiceWrites.then(()=>api.wordbooks('studyTime',{id:book.id,session:timeSession,seconds})).catch(e=>message('速记时长保存失败：'+e.message,'error'))}
-  practice={stop(){tick();closed=true;active=false;persistCardTime();onStudyTime?.(0);closeLookup?.();d.onpointerenter=d.onpointerleave=null;d.hidden=true;d.replaceChildren();window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',closeDialog);document.removeEventListener('visibilitychange',visibility)}};stopTimer=setInterval(()=>{tick();if(Math.floor(elapsed)%10===0){persistCardTime();onStudyTime?.(0)}},1000);draw();tick();card.focus();
+  practice={stop(){tick();closed=true;active=false;persistCardTime();onStudyTime?.(0);closeLookup?.();d.onpointerenter=d.onpointerleave=null;d.hidden=true;d.replaceChildren();window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',closeDialog);document.removeEventListener('visibilitychange',visibility)}};stopTimer=setInterval(()=>{tick();if(elapsed>=nextCheckpoint){nextCheckpoint=(Math.floor(elapsed/10)+1)*10;persistCardTime();onStudyTime?.(0)}},1000);draw();tick();card.focus();
  }
  function makeDialog(label,cls){closeDialog();const d=el('dialog',null,cls);d.setAttribute('aria-label',label);host.append(d);dialog=d;d.addEventListener('cancel',e=>{e.preventDefault();closeDialog()});d.showModal();return d}
  function closeDialog(){stopSound?.();renderToken++;importToken++;importWorker?.terminate();importWorker=null;if(practice){practice.stop();practice=null}if(stopTimer){clearInterval(stopTimer);stopTimer=null}stopPronunciation();dialog?.close();dialog?.remove();dialog=null}
@@ -140,7 +141,13 @@ window.EnglishWordbookUI=function({api,host,container,message,query,pronunciatio
   const byId=new Map(book.words.map(w=>[w.id,w]));let mode=saved.order==='random'?'random':'sequential';
   const shuffle=items=>{for(let i=items.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[items[i],items[j]]=[items[j],items[i]]}return items};
   function newQueue(){const ids=book.words.map(w=>w.id);return mode==='random'?shuffle(ids):ids}
-  let queue=(saved.sequence||[]).filter(id=>byId.has(id));queue=[...new Set(queue)];if(mode!=='random')queue=book.words.map(w=>w.id);else if(!queue.length)queue=newQueue();else for(const w of book.words)if(!queue.includes(w.id))queue.push(w.id);
+  let queue;
+  if(mode==='random'){
+   const ordered=new Set((saved.sequence||[]).filter(id=>byId.has(id)));
+   if(ordered.size){for(const w of book.words)ordered.add(w.id);queue=[...ordered]}
+   else queue=newQueue();
+  }else queue=book.words.map(w=>w.id);
+  let nextCheckpoint=10;
   let index=Math.min(saved.index||0,queue.length-1),completed=new Set((saved.completed||[]).filter(id=>byId.has(id))),roundDone=new Set(),elapsed=0,baseline=saved.seconds||0,typed=0,correct=0,solved=false,paused=false,show=true,prevValue='',closed=false,lastTick=performance.now(),focused=document.hasFocus(),hover=true,activeTime=false;
   const word=()=>byId.get(queue[index]);
   const toolbar=el('header',null,'en-word-practice-toolbar'),name=el('div'),count=el('span'),clock=el('span'),orderLabel=el('label','出题顺序'),order=el('select'),pause=button('暂停',()=>{tick();paused=!paused;if(paused){stopSound?.();stopPronunciation()}pause.textContent=paused?'继续':'暂停';input.disabled=paused;submitButton.disabled=paused;if(!paused)input.focus();tick()}),reveal=button('隐藏单词',()=>{show=!show;reveal.textContent=show?'隐藏单词':'显示单词';drawTarget();drawNext();input.focus()}),back=button('‹ 返回单词本',async()=>{closeDialog();await practiceWrites;await onPracticeChange?.(false)},'text-button');
@@ -154,7 +161,26 @@ window.EnglishWordbookUI=function({api,host,container,message,query,pronunciatio
   function persist(){const value={index,order:mode,sequence:[...queue],completed:[...completed],seconds:baseline+elapsed};practiceWrites=practiceWrites.then(()=>api.wordbooks('progress',{id:book.id,value})).catch(e=>message('单词练习记录保存失败：'+e.message,'error'));return practiceWrites}
   function tick(){const now=performance.now();if(activeTime){const delta=Math.max(0,Math.min(2,(now-lastTick)/1000));elapsed+=delta;onStudyTime?.(delta)}lastTick=now;activeTime=!closed&&!paused&&!document.hidden&&focused&&document.hasFocus()&&hover;clock.textContent='今日 '+duration(getTodaySeconds?.()||0)+' · 词本累计 '+duration(baseline+cardSeconds+elapsed);cells.wpm.textContent=elapsed>0?String(Math.round(correct/5/(elapsed/60))):'0'}
   const focus=()=>{tick();focused=true;tick()},blur=()=>{tick();focused=false;tick();stopSound?.();persist()},visibility=()=>{tick();if(document.hidden)persist()};window.addEventListener('focus',focus);window.addEventListener('blur',blur);document.addEventListener('visibilitychange',visibility);window.addEventListener('pagehide',closeDialog);d.onpointerenter=()=>{tick();hover=true;tick()};d.onpointerleave=()=>{tick();hover=false;tick()};
-  function drawTarget(){target.replaceChildren();const value=input.value,term=word().term;for(let i=0;i<term.length;i++){const c=el('span',i<value.length?value[i]:!show&&term[i]!==' '?'·':term[i],i<value.length?(value[i]?.toLowerCase()===term[i].toLowerCase()?'is-correct':'is-wrong'):i===value.length?'is-current':'');target.append(c)}if(value.length>term.length)target.append(el('span',value.slice(term.length),'is-wrong'))}
+  let displayedTerm=null,letters=[],overflow=null;
+  function drawTarget(){
+   const value=input.value,term=word().term;
+   if(term!==displayedTerm){
+    displayedTerm=term;overflow=null;
+    letters=Array.from({length:term.length},()=>el('span'));
+    target.replaceChildren(...letters);
+   }
+   for(let i=0;i<letters.length;i++){
+    const typed=i<value.length;
+    const character=typed?value[i]:!show&&term[i]!==' '?'·':term[i];
+    const style=typed?(value[i].toLowerCase()===term[i].toLowerCase()?'is-correct':'is-wrong'):i===value.length?'is-current':'';
+    if(letters[i].textContent!==character)letters[i].textContent=character;
+    if(letters[i].className!==style)letters[i].className=style;
+   }
+   if(value.length>term.length){
+    if(!overflow){overflow=el('span',null,'is-wrong');target.append(overflow)}
+    const extra=value.slice(term.length);if(overflow.textContent!==extra)overflow.textContent=extra;
+   }else if(overflow){overflow.remove();overflow=null}
+  }
   function drawNext(){upNext.textContent=index+1<queue.length?(show?'下一词 · '+byId.get(queue[index+1]).term:'下一词已隐藏'):'本词表最后一项'}
   function draw(){closeLookup?.();stopPronunciation();solved=false;input.value=prevValue='';input.disabled=paused;feedback.classList.remove('is-wrong');feedback.textContent='直接键入字母 · Enter 提交 / 下一词';const w=word();count.textContent=(mode==='random'?'随机':'顺序')+' · '+(index+1)+' / '+queue.length;ipa.textContent=[w.usphone?'美 /'+w.usphone+'/':'',w.ukphone?'英 /'+w.ukphone+'/':''].filter(Boolean).join(' · ');meaning.textContent=w.meaning||'尚未添加释义';masteryState.textContent=w.mastered?'✓ 已掌握':'未掌握';masteryState.classList.toggle('is-mastered',!!w.mastered);drawNext();const pronunciation=pronunciationButtons(w.term);audio.replaceChildren(pronunciation);previous.disabled=index===0;next.disabled=index===queue.length-1;cells.done.textContent=roundDone.size;drawTarget();input.focus();if(!paused)autoPronounce(pronunciation)}
   function submit(){if(paused||closed)return;if(solved){if(index<queue.length-1){index++;persist();draw()}else feedback.textContent=roundDone.size===queue.length?'✓ 本轮全部完成，可以返回单词本或重新练习。':'已到最后一词，本轮完成 '+roundDone.size+' / '+queue.length+' 个，可返回前面的词条补练。';return}if(input.value.trim().toLowerCase()===word().term.trim().toLowerCase()){onSound?.('correct');onWordStudied?.(word().term);if(autoMaster.checked){const w=word();setMastery(book,w,true).then(()=>{if(!closed&&word()===w){masteryState.textContent='✓ 已掌握';masteryState.classList.add('is-mastered')}}).catch(e=>{if(!closed)feedback.textContent='拼写正确，掌握状态保存失败：'+e.message})}solved=true;completed.add(word().id);roundDone.add(word().id);cells.done.textContent=roundDone.size;feedback.textContent='✓ 正确 · '+(index===queue.length-1?'已到最后一词':'Enter 继续');feedback.classList.remove('is-wrong');persist()}else{onSound?.('incorrect');feedback.textContent='还有未填或不匹配的字符，修改后再提交。';feedback.classList.add('is-wrong')}}
@@ -162,7 +188,7 @@ window.EnglishWordbookUI=function({api,host,container,message,query,pronunciatio
   const previous=button('← 上一词',()=>{if(index){index--;persist();draw()}}),submitButton=button('提交 / 下一词',submit,'primary'),next=button('跳过 →',()=>{if(index<queue.length-1){index++;persist();draw()}});
   order.onchange=()=>{mode=order.value;queue=newQueue();index=0;roundDone.clear();persist();draw()};
   actions.append(previous,submitButton,button('重练本词',draw),next);area.append(upNext,targetWrap,ipa,meaning,masteryState,feedback,audio,autoLabel);d.append(toolbar,area,actions,stats);
-  practice={stop(){tick();closed=true;activeTime=false;persist();onStudyTime?.(0);closeLookup?.();d.onpointerenter=d.onpointerleave=null;d.hidden=true;d.replaceChildren();window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',closeDialog);document.removeEventListener('visibilitychange',visibility)}};stopTimer=setInterval(()=>{tick();if(Math.floor(elapsed)%10===0){persist();onStudyTime?.(0)}},1000);draw();tick();persist();
+  practice={stop(){tick();closed=true;activeTime=false;persist();onStudyTime?.(0);closeLookup?.();d.onpointerenter=d.onpointerleave=null;d.hidden=true;d.replaceChildren();window.removeEventListener('focus',focus);window.removeEventListener('blur',blur);window.removeEventListener('pagehide',closeDialog);document.removeEventListener('visibilitychange',visibility)}};stopTimer=setInterval(()=>{tick();if(elapsed>=nextCheckpoint){nextCheckpoint=(Math.floor(elapsed/10)+1)*10;persist();onStudyTime?.(0)}},1000);draw();tick();persist();
  }
  return {render,syncPreferences,reset(){bookId=null;renderToken++},hide:closeDialog};
 };})();

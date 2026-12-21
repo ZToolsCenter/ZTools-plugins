@@ -271,6 +271,28 @@ describe('sanitizeSettings 序号快贴修饰键', () => {
   })
 })
 
+describe('sanitizeSettings 序号禁用按键', () => {
+  it('旧配置只补齐数字字母，导入顺序过滤未知键、修饰键和重复项', () => {
+    const defaults = [...'1234567890abcdefghijklmnopqrstuvwxyz']
+    expect(sanitizeSettings({ disabledQuickKeys: ['5'] }).quickKeyOrder).toEqual(defaults)
+    const quickKeyOrder = ['F1', 'B', 'b', 'ArrowUp', 'F1', 'AltLeft', 'Unknown', 2, null]
+    expect(sanitizeSettings({ quickKeyOrder }).quickKeyOrder).toEqual([
+      'F1', 'b', 'ArrowUp', ...defaults.filter((key) => key !== 'b')
+    ])
+  })
+
+  it('旧版配置保留 1~9 接 A~Z，明确启用全部时不补回 0', () => {
+    expect(sanitizeSettings({}).disabledQuickKeys).toEqual(['0'])
+    expect(sanitizeSettings({ disabledQuickKeys: 'a' }).disabledQuickKeys).toEqual(['0'])
+    expect(sanitizeSettings({ disabledQuickKeys: [] }).disabledQuickKeys).toEqual([])
+  })
+
+  it('导入时统一大小写和顺序，移除重复项、非字符、修饰键和功能键', () => {
+    const disabledQuickKeys = ['Q', 'q', '2', '0', 1, 'Alt', 'F1', null, ' ', '-', 'a']
+    expect(sanitizeSettings({ disabledQuickKeys }).disabledQuickKeys).toEqual(['2', '0', 'a', 'q'])
+  })
+})
+
 describe('sanitizeSettings 图片 OCR 配置', () => {
   it('缺省关闭 OCR', () => {
     expect(sanitizeSettings(null)).toMatchObject({ imageOcrEnabled: false })

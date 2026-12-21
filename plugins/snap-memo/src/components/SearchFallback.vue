@@ -6,7 +6,7 @@
 import { ref, watch } from 'vue'
 import type { AppStore } from '../store/appStore'
 import Icon from './Icon.vue'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 const emit = defineEmits<{ (e: 'focused'): void }>()
@@ -94,6 +94,12 @@ function clear(): void {
 
 .fallback-input:focus {
   outline: none;
+}
+
+/* placeholder 是提示不是正文：比 text-3 再淡一档，但保持可读 */
+.fallback-input::placeholder {
+  color: var(--sm-text-3);
+  opacity: 0.8;
 }
 
 .search-kbd {

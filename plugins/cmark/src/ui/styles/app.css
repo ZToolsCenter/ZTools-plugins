@@ -1075,6 +1075,9 @@ body {
 .editor-host { min-height: 100%; }
 .editor-card .editor-host > div[data-slate-editor] { outline: none; }
 .editor-card .editor-host div[data-slate-editor] { white-space: pre-wrap; }
+/* 段内换行是文本里的 
+；白名单里再加一层，确保任何包裹层级都能断行 */
+.editor-card [data-slate-string] { white-space: pre-wrap; }
 
 /* 行内代码（Slate 的 data-slate-string 包裹在 code 里） */
 .editor-card code span[data-slate-string] {
@@ -5051,13 +5054,6 @@ body {
   margin: 0;
 }
 
-.eq-empty {
-  position: absolute;
-  font-size: 12px;
-  color: var(--fg-weak);
-  pointer-events: none;
-}
-
 /* 下方：LaTeX 文本域 */
 .eq-input {
   display: block;
@@ -5721,4 +5717,20 @@ body {
 /* 正在被拖起的那一行变淡，让「从哪儿拖」一眼可见 */
 .row.dragging {
   opacity: 0.45;
+}
+
+/* ===== Markdown 私用区占位符（<br/> / [TOC] / [[双链]]） =====
+   md-marks.ts 在进 remark 前把这些语法换成 U+E00A..U+E00C，序列化时再换回来。
+   这些码位没有字形，不处理就会被浏览器画成一个空心方块（用户看到「口一样」）。
+   把字号压到 0：视觉上等价空白，文本本身不变，保存时照旧还原成 <br/>。 */
+/* 行内换行节点：一个普通行内元素，里面是 <br>，不带任何可见标记。
+   不做成 void，必须让 caret 能落进它的空文本子节点（否则这一行定位不到光标）。 */
+.md-br {
+  display: inline;
+}
+
+.md-ph {
+  /* 兜底：万一有没被还原成段落的 <br/> 占位符，染成透明，别让用户看到豆腐块。
+     独立成行的 <br/> 现在会被还原成真空段落，靠段落自身撑行，不依赖这个样式。 */
+  color: transparent;
 }

@@ -5,7 +5,7 @@
  */
 import { nextTick, onMounted, ref } from 'vue'
 import type { AppStore } from '../store/appStore'
-import { t } from '../i18n/zh-CN'
+import { t } from '../i18n'
 
 const props = defineProps<{ store: AppStore }>()
 
@@ -51,7 +51,7 @@ function cancel(): void {
         </header>
         <div class="fields">
           <label v-for="(prompt, i) in pending()!.prompts" :key="prompt.key" class="field">
-            <span class="field-label">{{ prompt.label }}</span>
+            <span class="field-label">{{ prompt.label || t('fillIn.value') }}</span>
             <input
               :ref="(el) => { if (el) inputRefs[i] = el as HTMLInputElement }"
               v-model="answers[prompt.key]"

@@ -3,8 +3,8 @@
  * 设置面板
  */
 import { ref } from 'vue'
-import { state, clearHistory, exportData, importData, updateItem, removeItems, organizeItems } from '../store/appStore'
-import { safeNotify, storage, getWinLaunchApi } from '../composables/useZTools'
+import { state, clearHistory, exportData, importData, updateItem, removeItems, organizeItems, resetAllData } from '../store/appStore'
+import { safeNotify, getWinLaunchApi } from '../composables/useZTools'
 import { withTimeout } from '../composables/iconQueue'
 import type { LaunchItem } from '../types'
 
@@ -223,10 +223,7 @@ function handleResetAll() {
   if (!confirm('确定重置所有数据？这将删除所有应用、分类和设置。')) return
   if (!confirm('请再次确认：此操作不可撤销！')) return
 
-  storage.remove('winlaunch_items')
-  storage.remove('winlaunch_categories')
-  storage.remove('winlaunch_history')
-  storage.remove('winlaunch_settings')
+  resetAllData()
 
   safeNotify('数据已重置，请重新打开插件')
   setTimeout(() => window.location.reload(), 500)
@@ -387,7 +384,7 @@ function handleBackdropClick(e: MouseEvent) {
         <section class="settings-section">
           <h4>关于</h4>
           <div class="about-info">
-            <p><strong>ZapPad</strong> v1.11.2</p>
+            <p><strong>ZapPad</strong> v1.11.3</p>
             <p class="text-muted">Windows 快捷启动台 ZTools 插件</p>
             <p class="text-muted" style="margin-top: 8px;">共 {{ state.items.length }} 个应用 · {{ state.categories.filter(c => !['all','favorites','recent'].includes(c.id)).length }} 个分类 · {{ state.history.length }} 条历史</p>
           </div>

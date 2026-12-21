@@ -90,6 +90,7 @@ export interface RichDomLabels {
   done: string
   delete: string
   language: string
+  plain: string
   imageHint: string
 }
 
@@ -180,7 +181,7 @@ export function imageAtom(slot: string, src: string, hint: string): HTMLImageEle
 }
 
 /**
- * 代码块部件：工具栏（语言下拉 / 编辑 / 复制 / 删除）+ 代码正文。
+ * 代码块部件：按 labels 本地化工具栏和纯文本选项，语言存储值保持不变。
  * 整体不可编辑；点「编辑」后只有正文 pre 变为可编辑（见 setCodeEditing）。
  * 事件由组件在根上委托处理（按 data-code-* 区分按钮）。
  */
@@ -198,7 +199,7 @@ export function codeWidget(lang: string | undefined, code: string, labels: RichD
   for (const [key, name] of Object.entries(CODE_LANGS)) {
     const option = document.createElement('option')
     option.value = key
-    option.textContent = name
+    option.textContent = key === 'plain' ? labels.plain : name
     option.selected = key === lang
     select.append(option)
   }

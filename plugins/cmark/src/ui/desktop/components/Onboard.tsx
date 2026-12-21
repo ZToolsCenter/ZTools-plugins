@@ -1,7 +1,7 @@
 /**
  * 首次使用引导：选目录 → 认识现有文件 → 决定是否启用版本控制
  *
- * 只在还没有做过引导时出现（.cmark/onboard.json 里没记录），
+ * 只在还没有做过引导时出现（.cmark/onboard 里没记录），
  * 已经用起来的用户永远不会看到它。
  *
  * 全部走 ports：插件端是 preload 桥、桌面端是 Rust 命令。
@@ -53,7 +53,7 @@ export function Onboard() {
   useEffect(() => {
     void (async () => {
       const wsPort = getPorts().ws
-      // onboard.json 里有 done 就再也不会出现
+      // onboard 里有 done 就再也不会出现
       try {
         const ob = await wsPort.readOnboard()
         if ((ob as { done?: boolean } | undefined)?.done) return

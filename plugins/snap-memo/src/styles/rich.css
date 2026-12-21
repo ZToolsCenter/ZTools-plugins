@@ -7,13 +7,13 @@
 
 /* ---- 调色板 ---- */
 :root {
-  /* 文字色 span.tc-* */
+  /* 文字色 span.tc-*（tc-gray 对白底 ≥ 6:1） */
   --tc-red: #c9403a;
   --tc-orange: #c26a0a;
   --tc-green: #26875a;
   --tc-blue: #2b62d9;
   --tc-purple: #7742d3;
-  --tc-gray: #667085;
+  --tc-gray: #586274;
   /* 底色 span.hl-*（半透明，暗色下叠在深底上仍然可读） */
   --hl-yellow: rgba(250, 204, 21, 0.38);
   --hl-green: rgba(74, 222, 128, 0.3);
@@ -43,7 +43,7 @@
   --tc-green: #6fd39a;
   --tc-blue: #8ab8ff;
   --tc-purple: #c8a2ff;
-  --tc-gray: #a3abbb;
+  --tc-gray: #b6bdcb;
   /* 暗色下的底色实色版本：比 light 略提亮，浮窗色块在深色面板上观感一致 */
   --hl-yellow-solid: #fde047;
   --hl-green-solid: #86efac;
@@ -142,7 +142,7 @@
   font-family: var(--sm-font-mono);
   font-size: 0.92em;
   padding: 0 4px;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: var(--sm-surface-2);
   border: 1px solid var(--sm-border);
 }
@@ -152,6 +152,9 @@
   color: var(--sm-accent-text);
   text-decoration: underline;
   text-underline-offset: 2px;
+  /* 原生语义：展示视图的链接点击即复制/打开，用手型以外的原生光标会丢语义，
+     Chromium 对 <a> 的 UA 默认手型也一并压掉 */
+  cursor: copy;
 }
 
 /* 手动设为快捷复制的文本保留正文比例与字体，仅用淡色虚线下划线标记；不套代码片的等宽字形。 */
@@ -162,11 +165,11 @@
   font-style: inherit;
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--sm-radius-xs);
   background: transparent;
   text-decoration: underline;
   text-decoration-style: dashed;
-  text-decoration-color: color-mix(in srgb, var(--sm-accent) 45%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--sm-accent) 55%, var(--sm-text-2));
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
   cursor: copy;
@@ -220,7 +223,7 @@
 }
 .sm-rich span[class*='hl-'],
 .rich-editor span[class*='hl-'] {
-  border-radius: 3px;
+  border-radius: var(--sm-radius-xs);
   padding: 1px 0;
 }
 
@@ -280,9 +283,8 @@
   max-width: 120px;
   padding: 0 2px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: transparent;
-  cursor: pointer;
 }
 
 .code-block__lang:hover {
@@ -304,10 +306,9 @@
   font: inherit;
   padding: 0 6px;
   border: none;
-  border-radius: 4px;
+  border-radius: var(--sm-radius-xs);
   background: transparent;
   color: var(--sm-text-3);
-  cursor: pointer;
   transition:
     background var(--sm-dur-fast) var(--sm-ease-out),
     color var(--sm-dur-fast) var(--sm-ease-out);
@@ -320,6 +321,11 @@
   outline: none;
 }
 
+.code-block__btn:active {
+  background: var(--sm-active);
+  transform: translateY(0.5px);
+}
+
 .code-block__btn[data-code-action='delete']:hover {
   color: var(--sm-danger);
 }
@@ -329,7 +335,8 @@
   padding: 8px 10px;
   overflow-x: auto;
   font-family: var(--sm-font-mono);
-  font-size: var(--sm-font-xs);
+  /* 代码正文随正文加大：xs 12px 在列表里过小，提到 font-s 同级 */
+  font-size: var(--sm-font-s);
   line-height: 1.55;
   white-space: pre;
   word-break: normal;
@@ -369,7 +376,7 @@
   max-width: 100%;
   margin: 0 2px;
   border: 1px solid var(--sm-border);
-  border-radius: 5px;
+  border-radius: var(--sm-radius-s);
   cursor: default;
   user-select: all; /* 整体选中，退格一次删除 */
 }
@@ -386,6 +393,6 @@
 .rich-editor .sm-secret {
   background: color-mix(in srgb, var(--sm-danger) 13%, transparent);
   border-bottom: 1px dashed color-mix(in srgb, var(--sm-danger) 55%, transparent);
-  border-radius: 3px;
+  border-radius: var(--sm-radius-xs);
   padding: 0 4px;
 }

@@ -12,6 +12,8 @@ interface Props {
   onSearchClear: () => void
   settingsActive: boolean
   searchText: string
+  expanded: boolean
+  onExpand: () => void
 }
 
 function matchAlgo(m: AlgorithmModule, q: string): boolean {
@@ -28,7 +30,9 @@ function Sidebar({
   onSearchChange,
   onSearchClear,
   settingsActive,
-  searchText
+  searchText,
+  expanded,
+  onExpand
 }: Props) {
   const q = searchText.trim()
   const isSearching = q.length > 0
@@ -62,11 +66,16 @@ function Sidebar({
         return
       }
       event.preventDefault()
+      if (!expanded) {
+        onExpand()
+        window.setTimeout(() => searchRef.current?.focus(), 60)
+        return
+      }
       searchRef.current.focus()
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [])
+  }, [expanded, onExpand])
 
   const filtered = useMemo(
     () => (isSearching ? modules.filter((m) => matchAlgo(m, q)) : modules),
@@ -83,12 +92,12 @@ function Sidebar({
   }
 
   return (
-    <aside className="ct-side">
+    <aside id="ct-nav" className="ct-side" aria-label="算法导航">
+      <div className="ct-side-top">
+        <span className="ct-side-title">导航</span>
+      </div>
+
       <div className="ct-side-head">
-        <div className="ct-side-index">
-          <span>算法索引</span>
-          <span className="ct-side-total">{modules.length}</span>
-        </div>
         <div className="ct-side-search">
           <Icon name="search" size={13} />
           <input

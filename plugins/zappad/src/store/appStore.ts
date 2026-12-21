@@ -70,6 +70,14 @@ interface PersistedData {
 }
 
 let persistFailCount = 0
+// 只有用户主动清空数据（删除全部 / 重置 / 导入空数据）时才允许用空数据覆盖已有备份，
+// 避免「加载失败 → 内存为空 → 回写覆盖唯一备份」造成的数据永久丢失。
+let allowEmptyOverwrite = false
+
+/** 允许下一次持久化写入空数据（用户主动清空时调用） */
+export function allowEmptyDataPersist(): void {
+  allowEmptyOverwrite = true
+}
 
 function readExternalData(): PersistedData | null {
   const api = getWinLaunchApi()
@@ -92,6 +100,15 @@ function persistExternal(): void {
     return
   }
   try {
+    // 防护：state 为空时先看备份里是否还有数据，有则不覆盖
+    if (!allowEmptyOverwrite && state.items.length === 0) {
+      const existing = readExternalData()
+      if ((existing?.items?.length ?? 0) > 0) {
+        console.warn('[ZapPad] persistExternal: 当前为空数据，跳过写入以避免覆盖已有备份')
+        return
+      }
+    }
+
     const result = api.writeUserData(JSON.stringify({
       version: 1,
       savedAt: Date.now(),
@@ -107,6 +124,8 @@ function persistExternal(): void {
       }
     } else {
       persistFailCount = 0
+      // 空数据已成功落盘，防护标记复位
+      allowEmptyOverwrite = false
     }
   } catch (e: any) {
     persistFailCount++
@@ -118,7 +137,7 @@ function persistExternal(): void {
 
 // ========== 从存储加载数据 ==========
 function loadState(): AppState {
-  // 1) 优先读外部备份（最可靠，跨插件名持久）
+  // 1) 优先读外部备份（最可靠，跨插件名/版本持久）
   const external = readExternalData()
 
   const itemsFromExt = Array.isArray(external?.items) ? external!.items : null
@@ -127,9 +146,13 @@ function loadState(): AppState {
   const settingsFromExt = external?.settings && typeof external.settings === 'object'
     ? external.settings : null
 
-  // 2) 如果外部备份完整且有数据，用它；否则退回 dbStorage
-  const useExternal = !!external && (itemsFromExt?.length ?? 0) > 0
-  const savedItems = useExternal ? itemsFromExt : storage.get<LaunchItem[]>(STORAGE_KEYS.items)
+  // 2) dbStorage 作为第二来源，两边都可用时取条目更多的一份，最大程度恢复数据
+  const itemsFromDb = storage.get<LaunchItem[]>(STORAGE_KEYS.items)
+  const extCount = itemsFromExt?.length ?? 0
+  const dbCount = Array.isArray(itemsFromDb) ? itemsFromDb.length : 0
+  const useExternal = extCount > 0 && extCount >= dbCount
+
+  const savedItems = useExternal ? itemsFromExt : itemsFromDb
   const savedCategories = useExternal ? catsFromExt : storage.get<Category[]>(STORAGE_KEYS.categories)
   const savedHistory = useExternal ? histFromExt : storage.get<HistoryEntry[]>(STORAGE_KEYS.history)
   const savedSettings = useExternal ? settingsFromExt : storage.get<AppSettings>(STORAGE_KEYS.settings)
@@ -143,15 +166,16 @@ function loadState(): AppState {
   }
 
   const loaded: AppState = {
-    items: savedItems || [],
+    items: Array.isArray(savedItems) ? savedItems : [],
     categories,
-    history: savedHistory || [],
+    history: Array.isArray(savedHistory) ? savedHistory : [],
     settings: { ...DEFAULT_SETTINGS, ...(savedSettings || {}) },
     currentCategory: 'all',
     searchQuery: '',
   }
 
   console.log('[ZapPad] loadState: external=', useExternal,
+    'extCount=', extCount, 'dbCount=', dbCount,
     'items=', loaded.items.length,
     'history=', loaded.history.length)
 
@@ -161,44 +185,52 @@ function loadState(): AppState {
 // 创建响应式状态
 export const state = reactive<AppState>(loadState())
 
-// 启动时强制回写外部文件——把当前状态（不管是从哪里加载来的）同步到外部文件，
-// 这样之后覆盖安装就能从外部文件恢复。
+// 启动时把当前状态同步到外部文件（persistExternal 内部有防空覆盖保护）。
 persistExternal()
 
-// 自动持久化：每次变更立即同步写 dbStorage + 外部文件
-// （去掉了 400ms 防抖——写一个 JSON 到 SSD 只需 <1ms，防抖反而引入丢数据风险）
+// 自动持久化：每次变更立即写外部文件 + dbStorage。
+// 先写外部文件，再写 dbStorage——dbStorage 可能因 IPC 落盘失败，
+// 不能让它挡住最可靠的本地备份。
 watch(
   () => state.items,
   (val) => {
-    storage.set(STORAGE_KEYS.items, val)
     persistExternal()
+    storage.set(STORAGE_KEYS.items, val)
   },
   { deep: true }
 )
 watch(
   () => state.categories,
   (val) => {
-    storage.set(STORAGE_KEYS.categories, val)
     persistExternal()
+    storage.set(STORAGE_KEYS.categories, val)
   },
   { deep: true }
 )
 watch(
   () => state.history,
   (val) => {
-    storage.set(STORAGE_KEYS.history, val)
     persistExternal()
+    storage.set(STORAGE_KEYS.history, val)
   },
   { deep: true }
 )
 watch(
   () => state.settings,
   (val) => {
-    storage.set(STORAGE_KEYS.settings, val)
     persistExternal()
+    storage.set(STORAGE_KEYS.settings, val)
   },
   { deep: true }
 )
+
+// 窗口隐藏 / 关闭前再补写一次，确保最后一次变更已落盘
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => persistExternal())
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistExternal()
+  })
+}
 
 // ========== 启动项操作 ==========
 
@@ -229,6 +261,7 @@ export function removeItem(id: string): void {
   }
   // 清理相关历史
   state.history = state.history.filter(h => h.itemId !== id)
+  if (state.items.length === 0) allowEmptyDataPersist()
 }
 
 export function getItemById(id: string): LaunchItem | undefined {
@@ -240,6 +273,7 @@ export function removeItems(ids: string[]): void {
   const idSet = new Set(ids)
   state.items = state.items.filter(i => !idSet.has(i.id))
   state.history = state.history.filter(h => !idSet.has(h.itemId))
+  if (state.items.length === 0) allowEmptyDataPersist()
 }
 
 // 批量移动分类
@@ -545,6 +579,7 @@ export function importData(data: any): { success: boolean; message: string } {
         item && item.id && item.name && item.path && item.type
       )
       state.items = validItems
+      if (validItems.length === 0) allowEmptyDataPersist()
     }
 
     if (Array.isArray(data.categories)) {
@@ -566,6 +601,39 @@ export function importData(data: any): { success: boolean; message: string } {
   } catch (e: any) {
     return { success: false, message: `导入失败: ${e.message || '未知错误'}` }
   }
+}
+
+// ========== 重置所有数据 ==========
+
+/**
+ * 清空全部数据（应用、分类、历史、设置），同时删除外部备份文件。
+ * 需要在用户二次确认后调用。
+ */
+export function resetAllData(): void {
+  allowEmptyDataPersist()
+
+  const api = getWinLaunchApi()
+  if (api && typeof (api as any).clearUserData === 'function') {
+    try {
+      ;(api as any).clearUserData()
+    } catch {
+      // 删除备份失败不阻塞重置流程
+    }
+  }
+
+  state.items = []
+  state.categories = DEFAULT_CATEGORIES.map(c => ({ ...c }))
+  state.history = []
+  state.settings = { ...DEFAULT_SETTINGS }
+  state.currentCategory = 'all'
+  state.searchQuery = ''
+
+  storage.remove(STORAGE_KEYS.items)
+  storage.remove(STORAGE_KEYS.categories)
+  storage.remove(STORAGE_KEYS.history)
+  storage.remove(STORAGE_KEYS.settings)
+
+  persistExternal()
 }
 
 // ========== 清理历史版本的示例数据 ==========
@@ -593,4 +661,6 @@ export function removeLegacySamples(): void {
   const removed = new Set(removedIds)
   state.items = state.items.filter(i => !removed.has(i.id))
   state.history = state.history.filter(h => !removed.has(h.itemId))
+  // 示例数据是唯一数据时，允许把空状态落盘
+  if (state.items.length === 0) allowEmptyDataPersist()
 }

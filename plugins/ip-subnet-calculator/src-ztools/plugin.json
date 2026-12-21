@@ -1,0 +1,19 @@
+{
+  "name": "ip-subnet-calculator",
+  "title": "IP子网计算器",
+  "description": "IPv4/IPv6 子网计算工具：网络地址、子网掩码、可用地址范围、广播地址、进制转换、子网划分与地址类型识别",
+  "author": "iniak",
+  "version": "1.0.0",
+  "main": "dist/index.html",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "ip-subnet-calculator",
+      "explain": "计算 IPv4/IPv6 子网：掩码、网络地址、可用范围、广播地址、进制转换、子网划分与地址类型识别",
+      "cmds": ["子网计算", "IP计算", "子网掩码", "subnet"]
+    }
+  ]
+}
