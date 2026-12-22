@@ -79,4 +79,135 @@ describe("configured vault sync controller", () => {
       status: { state: "success", lastSyncedAt: "2026-07-16T14:00:00.000Z" },
     });
   });
+
+  it("discards stale completion writeback if sync is disabled mid-flight", async () => {
+    const store = new ZToolsSyncStore(stateDatabase());
+    await store.putSettings({
+      ...defaultSyncSettings,
+      enabled: true,
+      baseUrl: "https://dav-a.example.com/PasteboardPro/v1/",
+      username: "alice",
+      status: { state: "idle", pendingObjects: 0 },
+    });
+    const keychain: KeychainSecretStore = {
+      async save() {},
+      async load(account) {
+        return account === "webdav"
+          ? "dav-secret"
+          : Buffer.alloc(32, 1).toString("base64");
+      },
+      async delete() {},
+    };
+    let resolveSync!: () => void;
+    const syncStarted = new Promise<void>((resolve) => {
+      resolveSync = resolve;
+    });
+    let releaseSync!: () => void;
+    const syncGate = new Promise<void>((resolve) => {
+      releaseSync = resolve;
+    });
+
+    const client: WebDavVaultClient = {
+      async readFile() { return undefined; },
+      async putFileIfAbsent() { return "created"; },
+      async syncEncryptedVault() {
+        resolveSync();
+        await syncGate;
+        return { state: "success", uploadedObjects: 1, pendingObjects: 0, retries: 0, failedObjectIds: [] };
+      },
+    };
+
+    const inFlight = runConfiguredVaultSync({
+      store,
+      keychain,
+      repository,
+      clientFactory: () => client,
+      now: () => Date.parse("2026-07-16T14:00:00Z"),
+    });
+    await syncStarted;
+
+    // User disables sync while the network sync is still in flight.
+    await store.putSettings({
+      ...defaultSyncSettings,
+      enabled: false,
+      baseUrl: "https://dav-a.example.com/PasteboardPro/v1/",
+      username: "alice",
+      status: { state: "disabled", pendingObjects: 0 },
+    });
+
+    releaseSync();
+    const returned = await inFlight;
+    const persisted = await store.getSettings();
+
+    expect(returned.enabled).toBe(false);
+    expect(returned.status.state).toBe("disabled");
+    expect(persisted.enabled).toBe(false);
+    expect(persisted.status.state).toBe("disabled");
+    expect(persisted.status.lastSyncedAt).toBeUndefined();
+  });
+
+  it("discards stale failure writeback and server mismatch when config changes mid-flight", async () => {
+    const store = new ZToolsSyncStore(stateDatabase());
+    await store.putSettings({
+      ...defaultSyncSettings,
+      enabled: true,
+      baseUrl: "https://dav-a.example.com/PasteboardPro/v1/",
+      username: "alice",
+      status: { state: "idle", pendingObjects: 0 },
+    });
+    const keychain: KeychainSecretStore = {
+      async save() {},
+      async load(account) {
+        return account === "webdav"
+          ? "dav-secret"
+          : Buffer.alloc(32, 1).toString("base64");
+      },
+      async delete() {},
+    };
+    let notifyStarted!: () => void;
+    const syncStarted = new Promise<void>((resolve) => {
+      notifyStarted = resolve;
+    });
+    let failSync!: (reason: Error) => void;
+    const syncGate = new Promise<never>((_resolve, reject) => {
+      failSync = reject;
+    });
+
+    const client: WebDavVaultClient = {
+      async readFile() { return undefined; },
+      async putFileIfAbsent() { return "created"; },
+      async syncEncryptedVault() {
+        notifyStarted();
+        return await syncGate;
+      },
+    };
+
+    const inFlight = runConfiguredVaultSync({
+      store,
+      keychain,
+      repository,
+      clientFactory: () => client,
+    });
+    await syncStarted;
+
+    // User switches to a different WebDAV server while the old run is in flight.
+    await store.putSettings({
+      ...defaultSyncSettings,
+      enabled: true,
+      baseUrl: "https://dav-b.example.com/PasteboardPro/v1/",
+      username: "bob",
+      status: { state: "idle", pendingObjects: 0 },
+    });
+
+    failSync(new Error("old server timed out"));
+    const returned = await inFlight;
+    const persisted = await store.getSettings();
+
+    expect(returned.baseUrl).toBe("https://dav-b.example.com/PasteboardPro/v1/");
+    expect(returned.username).toBe("bob");
+    expect(returned.status.state).toBe("idle");
+    expect(persisted.baseUrl).toBe("https://dav-b.example.com/PasteboardPro/v1/");
+    expect(persisted.username).toBe("bob");
+    expect(persisted.status.state).toBe("idle");
+  });
 });

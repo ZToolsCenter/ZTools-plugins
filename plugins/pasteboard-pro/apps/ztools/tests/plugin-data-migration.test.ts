@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdtemp, mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdtemp, mkdir, readFile, readdir, rm, stat, symlink, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -27,6 +27,103 @@ describe("pluginData migration", () => {
   function sha256(bytes: Uint8Array): string {
     return createHash("sha256").update(bytes).digest("hex");
   }
+
+  /**
+   * Prepare real directories for both stages of marker publication.
+   * @example const { paths, markerPath } = await markerFixture();
+   */
+  async function markerFixture() {
+    const root = await makeRoot("pasteboard-marker-");
+    const dataRoot = path.join(root, "data");
+    const legacy = path.join(root, "legacy");
+    const blobRoot = path.join(dataRoot, "blobs");
+
+    await mkdir(blobRoot, { recursive: true });
+    await mkdir(legacy);
+
+    return {
+      paths: { dataRoot, blobRoot, legacyBlobRoots: [legacy], usesPluginData: true },
+      markerPath: path.join(dataRoot, ".pasteboard-pro-plugin-data-migration-v1.json"),
+      external: path.join(root, "external.json"),
+    };
+  }
+
+  it("rejects a symlink instead of accepting its otherwise valid marker content", async () => {
+    const { paths, markerPath, external } = await markerFixture();
+    const database = { allDocs: async () => [], put: async () => ({ ok: true }) };
+
+    await migratePasteboardProPluginData(database, paths);
+    const verified = await readFile(markerPath);
+
+    await writeFile(external, verified);
+    await unlink(markerPath);
+    await symlink(external, markerPath);
+    await expect(migratePasteboardProPluginData(database, paths)).rejects.toMatchObject({ code: "ELOOP" });
+    expect(await readFile(external)).toEqual(verified);
+    expect((await lstat(markerPath)).isSymbolicLink()).toBe(true);
+  });
+
+  it("rejects a marker one byte over 64 KiB without replacing it", async () => {
+    const { paths, markerPath } = await markerFixture();
+    const oversized = "x".repeat(64 * 1024 + 1);
+
+    await writeFile(markerPath, oversized);
+    await expect(migratePasteboardProPluginData({ allDocs: async () => [], put: async () => true }, paths))
+      .rejects.toThrow(/64 KiB/);
+    expect(await readFile(markerPath, "utf8")).toBe(oversized);
+  });
+
+  it("rejects a directory in place of a marker", async () => {
+    const { paths, markerPath } = await markerFixture();
+
+    await mkdir(markerPath);
+    await expect(migratePasteboardProPluginData({ allDocs: async () => [], put: async () => true }, paths))
+      .rejects.toThrow();
+    expect((await lstat(markerPath)).isDirectory()).toBe(true);
+  });
+
+  it("atomically replaces a symlink inserted after the pending marker without touching its target", async () => {
+    const { paths, markerPath, external } = await markerFixture();
+
+    await writeFile(external, "sentinel");
+    await migratePasteboardProPluginData({
+      async allDocs() {
+        expect(await marker(paths.dataRoot)).toMatchObject({ stages: { knownRecordRewrite: { status: "pending" } } });
+        await unlink(markerPath);
+        await symlink(external, markerPath);
+        return [];
+      },
+      put: async () => true,
+    }, paths);
+
+    expect(await readFile(external, "utf8")).toBe("sentinel");
+    const status = await lstat(markerPath);
+
+    expect(status.isFile()).toBe(true);
+    if (process.platform !== "win32") {
+      expect(status.mode & 0o777).toBe(0o600);
+    }
+
+    expect(await marker(paths.dataRoot)).toMatchObject({
+      stages: { knownRecordRewrite: { status: "verified-for-returned-documents" } },
+    });
+    expect((await readdir(paths.dataRoot)).sort()).toEqual([path.basename(markerPath), "blobs"]);
+  });
+
+  it("removes its temporary file if the final rename fails", async () => {
+    const { paths, markerPath } = await markerFixture();
+
+    await expect(migratePasteboardProPluginData({
+      async allDocs() {
+        await unlink(markerPath);
+        await mkdir(markerPath);
+        return [];
+      },
+      put: async () => true,
+    }, paths)).rejects.toThrow();
+    expect((await lstat(markerPath)).isDirectory()).toBe(true);
+    expect((await readdir(paths.dataRoot)).sort()).toEqual([path.basename(markerPath), "blobs"]);
+  });
 
   it("copies and verifies legacy blobs, rewrites known paths, and retains the legacy root", async () => {
     const root = await makeRoot("pasteboard-plugin-data-");

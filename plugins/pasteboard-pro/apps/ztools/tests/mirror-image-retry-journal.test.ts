@@ -106,12 +106,19 @@ describe("durable image retry journal", () => {
     expect(await reopened.getCursor()).toEqual(cursor("complete-failed"));
   });
 
-  it("keeps missing source images visible and prevents cursor advance until explicit clear", async () => {
+  it("marks missing failed source images as source_unavailable without blocking cursor advance until explicit clear", async () => {
     const { store } = await createStore();
     const item = image("source-disappeared");
     await expect(mirrorHostHistory(host([item]), store, { deviceId, prepareRecord: failPrepare })).rejects.toThrow();
-    await expect(mirrorHostHistory(host([]), store, { deviceId })).rejects.toMatchObject({ code: "image-retry-pending" });
-    expect(await store.imageRetries.readSummary()).toMatchObject({ total: 1, failed: 1 });
+    await expect(mirrorHostHistory(host([]), store, { deviceId })).resolves.toMatchObject({ imported: 0, skipped: 0, pages: 1 });
+    expect(await store.imageRetries.readSummary()).toMatchObject({ total: 1, failed: 1, pending: 0 });
+    expect(await store.imageRetries.readActionableSummary()).toMatchObject({ total: 0, failed: 0, pending: 0 });
+    expect(await store.imageRetries.readDetailedSummary()).toMatchObject({
+      total: 1,
+      failed: 1,
+      sourceUnavailable: 1,
+      actionableTotal: 0,
+    });
     expect(await store.getCursor()).toEqual(cursor("initial", 1));
     const system = { clear: vi.fn() };
     await clearClipboardHistory(store, { delete: vi.fn() } as never, system, host([]));

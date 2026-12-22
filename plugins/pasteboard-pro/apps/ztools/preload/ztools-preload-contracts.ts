@@ -12,7 +12,7 @@ import type {
   DirectPasteResult,
   PrivacySettings,
 } from "./privacy";
-import type { ClipboardWriter } from "./paste-stack-runtime";
+import type { ClipboardWriter, PasteStackMonitorStatus } from "./paste-stack-runtime";
 import type { ListOrders } from "./list-order-store";
 import type { ClearClipboardHistoryResult } from "./clear-history";
 import type { SaveSyncConfigurationInput } from "./sync-config";
@@ -23,6 +23,7 @@ import type {
   AuxiliaryPanel,
   BrowserWindowHandle,
   BrowserWindowOptions,
+  HideShelfWindowOptions,
   PanelRequest,
   ShelfDisplay,
 } from "./window";
@@ -121,8 +122,8 @@ export type PasteboardProBridge = Readonly<{
   savePrivacySettings(settings: PrivacySettings): Promise<PrivacySettings>;
   setCapturePause(pause: CapturePauseState): Promise<PrivacySettings>;
   pasteHostItem(hostItemId: string): Promise<DirectPasteResult>;
-  pasteContent(content: ClipboardWriteContent): Promise<DirectPasteResult>;
-  pasteItem(itemId: string, plainText?: boolean): Promise<DirectPasteResult>;
+  pasteContent(content: ClipboardWriteContent, expectedShowSeq?: number): Promise<DirectPasteResult>;
+  pasteItem(itemId: string, plainText?: boolean, expectedShowSeq?: number): Promise<DirectPasteResult>;
   copyItem(itemId: string, plainText?: boolean): Promise<void>;
   createTextItem(text: string, title?: string, pinboardId?: string): Promise<unknown>;
   updateTextItem(itemId: string, text: string, title?: string): Promise<unknown>;
@@ -153,8 +154,10 @@ export type PasteboardProBridge = Readonly<{
   getListOrders(): Promise<ListOrders>;
   saveListOrder(scope: string, itemIds: readonly string[]): Promise<ListOrders>;
   getPasteStack(): Promise<PasteStackState>;
-  savePasteStack(state: PasteStackState): Promise<PasteStackState>;
+  getPasteStackMonitorStatus?(): PasteStackMonitorStatus;
+  savePasteStack(state: PasteStackState, expectedShowSeq?: number): Promise<PasteStackState | undefined>;
   setShelfExpanded?(expanded: boolean, extraHeight?: number): void;
+  hideShelfWindow?(options?: HideShelfWindowOptions): Promise<boolean>;
   openPanel(panel: AuxiliaryPanel, params?: Readonly<Record<string, string>>): void;
 }>;
 

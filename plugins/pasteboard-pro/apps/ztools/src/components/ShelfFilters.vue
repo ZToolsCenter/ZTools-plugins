@@ -1,7 +1,11 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
-import type { PasteItem } from "@pasteboard-pro/core";
+import {
+  formatTimestampRangeDateFilter,
+  localDayTimestampRange,
+  type PasteItem,
+} from "@pasteboard-pro/core";
 import type { DockEdge } from "@pasteboard-pro/design-tokens";
 
 import {
@@ -32,6 +36,7 @@ const emit = defineEmits<{
 }>();
 
 const open = ref(false);
+const dateReferenceMs = ref(Date.now());
 const trigger = ref<HTMLButtonElement>();
 const panel = ref<HTMLElement>();
 const placement = ref<PopupPlacement>({ left: 8, top: 8 });
@@ -76,20 +81,49 @@ const appOptions = computed<ShelfFilterOption[]>(() => {
   return options;
 });
 
+const TIMESTAMP_RANGE_PATTERN = /^(-?\d+)\.\.(-?\d+)$/;
+
+function formatLocalCalendarDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+function formatDateFilterLabel(value: string): string {
+  const match = TIMESTAMP_RANGE_PATTERN.exec(value);
+  if (match === null) return value;
+  const fromMs = Number(match[1]);
+  const toMs = Number(match[2]);
+  if (!Number.isSafeInteger(fromMs) || !Number.isSafeInteger(toMs) || fromMs > toMs) {
+    return value;
+  }
+  const start = new Date(fromMs);
+  if (!Number.isFinite(start.getTime())) return value;
+  const dayRange = localDayTimestampRange(start, 0);
+  if (dayRange.createdFromMs === fromMs && dayRange.createdToMs === toMs) {
+    return formatLocalCalendarDate(start);
+  }
+  return value;
+}
+
 const dateOptions = computed<ShelfFilterOption[]>(() => {
-  const yesterdayDate = new Date();
-  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
-  const yesterday = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, "0")}-${String(yesterdayDate.getDate()).padStart(2, "0")}`;
+  const reference = new Date(dateReferenceMs.value);
+  const todayRange = formatTimestampRangeDateFilter(localDayTimestampRange(reference, 0));
+  const yesterdayRange = formatTimestampRangeDateFilter(localDayTimestampRange(reference, -1));
   const options: ShelfFilterOption[] = [
-    { label: "今天", values: ["today"] },
-    { label: "昨天", values: [yesterday] },
+    { label: "今天", values: [todayRange], matchValues: [todayRange, "today"] },
+    { label: "昨天", values: [yesterdayRange], matchValues: [yesterdayRange, "yesterday"] },
     { label: "最近 7 天", values: ["week"] },
     { label: "最近 30 天", values: ["month"] },
   ];
 
   for (const value of selectedShelfQueryFilters(props.query, "dates")) {
-    if (!options.some((option) => option.values.includes(value))) {
-      options.push({ label: value, values: [value] });
+    const normalized = value.toLocaleLowerCase();
+    const represented = options.some((option) =>
+      (option.matchValues ?? option.values).some(
+        (candidate) => candidate.toLocaleLowerCase() === normalized,
+      ),
+    );
+    if (!represented) {
+      options.push({ label: formatDateFilterLabel(value), values: [value] });
     }
   }
   return options;
@@ -134,13 +168,25 @@ function onTriggerMouseEnter(): void {
   if (!open.value) openPopover();
 }
 
+const EXPANDED_CLASS_PREFIX = "shelf-window--expanded-";
+
+function clearShelfExpandedClasses(): void {
+  for (const className of [...document.body.classList]) {
+    if (className.startsWith(EXPANDED_CLASS_PREFIX)) {
+      document.body.classList.remove(className);
+    }
+  }
+}
+
 function openPopover(): void {
   if (open.value) return;
+  dateReferenceMs.value = Date.now();
   open.value = true;
   openTimestamp = performance.now();
   emit("openChange", true);
   window.pasteboardPro?.setShelfExpanded?.(true, 420);
-  document.body.classList.add("shelf-window--expanded-" + props.edge);
+  clearShelfExpandedClasses();
+  document.body.classList.add(EXPANDED_CLASS_PREFIX + props.edge);
   if (trigger.value !== undefined) popoverPalette.value = readModernPalette(trigger.value);
   document.addEventListener("pointerdown", onDocumentPointerDown, true);
   window.addEventListener("keydown", onWindowKeydown, true);
@@ -156,11 +202,23 @@ function closePopover(): void {
   emit("openChange", false);
   cancelTrackingPlacement();
   window.pasteboardPro?.setShelfExpanded?.(false);
-  document.body.classList.remove("shelf-window--expanded-" + props.edge);
+  clearShelfExpandedClasses();
   document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   window.removeEventListener("keydown", onWindowKeydown, true);
   window.removeEventListener("resize", updatePlacement);
   window.removeEventListener("scroll", updatePlacement, true);
+}
+
+function onShelfHidden(): void {
+  const wasOpen = open.value;
+  closePopover();
+  if (!wasOpen) {
+    cancelTrackingPlacement();
+    if ([...document.body.classList].some((name) => name.startsWith(EXPANDED_CLASS_PREFIX))) {
+      window.pasteboardPro?.setShelfExpanded?.(false);
+      clearShelfExpandedClasses();
+    }
+  }
 }
 
 function togglePopover(): void {
@@ -227,11 +285,16 @@ function queryMatchesApp(queryValue: string, candidate: string): boolean {
   return value.includes(query) || query.includes(value);
 }
 
+onMounted(() => {
+  window.addEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
+});
+
 onBeforeUnmount(() => {
+  window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
   cancelTrackingPlacement();
-  window.pasteboardPro?.setShelfExpanded?.(false);
-  document.body.classList.remove("shelf-window--expanded-" + props.edge);
   closePopover();
+  window.pasteboardPro?.setShelfExpanded?.(false);
+  clearShelfExpandedClasses();
 });
 </script>
 

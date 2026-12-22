@@ -1,54 +1,39 @@
 import { randomUUID } from "node:crypto";
 import { clearClipboardHistory as clearStoredClipboardHistory } from "./clear-history";
 import {
+  detachDatabaseCommitLock,
+  runDatabaseCommit,
+} from "./clipboard-write-coordinator";
+import {
   CLEAR_HISTORY_REQUEST_CHANNEL, CLEAR_HISTORY_RESULT_CHANNEL,
   HistoryClearRpcClient, createHistoryClearRequestHandler,
 } from "./history-clear-rpc";
-import {
-  mirrorHostHistory,
-  type MirrorHostHistoryResult,
-} from "./clipboard-store";
+import { type MirrorHostHistoryResult } from "./clipboard-store";
 import {
   ownsClipboardHistoryMirror,
   type ClipboardWindowRole,
 } from "./clipboard-window-role";
 import { ensureZToolsAutoStart } from "./auto-start";
-import { HISTORY_QUERY_CHANNEL } from "./history-rpc";
-import type { HistoryRequest } from "./history-page";
 import { takeRecordChanges } from "./record-index";
-import { localizeMirroredImage, MirroredImagePersistenceError } from "./mirrored-image";
+import { MirroredImagePersistenceError } from "./mirrored-image";
 import { MirrorImageRetryPendingError } from "./clipboard-history-mirror";
 import { createImageRetryScheduler, ImageRetryCancelledError } from "./image-retry-scheduler";
-import { readBoundedImageBytes } from "./sync-blob-files";
-import { reconcilePersistedMirrorImage } from "./mirror-image-reconciliation";
-import {
-  isCapturePaused,
-  shouldPersistClipboard,
-  type ClipboardPrivacyInput,
-} from "./privacy";
-import { normalizePasteStackState } from "./paste-stack-store";
-import { executeRetentionPrune } from "./retention";
-import { runConfiguredVaultSync } from "./sync-controller";
+import { type PrivacySettings } from "./privacy";
 import { DEFAULT_SYNC_INTERVAL_MINUTES, type SyncSettings } from "./sync-store";
 import { createSearchHistoryHandler } from "./tools";
-import type { AuxiliaryPanel, PanelRequest } from "./window";
-import type {
-  ElectronClipboard,
-  IpcRendererLike,
-  ZToolsHost,
-} from "./ztools-preload-contracts";
+import type { WindowPreferences } from "./window-preferences";
+import {
+  HISTORY_CHANGED_CHANNEL, PINBOARDS_CHANGED_CHANNEL, SCREEN_PROTECTION_CHANNEL,
+  SHELF_EDGE_CHANNEL, SYNC_SETTINGS_CHANGED_CHANNEL, WINDOW_PREFERENCES_CHANGED_CHANNEL,
+} from "./window-channels";
+import {
+  executeCoordinatorHistoryMirror, initializeStartupVaultSync, registerPrimaryIpcListeners,
+  runCoordinatorRetention, runCoordinatorVaultSyncPass,
+} from "./ztools-coordinator-helpers";
+import type { ElectronClipboard, IpcRendererLike, ZToolsHost } from "./ztools-preload-contracts";
 import type { SupportedPreloadServices } from "./ztools-preload-services";
 
 const RETENTION_INTERVAL_MS = 24 * 60 * 60 * 1_000;
-const PANEL_REQUEST_CHANNEL = "pasteboard-pro:open-panel";
-const SCREEN_PROTECTION_CHANNEL = "pasteboard-pro:set-screen-protection";
-const SHELF_EDGE_CHANNEL = "pasteboard-pro:set-shelf-edge";
-const EXPAND_SHELF_CHANNEL = "pasteboard-pro:expand-shelf";
-const HISTORY_CHANGED_CHANNEL = "pasteboard-pro:history-changed";
-const WINDOW_PREFERENCES_CHANGED_CHANNEL = "pasteboard-pro:window-preferences-changed";
-const PASTE_STACK_CHANGED_CHANNEL = "pasteboard-pro:paste-stack-changed";
-const SYNC_SETTINGS_CHANGED_CHANNEL = "pasteboard-pro:sync-settings-changed";
-const REQUEST_HISTORY_MIRROR_CHANNEL = "pasteboard-pro:request-history-mirror";
 
 export type HistoryCoordinatorEnvironment = Readonly<{
   ztools: ZToolsHost;
@@ -64,47 +49,68 @@ export type ZToolsHistoryCoordinator = ReturnType<typeof createZToolsHistoryCoor
 export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEnvironment) {
   const { ztools, clipboard, ipcRenderer, window, role, services } = environment;
   const {
-    database,
-    historySearch,
-    isPrimaryWindow,
-    isShelfWindow,
-    listOrderStore,
-    pasteStackRuntime,
-    panelWindows,
-    privacyStore,
-    shelfWindows,
-    store,
-    syncRepository,
-    syncStore,
-    thumbnailService,
-    windowPreferencesStore,
+    database, historySearch, isPrimaryWindow, pasteStackRuntime, panelWindows,
+    privacyStore, shelfWindows, store, syncRepository, syncStore,
+    thumbnailService, windowPreferencesStore,
   } = services;
 
   let synchronization: Promise<unknown> = Promise.resolve();
   let vaultSynchronization: Promise<SyncSettings> | undefined;
   let vaultSyncRequested = false;
   let shelfActivation = Promise.resolve();
-  let shelfRefreshTimer: number | undefined;
+  let pendingShelfActivations = 0;
+  let deferredMirrorTimer: number | undefined;
+  let startupMirrorTimer: ReturnType<typeof setTimeout> | undefined;
+  let startupPrewarmCancelled = false;
   let lastRetentionRun = 0;
   let vaultSyncIntervalTimer: NodeJS.Timeout | undefined;
+  const primaryConfigCache = services.primaryConfigCache;
 
-  function isRecord(value: unknown): value is Record<string, unknown> {
-    return value !== null && typeof value === "object" && !Array.isArray(value);
+  /**
+   * Use a paired snapshot so a slow preferences read cannot mask a privacy change.
+   * @example const { privacy, windowPreferences } = await readPrimaryConfig();
+   */
+  function readPrimaryConfig() {
+    if (primaryConfigCache !== undefined) {
+      return primaryConfigCache.warm();
+    }
+
+    return Promise.all([privacyStore.get(), windowPreferencesStore.get()])
+      .then(([privacy, windowPreferences]) => ({ privacy, windowPreferences }));
   }
 
-  function privacyInput(rawItem: unknown, text: string | undefined): ClipboardPrivacyInput {
-    if (!isRecord(rawItem)) return text === undefined ? {} : { text };
-    const sourceBundleId = typeof rawItem.appBundleId === "string"
-      ? rawItem.appBundleId
-      : typeof rawItem.bundleId === "string"
-        ? rawItem.bundleId
-        : undefined;
-    return {
-      ...(sourceBundleId === undefined ? {} : { sourceBundleId }),
-      ...(text === undefined ? {} : { text }),
-      ...(rawItem.transient === true || rawItem.isTransient === true ? { transient: true } : {}),
-      ...(rawItem.confidential === true || rawItem.isConfidential === true ? { confidential: true } : {}),
-    };
+  function cancelDeferredMirror(): void {
+    if (deferredMirrorTimer !== undefined) { window.clearTimeout(deferredMirrorTimer); deferredMirrorTimer = undefined; }
+  }
+
+  function cancelStartupMirror(): void {
+    if (startupMirrorTimer !== undefined) { globalThis.clearTimeout(startupMirrorTimer); startupMirrorTimer = undefined; }
+  }
+
+  function clearVaultSyncInterval(): void {
+    if (vaultSyncIntervalTimer !== undefined) { clearInterval(vaultSyncIntervalTimer); vaultSyncIntervalTimer = undefined; }
+  }
+
+  function completeShelfToggle(
+    settings: PrivacySettings,
+    windowPreferences: WindowPreferences,
+  ): void {
+    const opened = shelfWindows.toggle(activeDisplay(), {
+      edge: windowPreferences.dockEdge,
+      uiVersion: windowPreferences.uiVersion,
+      contentProtection: settings.screenShareProtection,
+      skipHideMainWindow: true,
+    });
+    ztools.hideMainWindow(opened === undefined);
+    ztools.outPlugin();
+    if (opened !== undefined) {
+      cancelStartupMirror();
+      cancelDeferredMirror();
+      deferredMirrorTimer = window.setTimeout(() => {
+        deferredMirrorTimer = undefined;
+        requestHistoryMirror();
+      }, 1_500);
+    }
   }
 
   function activeDisplay() {
@@ -124,32 +130,20 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     shelfWindows.setContentProtection(enabled);
   }
 
-  function isShelfDockEdge(value: unknown): value is "top" | "bottom" | "left" | "right" {
-    return value === "top" || value === "bottom" || value === "left" || value === "right";
-  }
-
-  function parsedPanelRequest(value: unknown): PanelRequest | undefined {
-    if (!isRecord(value)) return undefined;
-    const panel = value.panel;
-    if (
-      panel !== "privacy" && panel !== "sync" && panel !== "preview" &&
-      panel !== "editor" && panel !== "whatsnew"
-    ) return undefined;
-    if (value.params === undefined) return { panel: panel as AuxiliaryPanel };
-    if (
-      !isRecord(value.params) ||
-      !Object.values(value.params).every((entry) => typeof entry === "string")
-    ) return undefined;
-    return { panel: panel as AuxiliaryPanel, params: value.params as Record<string, string> };
-  }
-
-  async function repositionShelf(edge: "top" | "bottom" | "left" | "right"): Promise<void> {
-    const [privacy, preferences] = await Promise.all([privacyStore.get(), windowPreferencesStore.get()]);
-    shelfWindows.open(activeDisplay(), {
-      edge,
-      uiVersion: preferences.uiVersion,
-      contentProtection: privacy.screenShareProtection,
+  function repositionShelf(edge: "top" | "bottom" | "left" | "right"): Promise<void> {
+    pendingShelfActivations += 1;
+    const next = shelfActivation.then(async () => {
+      const { privacy, windowPreferences: preferences } = await readPrimaryConfig();
+      shelfWindows.open(activeDisplay(), {
+        edge,
+        uiVersion: preferences.uiVersion,
+        contentProtection: privacy.screenShareProtection,
+      });
     });
+    shelfActivation = next.catch(() => undefined).finally(() => {
+      pendingShelfActivations = Math.max(0, pendingShelfActivations - 1);
+    });
+    return next;
   }
 
   function requestShelfEdge(edge: "top" | "bottom" | "left" | "right"): void {
@@ -160,37 +154,51 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     if (ztools.sendToParent !== undefined) ztools.sendToParent(SHELF_EDGE_CHANNEL, edge);
   }
 
-  function broadcastHistoryChanged(): void {
+  function broadcastHistoryChanged(changes?: readonly string[]): void {
     thumbnailService.invalidateRecordIndex();
-    const changes = takeRecordChanges(database);
-    window.dispatchEvent(new CustomEvent(HISTORY_CHANGED_CHANNEL, { detail: changes }));
+    window.dispatchEvent(
+      changes === undefined
+        ? new CustomEvent(HISTORY_CHANGED_CHANNEL)
+        : new CustomEvent(HISTORY_CHANGED_CHANNEL, { detail: changes }),
+    );
     if (isPrimaryWindow) {
       shelfWindows.notifyHistoryChanged(changes);
       panelWindows.notifyHistoryChanged();
       return;
     }
-    ztools.sendToParent?.(HISTORY_CHANGED_CHANNEL, changes);
+    if (changes === undefined) {
+      ztools.sendToParent?.(HISTORY_CHANGED_CHANNEL);
+    } else {
+      ztools.sendToParent?.(HISTORY_CHANGED_CHANNEL, changes);
+    }
   }
 
   function broadcastWindowPreferencesChanged(): void {
     window.dispatchEvent(new CustomEvent(WINDOW_PREFERENCES_CHANGED_CHANNEL));
     if (isPrimaryWindow) {
-      shelfWindows.notifyWindowPreferencesChanged();
+      shelfWindows.notifyWindowPreferencesChanged?.();
       return;
     }
     ztools.sendToParent?.(WINDOW_PREFERENCES_CHANGED_CHANNEL);
   }
 
-  function configureVaultSyncInterval(settings: SyncSettings): void {
-    if (vaultSyncIntervalTimer !== undefined) {
-      clearInterval(vaultSyncIntervalTimer);
-      vaultSyncIntervalTimer = undefined;
+  function broadcastPinboardsChanged(): void {
+    window.dispatchEvent(new CustomEvent(PINBOARDS_CHANGED_CHANNEL));
+    if (isPrimaryWindow) {
+      shelfWindows.notifyPinboardsChanged?.();
+      return;
     }
+    ztools.sendToParent?.(PINBOARDS_CHANGED_CHANNEL);
+  }
+
+  function configureVaultSyncInterval(settings: SyncSettings): void {
+    clearVaultSyncInterval();
     if (!settings.enabled) return;
     const intervalMinutes = Math.max(1, settings.intervalMinutes ?? DEFAULT_SYNC_INTERVAL_MINUTES);
     vaultSyncIntervalTimer = setInterval(() => {
       void scheduleVaultSync().catch(reportSynchronizationError);
     }, intervalMinutes * 60 * 1_000);
+    (vaultSyncIntervalTimer as unknown as { unref?: () => void }).unref?.();
   }
 
   function broadcastSyncSettingsChanged(settings: SyncSettings): void {
@@ -213,51 +221,52 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
   }
 
   function scheduleVaultSync(): Promise<SyncSettings> {
-    vaultSyncRequested = true;
-    if (vaultSynchronization !== undefined) return vaultSynchronization;
-    vaultSynchronization = (async () => {
-      let settings = await syncStore.getSettings();
-      do {
-        vaultSyncRequested = false;
-        settings = await runConfiguredVaultSync({
-          store: syncStore,
-          keychain: services.keychain,
-          repository: syncRepository,
-        });
-        window.dispatchEvent(new CustomEvent("pasteboard-pro:vault-synced", { detail: settings }));
-        broadcastHistoryChanged();
-      } while (vaultSyncRequested);
-      return settings;
-    })().finally(() => {
-      vaultSynchronization = undefined;
+    return detachDatabaseCommitLock(() => {
+      vaultSyncRequested = true;
+      if (vaultSynchronization !== undefined) return vaultSynchronization;
+      vaultSynchronization = (async () => {
+        let settings = await syncStore.getSettings();
+        if (!settings.enabled) {
+          vaultSyncRequested = false;
+          return settings;
+        }
+        do {
+          vaultSyncRequested = false;
+          settings = await syncStore.getSettings();
+          if (!settings.enabled) break;
+          settings = await runCoordinatorVaultSyncPass({
+            services,
+            window,
+            runCommit: (action) => runHistoryMutation(action, false),
+            broadcastWindowPreferencesChanged,
+            broadcastPinboardsChanged,
+            broadcastHistoryChanged,
+          });
+        } while (vaultSyncRequested);
+        return settings;
+      })().finally(() => {
+        vaultSynchronization = undefined;
+      });
+      return vaultSynchronization;
     });
-    return vaultSynchronization;
   }
 
-  async function runRetentionIfDue(): Promise<void> {
+  async function runRetentionIfDue(privacy?: PrivacySettings): Promise<void> {
     const now = Date.now();
     if (now - lastRetentionRun < RETENTION_INTERVAL_MS) return;
-    try {
-      const settings = await privacyStore.get();
-      const result = await executeRetentionPrune(store, {
-        days: settings.retention.days,
-        maxBlobBytes: settings.retention.maxBlobBytes,
-        now,
-      }, {
-        delete: (input) => syncRepository.deleteLocalBlob(input),
-      });
-      window.dispatchEvent(new CustomEvent("pasteboard-pro:retention-completed", { detail: result }));
-      lastRetentionRun = now;
-    } catch (error) {
-      lastRetentionRun = now - RETENTION_INTERVAL_MS + 5 * 60 * 1_000;
-      window.dispatchEvent(new CustomEvent("pasteboard-pro:retention-error", {
-        detail: error instanceof Error ? error.message : String(error),
-      }));
-    }
+    const ok = await runCoordinatorRetention({
+      now,
+      privacyStore,
+      store,
+      syncRepository,
+      window,
+      ...(privacy === undefined ? {} : { privacy }),
+    });
+    lastRetentionRun = ok ? now : now - RETENTION_INTERVAL_MS + 5 * 60 * 1_000;
   }
 
   function runHistoryMutation<T>(action: () => Promise<T>, reportFailure = true): Promise<T> {
-    const next = synchronization.then(action);
+    const next = synchronization.then(() => runDatabaseCommit(database, action));
     synchronization = next.catch(reportFailure ? reportSynchronizationError : () => undefined);
     return next;
   }
@@ -269,6 +278,11 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     clearRpc?.receive((event as CustomEvent<unknown>).detail),
   );
   window.addEventListener("beforeunload", () => {
+    clearVaultSyncInterval();
+    cancelDeferredMirror();
+    cancelStartupMirror();
+    startupPrewarmCancelled = true;
+    shelfWindows.dispose?.();
     clearRpc?.dispose();
     imageRetryScheduler.dispose();
   });
@@ -278,17 +292,25 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
       if (clearRpc !== undefined) return clearRpc.request();
       throw new Error("当前窗口无法确认历史清理，请从主窗口重试");
     }
+    cancelStartupMirror();
+    cancelDeferredMirror();
     const resume = imageRetryScheduler.suspend();
     return runHistoryMutation(async () => {
       const result = await clearStoredClipboardHistory(
         store, { delete: (blob) => syncRepository.deleteLocalBlob(blob) }, clipboard, ztools.clipboard,
       );
       await pasteStackRuntime?.replace({ itemIds: [], direction: "forward" }, true);
-      broadcastHistoryChanged();
+      takeRecordChanges(database);
+      broadcastHistoryChanged(undefined);
       void scheduleVaultSync().catch(reportSynchronizationError);
       return result;
     }).catch((error: unknown) => {
-      try { broadcastHistoryChanged(); } catch { /* Preserve the original clear failure. */ }
+      try {
+        takeRecordChanges(database);
+        broadcastHistoryChanged(undefined);
+      } catch {
+        // Preserve the original clear failure.
+      }
       throw error;
     }).finally(resume);
   }
@@ -299,51 +321,28 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
   });
 
   function performHistoryMirror(isCurrent: () => boolean): Promise<MirrorHostHistoryResult> {
-    return runHistoryMutation(async (): Promise<MirrorHostHistoryResult> => {
-      if (!isCurrent()) throw new ImageRetryCancelledError();
-      const privacy = await privacyStore.get();
-      if (!isCurrent()) throw new ImageRetryCancelledError();
-      let result: MirrorHostHistoryResult;
-      try {
-        result = await mirrorHostHistory(ztools.clipboard, store, {
-          deviceId: ztools.getNativeId(),
-          pageSize: 100,
-          reconcilePersistedImage: (cursor) => reconcilePersistedMirrorImage(
-            store, cursor, ztools.getNativeId(), services.dataPaths.blobRoot,
-          ),
-          shouldPersist: (rawItem, record) =>
-            !isCapturePaused(privacy.pause) &&
-            shouldPersistClipboard(privacyInput(rawItem, record?.item.payload.text), privacy.rules),
-          prepareRecord: async (_rawItem, record) => {
-            return localizeMirroredImage(record, {
-              readFile: readBoundedImageBytes,
-              storeLocalBlob: (bytes, mediaType) => syncRepository.storeLocalBlob(bytes, mediaType),
-            });
-          },
-          onDuplicatePromoted: async (promotedRecord) => {
-            await listOrderStore.promoteAllScope(promotedRecord.item.id);
-          },
-        });
-      } catch (error) {
-        try {
-          broadcastHistoryChanged();
-        } catch {
-          // A refresh failure must not replace the original persistence error.
-        }
-        throw error;
-      }
-      window.dispatchEvent(new CustomEvent("pasteboard-pro:history-mirrored", { detail: result }));
-      await runRetentionIfDue();
-      broadcastHistoryChanged();
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    }, false);
+    return runHistoryMutation(
+      () => executeCoordinatorHistoryMirror({
+        isCurrent,
+        ztools,
+        window,
+        services,
+        runRetentionIfDue,
+        broadcastHistoryChanged,
+        scheduleVaultSync,
+        reportSynchronizationError,
+      }),
+      false,
+    );
   }
 
   const imageRetryScheduler = createImageRetryScheduler({
     run: performHistoryMirror,
     retryEmptyResult: (result) => result.imported === 0,
-    readSummary: () => store.imageRetries.readSummary(),
+    readSummary: () =>
+      store.imageRetries.readActionableSummary !== undefined
+        ? store.imageRetries.readActionableSummary()
+        : store.imageRetries.readSummary(),
     isRetryable: (error) => error instanceof MirroredImagePersistenceError || error instanceof MirrorImageRetryPendingError,
     reportError: reportSynchronizationError,
     schedule: (callback, delay) => {
@@ -367,106 +366,80 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
 
   function install(): void {
     if (ownsClipboardHistoryMirror(role)) {
-      ipcRenderer.on(CLEAR_HISTORY_REQUEST_CHANNEL, (_event, id) => handleClearRequest(id));
+      registerPrimaryIpcListeners({
+        ipcRenderer,
+        services,
+        ...(primaryConfigCache === undefined ? {} : { primaryConfigCache }),
+        hideMainWindow: (restorePreviousWindow) => ztools.hideMainWindow(restorePreviousWindow),
+        activeDisplay,
+        handleClearRequest,
+        repositionShelf,
+        triggerFastHistoryMirror,
+        requestHistoryMirror,
+        configureVaultSyncInterval,
+        reportSynchronizationError,
+      });
       void ensureZToolsAutoStart(ipcRenderer).catch((error: unknown) => {
         console.warn("Paste剪切板自动启动登记失败", error);
       });
-
-      ipcRenderer.on(PANEL_REQUEST_CHANNEL, (_event, value) => {
-        const request = parsedPanelRequest(value);
-        if (request !== undefined) panelWindows.open(activeDisplay(), request);
-      });
-      ipcRenderer.on(SCREEN_PROTECTION_CHANNEL, (_event, enabled) => {
-        if (typeof enabled === "boolean") shelfWindows.setContentProtection(enabled);
-      });
-      ipcRenderer.on(SHELF_EDGE_CHANNEL, (_event, edge) => {
-        if (isShelfDockEdge(edge)) void repositionShelf(edge).catch(reportSynchronizationError);
-      });
-      ipcRenderer.on(EXPAND_SHELF_CHANNEL, (_event, extra) => {
-        if (typeof extra === "number") shelfWindows.setExpandedHeight(extra);
-      });
-      ipcRenderer.on(HISTORY_QUERY_CHANNEL, (_event, id, request) => {
-        if (typeof id !== "string" || id.length > 128 || !isRecord(request)) return;
-        void historySearch.page(request as HistoryRequest).then(
-          (page) => shelfWindows.notifyHistoryResult({ id, page }),
-          (error) => shelfWindows.notifyHistoryResult({
-            id,
-            error: error instanceof Error ? error.message : "历史查询失败",
-          }),
-        );
-      });
-      ipcRenderer.on(HISTORY_CHANGED_CHANNEL, (_event, detail) => {
-        const changes = Array.isArray(detail) && detail.every((id) => typeof id === "string")
-          ? detail
-          : undefined;
-        historySearch.invalidate(changes);
-        thumbnailService.invalidateRecordIndex();
-        shelfWindows.notifyHistoryChanged(changes);
-        panelWindows.notifyHistoryChanged();
-      });
-      ipcRenderer.on(WINDOW_PREFERENCES_CHANGED_CHANNEL, () => {
-        shelfWindows.notifyWindowPreferencesChanged();
-      });
-      ipcRenderer.on(REQUEST_HISTORY_MIRROR_CHANNEL, (_event, ...args) => {
-        if (args.length > 1) return;
-        if (args[0] === undefined) triggerFastHistoryMirror();
-        else if (args[0] === "image-retry") requestHistoryMirror();
-      });
-      ipcRenderer.on(SYNC_SETTINGS_CHANGED_CHANNEL, (_event, settings) => {
-        if (isRecord(settings)) configureVaultSyncInterval(settings as unknown as SyncSettings);
-      });
-      void syncStore.getSettings().then((settings) => {
-        configureVaultSyncInterval(settings);
-        if (settings.enabled) {
-          const lastSyncedTime = settings.status.lastSyncedAt
-            ? new Date(settings.status.lastSyncedAt).getTime()
-            : 0;
-          const intervalMs = (settings.intervalMinutes ?? DEFAULT_SYNC_INTERVAL_MINUTES) * 60 * 1_000;
-          if (Date.now() - lastSyncedTime >= intervalMs) {
-            void scheduleVaultSync().catch(reportSynchronizationError);
-          }
-        }
-      }).catch(reportSynchronizationError);
-      ipcRenderer.on(PASTE_STACK_CHANGED_CHANNEL, (_event, value) => {
-        void pasteStackRuntime?.replace(normalizePasteStackState(value), false)
-          .catch(reportSynchronizationError);
+      initializeStartupVaultSync({
+        syncStore,
+        configureVaultSyncInterval,
+        scheduleVaultSync,
+        reportSynchronizationError,
       });
       void pasteStackRuntime?.initialize().catch(reportSynchronizationError);
 
       ztools.onPluginEnter((parameter) => {
-        ztools.hideMainWindow(false);
+        startupPrewarmCancelled = true;
         pasteStackRuntime?.retryGlobalHook();
         window.dispatchEvent(new CustomEvent("pasteboard-pro:host-enter", { detail: parameter }));
-        requestHistoryMirror();
+        const cached = pendingShelfActivations === 0 ? primaryConfigCache?.peek() : undefined;
+        if (cached !== undefined) {
+          try {
+            completeShelfToggle(cached.privacy, cached.windowPreferences);
+          } catch (error) {
+            reportSynchronizationError(error);
+          }
+          return;
+        }
+        pendingShelfActivations += 1;
         shelfActivation = shelfActivation.then(async () => {
-          const [settings, windowPreferences] = await Promise.all([
-            privacyStore.get(),
-            windowPreferencesStore.get(),
-          ]);
-          shelfWindows.toggle(activeDisplay(), {
-            edge: windowPreferences.dockEdge,
-            uiVersion: windowPreferences.uiVersion,
-            contentProtection: settings.screenShareProtection,
-          });
-          ztools.outPlugin();
-        }).catch(reportSynchronizationError);
+          const { privacy, windowPreferences } = await readPrimaryConfig();
+          completeShelfToggle(privacy, windowPreferences);
+        }).catch(reportSynchronizationError).finally(() => {
+          pendingShelfActivations = Math.max(0, pendingShelfActivations - 1);
+        });
       });
 
-      ztools.clipboard.onChange(scheduleHistoryMirror);
-      requestHistoryMirror();
+      ztools.clipboard.onChange(() => {
+        cancelStartupMirror();
+        void scheduleHistoryMirror();
+      });
+      if (primaryConfigCache !== undefined) {
+        void primaryConfigCache.warm().then(({ privacy, windowPreferences }) => {
+          if (startupPrewarmCancelled) return;
+          void historySearch.warm?.().catch(() => undefined);
+          if (!(shelfWindows.isLocallyVisible?.() ?? shelfWindows.isOpen?.())) {
+            shelfWindows.prewarm?.(activeDisplay(), {
+              edge: windowPreferences.dockEdge,
+              uiVersion: windowPreferences.uiVersion,
+              contentProtection: privacy.screenShareProtection,
+            });
+          }
+        }).catch(() => undefined);
+        startupMirrorTimer = globalThis.setTimeout(() => {
+          startupMirrorTimer = undefined;
+          requestHistoryMirror();
+        }, 1_200);
+        (startupMirrorTimer as unknown as { unref?: () => void }).unref?.();
+      } else {
+        requestHistoryMirror();
+      }
 
       ztools.setSubInput?.((details) => {
         window.dispatchEvent(new CustomEvent("pasteboard-pro:host-search", { detail: details }));
       }, "搜索剪贴板历史");
-    } else if (isShelfWindow) {
-      ztools.clipboard.onChange(() => {
-        thumbnailService.invalidateRecordIndex();
-        if (shelfRefreshTimer !== undefined) window.clearTimeout(shelfRefreshTimer);
-        shelfRefreshTimer = window.setTimeout(() => {
-          shelfRefreshTimer = undefined;
-          window.dispatchEvent(new CustomEvent("pasteboard-pro:history-changed"));
-        }, 250);
-      });
     }
 
     if (services.isPrimaryWindow) {
@@ -482,6 +455,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     requestShelfEdge,
     broadcastHistoryChanged,
     broadcastWindowPreferencesChanged,
+    broadcastPinboardsChanged,
     broadcastSyncSettingsChanged,
     reportSynchronizationError,
     triggerFastHistoryMirror,

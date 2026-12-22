@@ -8,7 +8,12 @@ import {
   observeThumbnailVisibility,
 } from "../thumbnail-loader";
 import { containContextMenuKeydown } from "../context-menu-keyboard";
-import { writeSourceDragData } from "../drag-content";
+import {
+  isPreviewPossiblyTruncated,
+  populateDragDataTransfer,
+  prefetchFullDragItem,
+  writeSourceDragData,
+} from "../drag-content";
 import { hasPrimaryShortcutModifier, resolveShortcutPlatform } from "../platform-shortcuts";
 import "../styles/popover-theme.css";
 import { placePopover, type PopupPlacement } from "./popup-position";
@@ -46,7 +51,9 @@ const thumbnailUrl = ref<string>();
 const imageDimensions = ref<string>();
 const imageWidth = ref<number>();
 const imageHeight = ref<number>();
-const thumbnailRequested = ref(false);
+let thumbnailRequested = false;
+let thumbnailGeneration = 0;
+let hasPreloadOriginalDimensions = false;
 const platformCapabilities = window.pasteboardPro?.getPlatformCapabilities();
 const shortcutPlatform = resolveShortcutPlatform(platformCapabilities?.platform);
 const cardDragTitle = computed(() => {
@@ -74,6 +81,10 @@ const reorderTransformStyle = computed<Record<string, string> | undefined>(() =>
     : `translateX(calc(${distance}))`;
   return { "--pb-reorder-transform": transform };
 });
+function onShelfHidden(): void {
+  closeContextMenu(false);
+}
+
 function closeContextMenu(restoreFocus = false): void {
   if (!contextMenuOpen.value) return;
   contextMenuOpen.value = false;
@@ -81,6 +92,7 @@ function closeContextMenu(restoreFocus = false): void {
   window.removeEventListener("keydown", closeContextMenuOnEscape, true);
   window.removeEventListener("resize", updateContextMenuPlacement);
   window.removeEventListener("scroll", updateContextMenuPlacement, true);
+  window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
   if (restoreFocus) card.value?.focus({ preventScroll: true });
 }
 
@@ -108,6 +120,7 @@ async function openContextMenu(event: MouseEvent): Promise<void> {
   window.addEventListener("keydown", closeContextMenuOnEscape, true);
   window.addEventListener("resize", updateContextMenuPlacement);
   window.addEventListener("scroll", updateContextMenuPlacement, true);
+  window.addEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
   await nextTick();
   updateContextMenuPlacement();
   contextMenuPanel.value?.querySelector<HTMLElement>("[role='menuitem']")
@@ -151,6 +164,11 @@ function handleContextMenuKeydown(event: KeyboardEvent): void {
   containContextMenuKeydown(event, closeContextMenu);
 }
 
+function prefetchDragContent(): void {
+  if (!isPreviewPossiblyTruncated(props.item)) return;
+  void prefetchFullDragItem(props.item);
+}
+
 function beginCardDrag(event: DragEvent): void {
   const target = event.target instanceof Element ? event.target : undefined;
   const isReorderHandle = target !== undefined &&
@@ -168,7 +186,11 @@ function beginCardDrag(event: DragEvent): void {
     beginNativeFileDrag(event);
     return;
   }
-  writeSourceDragData(props.item, event.dataTransfer);
+  if (!populateDragDataTransfer(props.item, event.dataTransfer)) {
+    event.preventDefault();
+    event.stopPropagation();
+    prefetchDragContent();
+  }
 }
 
 function handleCardPointerDown(event: PointerEvent): void {
@@ -183,6 +205,7 @@ function handleCardPointerDown(event: PointerEvent): void {
     return;
   }
   prepareNativeFileDrag();
+  prefetchDragContent();
 }
 
 function prepareNativeFileDrag(): void {
@@ -224,41 +247,82 @@ function updateImageDimensions(w: number, h: number): void {
   }
 }
 
+/**
+ * Apply thumbnail data only to the image revision that requested it.
+ * @example await loadThumbnail();
+ */
 async function loadThumbnail(): Promise<void> {
-  if (props.item.kind !== "image") return;
-  thumbnailRequested.value = true;
-  const thumbnailData = await loadItemThumbnail(
-    props.item.id,
-    props.item.payload.revision,
-  );
-  thumbnailUrl.value = thumbnailData?.url;
-  if (thumbnailData?.originalWidth && thumbnailData?.originalHeight) {
-    updateImageDimensions(thumbnailData.originalWidth, thumbnailData.originalHeight);
+  const { kind, id, payload: { revision } } = props.item;
+
+  if (kind !== "image") {
+    return;
   }
+
+  thumbnailRequested = true;
+  const generation = thumbnailGeneration;
+  const thumbnail = await loadItemThumbnail(id, revision);
+
+  if (generation !== thumbnailGeneration || id !== props.item.id || revision !== props.item.payload.revision) {
+    return;
+  }
+
+  thumbnailUrl.value = thumbnail?.url;
+  const { originalWidth = 0, originalHeight = 0 } = thumbnail ?? {};
+
+  hasPreloadOriginalDimensions = Number.isFinite(originalWidth) && originalWidth > 0 &&
+    Number.isFinite(originalHeight) && originalHeight > 0;
+  if (hasPreloadOriginalDimensions) {
+    updateImageDimensions(originalWidth, originalHeight);
+  }
+
   prepareNativeFileDrag();
 }
 
-onMounted(() => {
-  if (props.item.kind !== "image" || card.value === undefined) return;
+/**
+ * Observe the current card until its first visible image request.
+ * @example observeThumbnail();
+ */
+function observeThumbnail(): void {
+  if (props.item.kind !== "image" || card.value === undefined) {
+    return;
+  }
+
   stopObservingThumbnail = observeThumbnailVisibility(card.value, () => {
     void loadThumbnail();
   });
-});
+}
+
+onMounted(observeThumbnail);
 
 watch(
-  () => props.item.payload.revision,
+  [() => props.item.id, () => props.item.payload.revision, () => props.item.kind],
   () => {
+    thumbnailGeneration += 1;
+    hasPreloadOriginalDimensions = false;
     thumbnailUrl.value = undefined;
     imageDimensions.value = undefined;
     imageWidth.value = undefined;
     imageHeight.value = undefined;
-    if (thumbnailRequested.value) void loadThumbnail();
+    if (thumbnailRequested) {
+      void loadThumbnail();
+    } else {
+      stopObservingThumbnail?.();
+      observeThumbnail();
+    }
   },
 );
 
-function handleImageLoad(event: Event) {
+/**
+ * Use decoded thumbnail size only when preload lacked original dimensions.
+ * @example handleImageLoad(event);
+ */
+function handleImageLoad(event: Event): void {
   const target = event.currentTarget as HTMLImageElement | null;
-  if (!target || !target.naturalWidth || !target.naturalHeight) return;
+
+  if (hasPreloadOriginalDimensions || !target || target.getAttribute("src") !== thumbnailUrl.value) {
+    return;
+  }
+
   updateImageDimensions(target.naturalWidth, target.naturalHeight);
 }
 
@@ -276,6 +340,7 @@ const isFitWidth = computed<boolean>(() => {
 });
 
 onBeforeUnmount(() => {
+  thumbnailGeneration += 1;
   stopObservingThumbnail?.();
   closeContextMenu();
 });
@@ -299,6 +364,8 @@ onBeforeUnmount(() => {
     @dblclick="emit('paste', item.id)"
     @contextmenu.prevent.stop="openContextMenu"
     @pointerdown="handleCardPointerDown"
+    @mouseenter="prefetchDragContent"
+    @focus="prefetchDragContent"
     @dragstart="beginCardDrag"
   >
     <ModernCardMeta

@@ -26,7 +26,8 @@ export function createApplicationKeyboardHandler(
     if (event.key === "Escape" && (context.shelfDrag.active || context.pointerReorderActive.value)) return;
     if (event.key === "Escape" && (isShelfMode || panelMode !== undefined)) {
       event.preventDefault();
-      window.close();
+      if (isShelfMode) void context.dismissShelf({ restorePreviousWindow: true });
+      else window.close();
       return;
     }
     if (!isShelfMode) return;
@@ -55,13 +56,31 @@ export function createApplicationKeyboardHandler(
     if (isTextControl && !resumeListControl) {
       return;
     }
+    const keyboardTarget = event.target instanceof Element ? event.target : undefined;
+    const listCardTarget = keyboardTarget?.closest<HTMLElement>("[data-pb-item-id]");
+    const keyboardRoute = shelfKeyboardRoute(event.key, {
+      nativeControl: keyboardTarget !== undefined && keyboardTarget.closest(
+        "button, a[href], summary, [role='button'], [role='menuitem']",
+      ) !== null,
+      listCard: listCardTarget !== undefined && listCardTarget !== null,
+    });
+    if (keyboardRoute === "native-control") return;
+    const generation = context.interaction.sessionGeneration;
+    const pasteKey = event.key === "Enter" || (hasAnyCommandModifier(event) && /^[1-9]$/u.test(event.key));
+    const pendingHistory = pasteKey ? context.interaction.pendingHistory : undefined;
+    if (pasteKey && !context.interaction.historyFresh) {
+      event.preventDefault();
+      if (!pendingHistory || !await pendingHistory.ready || generation !== context.interaction.sessionGeneration) return;
+    }
     if (resumeListControl) {
       if (queryPending.value) {
         event.preventDefault();
         const requestedQuery = query.value;
         const requestedBoard = activePinboardId.value;
         await history.flushSearch();
+        if (generation !== context.interaction.sessionGeneration) return;
         await history.whenSearchIdle()?.catch(reportHistoryError);
+        if (generation !== context.interaction.sessionGeneration) return;
         if (requestedQuery !== query.value || requestedBoard !== activePinboardId.value) return;
       }
       searchInput.blur();
@@ -102,19 +121,9 @@ export function createApplicationKeyboardHandler(
       return;
     }
     const previousSelection = state.selection.selected.join("\0");
-    const keyboardTarget = event.target instanceof Element ? event.target : undefined;
-    const listCardTarget = keyboardTarget?.closest<HTMLElement>("[data-pb-item-id]");
-    const keyboardRoute = shelfKeyboardRoute(event.key, {
-      nativeControl:
-        keyboardTarget !== undefined &&
-        keyboardTarget.closest(
-          "button, a[href], summary, [role='button'], [role='menuitem']",
-        ) !== null,
-      listCard: listCardTarget !== undefined && listCardTarget !== null,
-    });
-    if (keyboardRoute === "native-control") return;
     if (
       keyboardRoute === "list-card" &&
+      !pendingHistory &&
       !hasAnyCommandModifier(event) &&
       listCardTarget !== undefined &&
       listCardTarget !== null
@@ -143,7 +152,14 @@ export function createApplicationKeyboardHandler(
       event.preventDefault();
       const currentQuery = query.value;
       const currentBoard = activePinboardId.value;
-      try { await history.loadMoreForNavigation(); } catch (error) { reportHistoryError(error); return; }
+      const session = context.captureSession();
+      try {
+        await history.loadMoreForNavigation();
+      } catch (error) {
+        if (session.isCurrent()) reportHistoryError(error);
+        return;
+      }
+      if (!session.isCurrent()) return;
       if (query.value !== currentQuery || activePinboardId.value !== currentBoard) return;
     }
     const effect = state.handleKeyboard(

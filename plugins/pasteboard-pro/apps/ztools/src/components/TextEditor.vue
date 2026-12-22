@@ -13,16 +13,27 @@ const emit = defineEmits<{
   save: [value: { title: string; text: string }];
 }>();
 const form = reactive({ title: props.title, text: props.text });
+
+function isSubmitDisabled(): boolean {
+  if (props.saving) return true;
+  if (props.mode === "rename") return form.title.trim().length === 0;
+  return form.text.trim().length === 0;
+}
+
+function submit(): void {
+  if (isSubmitDisabled()) return;
+  emit("save", { title: form.title, text: form.text });
+}
 </script>
 
 <template>
   <div class="editor-backdrop" :class="{ 'editor-backdrop--standalone': standalone }" @click.self="emit('close')">
     <section class="editor glass-surface" aria-labelledby="editor-title">
       <header><div><p>Paste剪切板编辑器</p><h2 id="editor-title">{{ mode === 'create' ? '新建文本' : mode === 'rename' ? '重命名' : '编辑文本' }}</h2></div><button type="button" aria-label="关闭编辑器" @click="emit('close')">×</button></header>
-      <form @submit.prevent="emit('save', { title: form.title, text: form.text })">
+      <form @submit.prevent="submit">
         <label><span>标题</span><input v-model="form.title" maxlength="160" autofocus /></label>
         <label v-if="mode !== 'rename'"><span>正文</span><textarea v-model="form.text" rows="10" required /></label>
-        <footer><button type="button" class="quiet" @click="emit('close')">取消</button><button type="submit" class="primary" :disabled="saving || (mode !== 'rename' && form.text.trim().length === 0)">{{ saving ? '正在保存…' : '保存' }}</button></footer>
+        <footer><button type="button" class="quiet" @click="emit('close')">取消</button><button type="submit" class="primary" :disabled="isSubmitDisabled()">{{ saving ? '正在保存…' : '保存' }}</button></footer>
       </form>
     </section>
   </div>

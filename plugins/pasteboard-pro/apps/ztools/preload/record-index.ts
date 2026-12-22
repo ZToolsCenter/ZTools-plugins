@@ -25,6 +25,10 @@ export function markRecordChanged(database: object, documentId: string): void {
   index(database).changes.add(documentId);
 }
 
+export function consumeRecordChange(database: object, documentId: string): boolean {
+  return index(database).changes.delete(documentId);
+}
+
 export function takeRecordChanges(database: object): string[] {
   const value = index(database);
   const changes = [...value.changes];

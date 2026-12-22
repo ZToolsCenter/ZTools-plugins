@@ -16,6 +16,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  deleteManagedSyncBlobFile,
   writeVerifiedSyncBlobFile,
 } from "../preload/sync-blob-files";
 
@@ -212,6 +213,36 @@ describe("verified sync blob files", () => {
       expect((await readFile(filePath)).equals(Buffer.from(bytes))).toBe(true);
       expect(digest(await readFile(filePath))).toBe(digest(bytes));
       expect(await readdir(path.dirname(filePath))).toEqual([path.basename(filePath)]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["image/gif", "gif"],
+    ["image/heic", "heic"],
+    ["image/heif", "heif"],
+    ["image/tiff", "tiff"],
+    ["image/bmp", "bmp"],
+    ["IMAGE/GIF; charset=binary", "gif"],
+    ["image/webp", "webp"],
+    ["image/jpeg", "jpg"],
+    ["image/png", "png"],
+    ["application/octet-stream", "bin"],
+  ])("persists %s with .%s extension and supports managed deletion", async (mediaType, expectedExt) => {
+    const root = await tempRoot();
+    const bytes = new Uint8Array([0x47, 0x49, 0x46, expectedExt.charCodeAt(0)]);
+    try {
+      const written = await writeVerifiedSyncBlobFile(root, bytes, mediaType);
+      expect(written.filePath.endsWith(`.${expectedExt}`)).toBe(true);
+      expect(await readFile(written.filePath)).toEqual(Buffer.from(bytes));
+
+      await deleteManagedSyncBlobFile(
+        { blobId: `blob-${written.digest}`, filePath: written.filePath },
+        [root],
+        async () => false,
+      );
+      await expect(stat(written.filePath)).rejects.toThrow();
     } finally {
       await rm(root, { recursive: true, force: true });
     }

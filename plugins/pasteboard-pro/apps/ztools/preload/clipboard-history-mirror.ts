@@ -16,7 +16,11 @@ import {
   type MirroredImagePersistenceErrorCode,
 } from "./mirrored-image";
 
-import { hasHistoryClearIdentity } from "./history-clear-identity";
+import {
+  itemMatchesIncomingContent,
+  recordMatchesIncomingContent,
+} from "./clipboard-record-identity";
+import { hasHistoryClearIdentity, historyClearIdentity } from "./history-clear-identity";
 import { MirrorImageRetryCapacityError } from "./mirror-image-retry-journal";
 
 export const MAX_MIRROR_IMAGE_FAILURES_PER_RUN = 16;
@@ -56,11 +60,33 @@ function safeImageFailure(error: unknown): MirroredImagePersistenceError | undef
   return new MirroredImagePersistenceError(error.code);
 }
 
+type MirrorStoreWithIdentity = CanonicalClipboardStore & Readonly<{
+  findRecordByItemId?: (
+    itemId: string,
+    options?: Readonly<{ knownFingerprint?: string; allowFullScan?: boolean }>,
+  ) => Promise<CanonicalClipboardRecord | undefined>;
+  hasStoredDocumentForItemId?: (itemId: string) => Promise<boolean>;
+  putIfAbsent?: (record: CanonicalClipboardRecord) => Promise<boolean>;
+  updateRecordByItemId?: (
+    itemId: string,
+    transform: (current: CanonicalClipboardRecord) => CanonicalClipboardRecord | undefined,
+  ) => Promise<CanonicalClipboardRecord | undefined>;
+}>;
+
+type RetryJournalWithUnavailableOptions = NonNullable<CanonicalClipboardStore["imageRetries"]> & Readonly<{
+  markMissingFailedAsUnavailable?: (
+    seenIdentities: ReadonlySet<string>,
+    afterCursor?: HostCursor,
+    options?: Readonly<{ verifiedUnpersistedPendingIdentities?: ReadonlySet<string> }>,
+  ) => Promise<number>;
+}>;
+
 export async function mirrorHostHistory(
   host: HostClipboardApi,
   store: CanonicalClipboardStore,
   options: MirrorHostHistoryOptions,
 ): Promise<MirrorHostHistoryResult> {
+  const storeWithIdentity = store as MirrorStoreWithIdentity;
   const pageSize = positiveInteger(options.pageSize, 100);
   const maxPages = positiveInteger(options.maxPages, 1_000);
   const savedCursor = await store.getCursor();
@@ -77,15 +103,42 @@ export async function mirrorHostHistory(
   let oldestAttemptedImage: HostCursor | undefined;
   let deferredImages = 0;
   let refusedImages = 0;
+  const seenHostIdentities = new Set<string>();
+  const verifiedUnpersistedPendingIdentities = new Set<string>();
+  const verifiedReconciledIdentities = new Set<string>();
+  const unhealthyReconciledIdentities = new Set<string>();
+  let completedFullWindowScan = false;
+
+  const verifyPersistedImage = async (cursor: HostCursor): Promise<boolean> => {
+    const verified = await options.reconcilePersistedImage!(Object.freeze({ ...cursor }));
+    if (typeof verified !== "boolean") {
+      throw new TypeError("Image retry reconciliation returned an invalid result");
+    }
+    return verified;
+  };
 
   // A confirmed canonical put may outlive an unconfirmed journal completion,
   // including when the corresponding host row disappeared before restart.
   if (store.imageRetries && options.reconcilePersistedImage) {
     for (const candidate of await store.imageRetries.listReconciliationCandidates()) {
       const owned = { ...candidate };
-      const verified = await options.reconcilePersistedImage(Object.freeze({ ...owned }));
-      if (verified === true) await store.imageRetries.complete(owned);
-      else if (verified !== false) throw new TypeError("Image retry reconciliation returned an invalid result");
+      const identity = historyClearIdentity(owned);
+      const verified = await verifyPersistedImage(owned);
+      if (verified) {
+        await store.imageRetries.complete(owned);
+        verifiedReconciledIdentities.add(identity);
+      } else {
+        unhealthyReconciledIdentities.add(identity);
+        const hasLocalDocument =
+          storeWithIdentity.hasStoredDocumentForItemId !== undefined
+            ? await storeWithIdentity.hasStoredDocumentForItemId("ztools:" + owned.id)
+            : storeWithIdentity.findRecordByItemId !== undefined
+              ? (await storeWithIdentity.findRecordByItemId("ztools:" + owned.id)) !== undefined
+              : true;
+        if (!hasLocalDocument) {
+          verifiedUnpersistedPendingIdentities.add(identity);
+        }
+      }
     }
   }
 
@@ -109,6 +162,7 @@ export async function mirrorHostHistory(
         skipped += 1;
         continue;
       }
+      seenHostIdentities.add(historyClearIdentity(cursor));
 
       const newerThanSaved = savedCursor === undefined || compareCursor(cursor, savedCursor) > 0;
       if (newerThanSaved) newerItemsInPage += 1;
@@ -139,36 +193,117 @@ export async function mirrorHostHistory(
         continue;
       }
 
+      let repairExistingImageId: string | undefined;
       if (record !== null) {
-        const existingRecord = store.findRecordByFingerprint !== undefined
-          ? await store.findRecordByFingerprint(record.item.contentFingerprint)
-          : undefined;
-        const existing = existingRecord?.item ?? await store.findByFingerprint(record.item.contentFingerprint);
-        if (existing !== undefined) {
-          if (record.item.kind === "image") await store.imageRetries?.complete(cursor);
-          const duplicateTimestamp = Date.parse(record.item.copiedAt);
-          if (
-            existingRecord !== undefined &&
-            Number.isFinite(duplicateTimestamp) &&
-            options.onDuplicatePromoted !== undefined
-          ) {
-            const promotedRecord: CanonicalClipboardRecord = {
-              ...existingRecord,
-              activityAt: new Date(
-                Math.max(
-                  duplicateTimestamp,
-                  Date.parse(existingRecord.item.copiedAt) || 0,
-                  existingRecord.activityAt === undefined ? 0 : Date.parse(existingRecord.activityAt) || 0,
-                ),
-              ).toISOString(),
-            };
-            if (promotedRecord.activityAt !== existingRecord.activityAt) {
-              await store.put(promotedRecord);
-              await options.onDuplicatePromoted(promotedRecord);
+        // Host capture identity idempotency: if this exact capture entity was
+        // already imported (even if later edited locally), never re-import or
+        // overwrite it on mirror replay — except when an image's persisted blob
+        // failed verification and must be repaired from the still-available source.
+        const existingById =
+          storeWithIdentity.findRecordByItemId !== undefined
+            ? await storeWithIdentity.findRecordByItemId(record.item.id, {
+                knownFingerprint: record.item.contentFingerprint,
+                allowFullScan: false,
+              })
+            : undefined;
+        if (existingById !== undefined) {
+          if (record.item.kind === "image" && existingById.item.kind === "image") {
+            const cursorIdentity = historyClearIdentity(cursor);
+            let persistedHealthy = true;
+            if (options.reconcilePersistedImage !== undefined) {
+              if (verifiedReconciledIdentities.has(cursorIdentity)) {
+                persistedHealthy = true;
+              } else if (unhealthyReconciledIdentities.has(cursorIdentity)) {
+                persistedHealthy = false;
+              } else {
+                persistedHealthy = await verifyPersistedImage(cursor);
+                if (persistedHealthy) verifiedReconciledIdentities.add(cursorIdentity);
+                else unhealthyReconciledIdentities.add(cursorIdentity);
+              }
+            }
+            if (persistedHealthy) {
+              await store.imageRetries?.complete(cursor);
+              skipped += 1;
+              continue;
+            }
+            repairExistingImageId = existingById.item.id;
+          } else {
+            skipped += 1;
+            continue;
+          }
+        }
+
+        if (repairExistingImageId === undefined) {
+          const existingRecord = store.findRecordByFingerprint !== undefined
+            ? await store.findRecordByFingerprint(record.item.contentFingerprint)
+            : undefined;
+          const existing = existingRecord?.item ?? await store.findByFingerprint(record.item.contentFingerprint);
+          const matchesExisting =
+            existingRecord !== undefined
+              ? recordMatchesIncomingContent(existingRecord, record)
+              : existing !== undefined && itemMatchesIncomingContent(existing, record.item);
+          if (matchesExisting) {
+            const duplicateTimestamp = Date.parse(record.item.copiedAt);
+            let dedupConfirmed = true;
+            if (
+              existingRecord !== undefined &&
+              Number.isFinite(duplicateTimestamp) &&
+              options.onDuplicatePromoted !== undefined
+            ) {
+              if (storeWithIdentity.updateRecordByItemId !== undefined) {
+                let matchedLatest = false;
+                let didPromote = false;
+                const updated = await storeWithIdentity.updateRecordByItemId(
+                  existingRecord.item.id,
+                  (latest) => {
+                    matchedLatest = false;
+                    didPromote = false;
+                    if (!recordMatchesIncomingContent(latest, record)) {
+                      return undefined;
+                    }
+                    matchedLatest = true;
+                    const nextActivityAt = new Date(
+                      Math.max(
+                        duplicateTimestamp,
+                        Date.parse(latest.item.copiedAt) || 0,
+                        latest.activityAt === undefined ? 0 : Date.parse(latest.activityAt) || 0,
+                      ),
+                    ).toISOString();
+                    if (nextActivityAt === latest.activityAt) {
+                      return undefined;
+                    }
+                    didPromote = true;
+                    return { ...latest, activityAt: nextActivityAt };
+                  },
+                );
+                if (updated === undefined || !matchedLatest) {
+                  dedupConfirmed = false;
+                } else if (didPromote) {
+                  await options.onDuplicatePromoted(updated);
+                }
+              } else {
+                const promotedRecord: CanonicalClipboardRecord = {
+                  ...existingRecord,
+                  activityAt: new Date(
+                    Math.max(
+                      duplicateTimestamp,
+                      Date.parse(existingRecord.item.copiedAt) || 0,
+                      existingRecord.activityAt === undefined ? 0 : Date.parse(existingRecord.activityAt) || 0,
+                    ),
+                  ).toISOString(),
+                };
+                if (promotedRecord.activityAt !== existingRecord.activityAt) {
+                  await store.put(promotedRecord);
+                  await options.onDuplicatePromoted(promotedRecord);
+                }
+              }
+            }
+            if (dedupConfirmed) {
+              if (record.item.kind === "image") await store.imageRetries?.complete(cursor);
+              skipped += 1;
+              continue;
             }
           }
-          skipped += 1;
-          continue;
         }
       }
 
@@ -222,9 +357,49 @@ export async function mirrorHostHistory(
         );
         continue;
       }
-      await store.put(preparedRecord);
+      let committedRecord = preparedRecord;
+      if (repairExistingImageId !== undefined) {
+        if (storeWithIdentity.updateRecordByItemId !== undefined) {
+          const repaired = await storeWithIdentity.updateRecordByItemId(
+            repairExistingImageId,
+            (latest) => ({
+              item: {
+                ...latest.item,
+                payload: preparedRecord.item.payload,
+              },
+              origin: preparedRecord.origin,
+              ...(latest.activityAt === undefined ? {} : { activityAt: latest.activityAt }),
+            }),
+          );
+          if (repaired !== undefined) {
+            committedRecord = repaired;
+          } else if (storeWithIdentity.putIfAbsent !== undefined) {
+            const inserted = await storeWithIdentity.putIfAbsent(preparedRecord);
+            if (!inserted) {
+              if (isImage) deferredImages += 1;
+              skipped += 1;
+              continue;
+            }
+          } else {
+            await store.put(preparedRecord);
+          }
+        } else {
+          await store.put(preparedRecord);
+        }
+      } else {
+        const inserted =
+          storeWithIdentity.putIfAbsent !== undefined
+            ? await storeWithIdentity.putIfAbsent(preparedRecord)
+            : (await store.put(preparedRecord), true);
+        if (!inserted) {
+          if (isImage) deferredImages += 1;
+          skipped += 1;
+          continue;
+        }
+      }
       if (isImage) await store.imageRetries?.complete(cursor);
       imported += 1;
+      await options.onRecordImported?.(committedRecord);
     }
 
     if (
@@ -232,12 +407,27 @@ export async function mirrorHostHistory(
       loaded >= Math.max(0, result.total) ||
       (savedCursor !== undefined && newerItemsInPage === 0)
     ) {
+      completedFullWindowScan = true;
       break;
     }
 
     if (page === maxPages) {
       throw new RangeError("Clipboard history exceeded the configured page limit");
     }
+  }
+
+  const retriesWithUnavailable = store.imageRetries as
+    | RetryJournalWithUnavailableOptions
+    | undefined;
+  if (
+    completedFullWindowScan &&
+    retriesWithUnavailable?.markMissingFailedAsUnavailable !== undefined
+  ) {
+    await retriesWithUnavailable.markMissingFailedAsUnavailable(
+      seenHostIdentities,
+      savedCursor,
+      { verifiedUnpersistedPendingIdentities },
+    );
   }
 
   // This checkpoint rotates retries; it never acknowledges image durability or
@@ -255,7 +445,11 @@ export async function mirrorHostHistory(
 
   if (refusedImages > 0) throw new MirrorImageRetryCapacityError();
   if (firstImageFailure !== undefined) throw firstImageFailure;
-  if (deferredImages > 0 || (await store.imageRetries?.readSummary())?.total) {
+  const remainingActionable =
+    store.imageRetries?.readActionableSummary !== undefined
+      ? (await store.imageRetries.readActionableSummary()).total
+      : (await store.imageRetries?.readSummary())?.total ?? 0;
+  if (deferredImages > 0 || remainingActionable > 0) {
     throw new MirrorImageRetryPendingError();
   }
 

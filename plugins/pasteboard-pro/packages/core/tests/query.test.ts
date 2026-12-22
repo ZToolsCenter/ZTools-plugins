@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  formatTimestampRangeDateFilter,
+  localDayTimestampRange,
   parsePasteQuery,
   searchPasteItems,
   type PasteItem,
@@ -70,6 +72,28 @@ describe("parsePasteQuery", () => {
     expect(parsePasteQuery('"https://example.com/a b"')).toEqual({
       text: ["https://example.com/a b"],
       types: [],
+      apps: [],
+      devices: [],
+      dates: [],
+      pinboards: [],
+    });
+  });
+
+  it("treats Object.prototype property names before colons as ordinary text tokens", () => {
+    expect(
+      parsePasteQuery(
+        'constructor:test __proto__:test toString:foo valueOf:bar hasOwnProperty:baz CONSTRUCTOR:"Quoted Class" type:text',
+      ),
+    ).toEqual({
+      text: [
+        "constructor:test",
+        "__proto__:test",
+        "tostring:foo",
+        "valueof:bar",
+        "hasownproperty:baz",
+        "constructor:quoted class",
+      ],
+      types: ["text"],
       apps: [],
       devices: [],
       dates: [],
@@ -296,5 +320,152 @@ describe("searchPasteItems", () => {
     expect(
       searchPasteItems(items, '"https://example.com/a b"').map(({ id }) => id),
     ).toEqual(["matching"]);
+  });
+
+  it("supports createdFromMs/createdToMs and timezone-aware date filters for UTC+8 00:00-07:59", () => {
+    // 2026-07-16 01:00:00+08:00 === 2026-07-15T17:00:00.000Z (still 2026-07-15 in UTC)
+    const utcPlus8EarlyMorning = "2026-07-15T17:00:00.000Z";
+    const items = [
+      makeItem("two-days-ago-late", { copiedAt: "2026-07-14T15:59:59.999Z" }), // 2026-07-14 23:59:59.999+08
+      makeItem("yesterday-start", { copiedAt: "2026-07-14T16:00:00.000Z" }),   // 2026-07-15 00:00:00.000+08
+      makeItem("yesterday-noon", { copiedAt: "2026-07-15T04:00:00.000Z" }),    // 2026-07-15 12:00:00.000+08
+      makeItem("yesterday-end", { copiedAt: "2026-07-15T15:59:59.999Z" }),     // 2026-07-15 23:59:59.999+08
+      makeItem("today-start", { copiedAt: "2026-07-15T16:00:00.000Z" }),       // 2026-07-16 00:00:00.000+08
+      makeItem("today-0130", { copiedAt: "2026-07-15T17:30:00.000Z" }),        // 2026-07-16 01:30:00.000+08
+      makeItem("today-end", { copiedAt: "2026-07-16T15:59:59.999Z" }),         // 2026-07-16 23:59:59.999+08
+      makeItem("tomorrow-start", { copiedAt: "2026-07-16T16:00:00.000Z" }),    // 2026-07-17 00:00:00.000+08
+    ];
+
+    const todayFromMs = Date.parse("2026-07-15T16:00:00.000Z");
+    const todayToMs = Date.parse("2026-07-16T15:59:59.999Z");
+    const yesterdayFromMs = Date.parse("2026-07-14T16:00:00.000Z");
+    const yesterdayToMs = Date.parse("2026-07-15T15:59:59.999Z");
+
+    // Structured createdFromMs / createdToMs bounds
+    expect(
+      searchPasteItems(items, "", {
+        createdFromMs: todayFromMs,
+        createdToMs: todayToMs,
+      }).map(({ id }) => id),
+    ).toEqual(["today-end", "today-0130", "today-start"]);
+
+    expect(
+      searchPasteItems(items, "", {
+        createdFromMs: yesterdayFromMs,
+        createdToMs: yesterdayToMs,
+      }).map(({ id }) => id),
+    ).toEqual(["yesterday-end", "yesterday-noon", "yesterday-start"]);
+
+    // One-sided and inverted bounds
+    expect(
+      searchPasteItems(items, "", { createdFromMs: Date.parse("2026-07-16T15:59:59.999Z") }).map(({ id }) => id),
+    ).toEqual(["tomorrow-start", "today-end"]);
+    expect(
+      searchPasteItems(items, "", { createdToMs: Date.parse("2026-07-14T16:00:00.000Z") }).map(({ id }) => id),
+    ).toEqual(["yesterday-start", "two-days-ago-late"]);
+    expect(
+      searchPasteItems(items, "", { createdFromMs: todayToMs + 1, createdToMs: todayFromMs }),
+    ).toEqual([]);
+    expect(
+      searchPasteItems(items, "", { createdFromMs: Number.NaN }),
+    ).toEqual([]);
+
+    // Explicit epoch-ms date: range query syntax
+    const todayRangeClause = `date:${formatTimestampRangeDateFilter({
+      createdFromMs: todayFromMs,
+      createdToMs: todayToMs,
+    })}`;
+    expect(searchPasteItems(items, todayRangeClause).map(({ id }) => id)).toEqual([
+      "today-end",
+      "today-0130",
+      "today-start",
+    ]);
+    expect(
+      searchPasteItems(items, `date:${yesterdayFromMs}..${yesterdayToMs}`).map(({ id }) => id),
+    ).toEqual(["yesterday-end", "yesterday-noon", "yesterday-start"]);
+    expect(
+      searchPasteItems(items, `date:${todayToMs + 1}..${todayFromMs}`),
+    ).toEqual([]);
+    expect(searchPasteItems(items, "date:..")).toEqual([]);
+
+    // timezoneOffsetMinutes: +480 (UTC+8) makes date:today / date:yesterday / date:YYYY-MM-DD match local day
+    expect(
+      searchPasteItems(items, "date:today", {
+        now: utcPlus8EarlyMorning,
+        timezoneOffsetMinutes: 480,
+      }).map(({ id }) => id),
+    ).toEqual(["today-end", "today-0130", "today-start"]);
+
+    expect(
+      searchPasteItems(items, "date:yesterday", {
+        now: utcPlus8EarlyMorning,
+        timezoneOffsetMinutes: 480,
+      }).map(({ id }) => id),
+    ).toEqual(["yesterday-end", "yesterday-noon", "yesterday-start"]);
+
+    expect(
+      searchPasteItems(items, "date:2026-07-15", {
+        now: utcPlus8EarlyMorning,
+        timezoneOffsetMinutes: 480,
+      }).map(({ id }) => id),
+    ).toEqual(["yesterday-end", "yesterday-noon", "yesterday-start"]);
+
+    // Backwards compatibility: omitting timezoneOffsetMinutes keeps UTC semantics
+    expect(
+      searchPasteItems(items, "date:today", { now: utcPlus8EarlyMorning }).map(({ id }) => id),
+    ).toEqual(["today-0130", "today-start", "yesterday-end", "yesterday-noon"]);
+  });
+
+  it("computes contiguous non-overlapping local calendar day ranges via localDayTimestampRange", () => {
+    const reference = new Date(2026, 6, 16, 1, 15, 0, 0);
+    const today = localDayTimestampRange(reference, 0);
+    const yesterday = localDayTimestampRange(reference, -1);
+
+    expect(yesterday.createdToMs + 1).toBe(today.createdFromMs);
+    expect(reference.getTime()).toBeGreaterThanOrEqual(today.createdFromMs);
+    expect(reference.getTime()).toBeLessThanOrEqual(today.createdToMs);
+
+    const localStartItem = makeItem("local-today-start", {
+      copiedAt: new Date(today.createdFromMs).toISOString(),
+    });
+    const localYesterdayEndItem = makeItem("local-yesterday-end", {
+      copiedAt: new Date(yesterday.createdToMs).toISOString(),
+    });
+    expect(
+      searchPasteItems(
+        [localYesterdayEndItem, localStartItem],
+        `date:${formatTimestampRangeDateFilter(today)}`,
+      ).map(({ id }) => id),
+    ).toEqual(["local-today-start"]);
+    expect(
+      searchPasteItems(
+        [localYesterdayEndItem, localStartItem],
+        `date:${formatTimestampRangeDateFilter(yesterday)}`,
+      ).map(({ id }) => id),
+    ).toEqual(["local-yesterday-end"]);
+
+    expect(() => localDayTimestampRange("not-a-date")).toThrow(RangeError);
+    expect(() => formatTimestampRangeDateFilter({ createdFromMs: 10, createdToMs: 5 })).toThrow(RangeError);
+  });
+
+  it("searches prototype-key colon queries without throwing TypeError", () => {
+    const items = [
+      makeItem("ctor-match", {
+        payload: { revision: "r-ctor", text: "Notes on constructor:test behavior" },
+      }),
+      makeItem("proto-match", {
+        payload: { revision: "r-proto", text: "Edge case __proto__:test value" },
+      }),
+      makeItem("other", {
+        payload: { revision: "r-other", text: "Unrelated snippet" },
+      }),
+    ];
+
+    expect(
+      searchPasteItems(items, "constructor:test").map(({ id }) => id),
+    ).toEqual(["ctor-match"]);
+    expect(
+      searchPasteItems(items, "__proto__:test").map(({ id }) => id),
+    ).toEqual(["proto-match"]);
   });
 });

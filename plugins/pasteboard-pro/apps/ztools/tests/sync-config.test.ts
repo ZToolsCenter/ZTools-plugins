@@ -55,8 +55,10 @@ describe("sync configuration", () => {
       },
     );
 
-    expect(secrets.get("webdav")).toBe("dav-secret");
-    expect(Buffer.from(secrets.get("vault-key")!, "base64")).toHaveLength(32);
+    expect(settings.webdavCredentialAccount).toMatch(/^webdav:v\d+-[0-9a-f]{8}$/u);
+    expect(settings.vaultKeyAccount).toMatch(/^vault-key:v\d+-[0-9a-f]{8}$/u);
+    expect(secrets.get(settings.webdavCredentialAccount)).toBe("dav-secret");
+    expect(Buffer.from(secrets.get(settings.vaultKeyAccount)!, "base64")).toHaveLength(32);
     expect(settings.vaultSaltHex).toBe("07070707070707070707070707070707");
     expect(JSON.stringify(document)).not.toMatch(/dav-secret|sync-secret/);
   });
@@ -188,6 +190,142 @@ describe("sync configuration", () => {
     });
     expect(settings.intervalMinutes).toBe(120);
     expect((await store.getSettings()).intervalMinutes).toBe(120);
+  });
+
+  it("stages new credentials under versioned accounts and deletes old ones only after commit", async () => {
+    const db = stateDatabaseForConfig();
+    const store = new ZToolsSyncStore(db);
+    const secrets = new Map<string, string>();
+    const keychain: KeychainSecretStore = {
+      async save(account, secret) { secrets.set(account, secret); },
+      async load(account) { return secrets.get(account); },
+      async delete(account) { secrets.delete(account); },
+    };
+    const emptyClient: WebDavVaultClient = {
+      async readFile() { return undefined; },
+      async putFileIfAbsent() { return "created"; },
+      async syncEncryptedVault() { throw new Error("not used"); },
+    };
+
+    const first = await saveSyncConfiguration(
+      store,
+      keychain,
+      {
+        enabled: true,
+        baseUrl: "https://dav-a.example.com/PasteboardPro/v1/",
+        username: "alice",
+        webdavPassword: "dav-a-password",
+        syncPassword: "sync-a-password",
+      },
+      { randomBytes: () => new Uint8Array(16).fill(1), clientFactory: () => emptyClient },
+    );
+    const second = await saveSyncConfiguration(
+      store,
+      keychain,
+      {
+        enabled: true,
+        baseUrl: "https://dav-b.example.com/PasteboardPro/v1/",
+        username: "bob",
+        webdavPassword: "dav-b-password",
+        syncPassword: "sync-b-password",
+      },
+      { randomBytes: () => new Uint8Array(16).fill(2), clientFactory: () => emptyClient },
+    );
+
+    expect(second.webdavCredentialAccount).not.toBe(first.webdavCredentialAccount);
+    expect(second.vaultKeyAccount).not.toBe(first.vaultKeyAccount);
+    expect(secrets.get(second.webdavCredentialAccount)).toBe("dav-b-password");
+    expect(Buffer.from(secrets.get(second.vaultKeyAccount)!, "base64")).toHaveLength(32);
+    expect(secrets.has(first.webdavCredentialAccount)).toBe(false);
+    expect(secrets.has(first.vaultKeyAccount)).toBe(false);
+  });
+
+  it("rolls back staged candidate credentials and keeps old Vault intact when Keychain or DB commit fails", async () => {
+    const db = stateDatabaseForConfig();
+    const store = new ZToolsSyncStore(db);
+    const secrets = new Map<string, string>();
+    let failNextVaultKeySave = false;
+    const keychain: KeychainSecretStore = {
+      async save(account, secret) {
+        if (failNextVaultKeySave && account.startsWith("vault-key:")) {
+          failNextVaultKeySave = false;
+          throw new Error("keychain write rejected");
+        }
+        secrets.set(account, secret);
+      },
+      async load(account) { return secrets.get(account); },
+      async delete(account) { secrets.delete(account); },
+    };
+    const emptyClient: WebDavVaultClient = {
+      async readFile() { return undefined; },
+      async putFileIfAbsent() { return "created"; },
+      async syncEncryptedVault() { throw new Error("not used"); },
+    };
+
+    const initial = await saveSyncConfiguration(
+      store,
+      keychain,
+      {
+        enabled: true,
+        baseUrl: "https://dav-old.example.com/PasteboardPro/v1/",
+        username: "alice",
+        webdavPassword: "old-dav-password",
+        syncPassword: "old-sync-password",
+      },
+      { randomBytes: () => new Uint8Array(16).fill(4), clientFactory: () => emptyClient },
+    );
+    const oldKey = secrets.get(initial.vaultKeyAccount);
+
+    // Failure during second Keychain write must clean up staged WebDAV secret.
+    failNextVaultKeySave = true;
+    await expect(
+      saveSyncConfiguration(
+        store,
+        keychain,
+        {
+          enabled: true,
+          baseUrl: "https://dav-new.example.com/PasteboardPro/v1/",
+          username: "bob",
+          webdavPassword: "new-dav-password",
+          syncPassword: "new-sync-password",
+        },
+        { randomBytes: () => new Uint8Array(16).fill(5), clientFactory: () => emptyClient },
+      ),
+    ).rejects.toThrow("keychain write rejected");
+
+    expect([...secrets.keys()].sort()).toEqual(
+      [initial.vaultKeyAccount, initial.webdavCredentialAccount].sort(),
+    );
+    expect(secrets.get(initial.webdavCredentialAccount)).toBe("old-dav-password");
+    expect(secrets.get(initial.vaultKeyAccount)).toBe(oldKey);
+    expect((await store.getSettings()).baseUrl).toBe(initial.baseUrl);
+
+    // Failure during DB commit must clean up BOTH staged secrets and preserve old Vault.
+    const failingDb: ZToolsDocumentDatabase = {
+      get: (id) => db.get(id),
+      async put() { throw new Error("database commit failed"); },
+    };
+    await expect(
+      saveSyncConfiguration(
+        new ZToolsSyncStore(failingDb),
+        keychain,
+        {
+          enabled: true,
+          baseUrl: "https://dav-new.example.com/PasteboardPro/v1/",
+          username: "bob",
+          webdavPassword: "new-dav-password",
+          syncPassword: "new-sync-password",
+        },
+        { randomBytes: () => new Uint8Array(16).fill(6), clientFactory: () => emptyClient },
+      ),
+    ).rejects.toThrow("database commit failed");
+
+    expect([...secrets.keys()].sort()).toEqual(
+      [initial.vaultKeyAccount, initial.webdavCredentialAccount].sort(),
+    );
+    expect(secrets.get(initial.webdavCredentialAccount)).toBe("old-dav-password");
+    expect(secrets.get(initial.vaultKeyAccount)).toBe(oldKey);
+    expect((await store.getSettings()).baseUrl).toBe(initial.baseUrl);
   });
 });
 

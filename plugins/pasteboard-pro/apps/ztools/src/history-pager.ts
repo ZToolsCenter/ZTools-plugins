@@ -1,5 +1,7 @@
 import type { HistoryPage, HistoryRequest } from "../preload/history-page";
 
+const MAX_RESET_RETRIES = 3;
+
 /** Serializes reads; a new query supersedes in-flight pages before they reach Vue. */
 export class HistoryPager {
   private request: HistoryRequest = {};
@@ -45,9 +47,15 @@ export class HistoryPager {
   private run(append = false): Promise<void> {
     this.pending ??= Promise.resolve().then(async () => {
       try {
+        let resetRetries = 0;
+        let retryRevision = this.revision;
         do {
           if (this.disposed) return;
           const revision = this.revision;
+          if (revision !== retryRevision) {
+            retryRevision = revision;
+            resetRetries = 0;
+          }
           const request = this.request;
           const continuing = append && !this.dirty;
           this.dirty = false;
@@ -57,19 +65,40 @@ export class HistoryPager {
           }, revision);
           if (page === undefined) { append = false; continue; }
           if (revision !== this.revision || this.disposed) { append = false; continue; }
-          if (continuing && !page.reset) page = { ...page, items: [...this.page.items, ...page.items] };
+          const recoveredFromReset = continuing && page.reset === true;
+          if (recoveredFromReset) {
+            // An expired append cursor resets to page 1 of a fresh snapshot.
+            // Switch into full-refresh recovery restoring at least the previous
+            // loaded item count plus the newly requested page instead of
+            // collapsing the scrolled timeline back to 50 items.
+            const previousCount = this.page.items.length;
+            this.desiredCount = Math.max(50, previousCount > 0 ? previousCount + 50 : 50);
+          } else if (continuing) {
+            page = { ...page, items: [...this.page.items, ...page.items] };
+          }
           // Refresh the previously loaded range so clipboard changes do not
           // discard a scrolled-to page or its keyboard selection.
-          while (!continuing && page.items.length < this.desiredCount && page.nextCursor !== undefined) {
+          while ((!continuing || recoveredFromReset) && page.items.length < this.desiredCount && page.nextCursor !== undefined) {
             const next = await this.readCurrent({ ...request, limit: 50, cursor: page.nextCursor }, revision);
             if (next === undefined) break;
             if (revision !== this.revision || this.disposed) break;
-            if (next.reset) { this.dirty = true; break; }
+            if (next.reset) {
+              if (resetRetries < MAX_RESET_RETRIES) {
+                resetRetries += 1;
+                this.dirty = true;
+              } else if (next.items.length > 0 || next.total === 0) {
+                const { reset: _reset, ...latestSnapshot } = next;
+                page = latestSnapshot;
+              }
+              break;
+            }
+            if (next.items.length === 0) break;
             page = { ...next, items: [...page.items, ...next.items] };
           }
           if (revision === this.revision && !this.disposed && !this.dirty) {
             const seen = new Set<string>();
-            this.page = { ...page, items: page.items.filter(item => !seen.has(item.id) && !!seen.add(item.id)) };
+            const { reset: _reset, ...appliedPage } = page;
+            this.page = { ...appliedPage, items: appliedPage.items.filter(item => !seen.has(item.id) && !!seen.add(item.id)) };
             this.apply(this.page);
           }
           append = false;

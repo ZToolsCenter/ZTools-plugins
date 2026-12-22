@@ -107,7 +107,10 @@ const shelfStyle = computed<Record<string, string>>(() => {
 const pinboardStrip = ref<InstanceType<typeof PinboardStrip>>();
 const timeline = ref<InstanceType<typeof Timeline>>();
 
-defineExpose({ focusItem: (itemId: string) => timeline.value?.focusItem(itemId) });
+defineExpose({
+  focusItem: (itemId: string) => timeline.value?.focusItem(itemId),
+  scrollToStart: () => timeline.value?.scrollToStart(),
+});
 
 function forwardSelect(itemId: string, extend: boolean, toggle: boolean): void {
   emit("select", itemId, extend, toggle);

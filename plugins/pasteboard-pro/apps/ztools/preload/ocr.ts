@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from "node:child_process";
 import { stat as nodeStat } from "node:fs/promises";
 import path from "node:path";
+import { isSupportedOcrImagePath } from "./media-type-extensions";
 
 export type OcrRequest = Readonly<{
   requestId: string;
@@ -55,18 +56,6 @@ export interface OcrClient {
 const MAX_REQUEST_BYTES = 8 * 1_024;
 const MAX_RESPONSE_BYTES = 1 * 1_024 * 1_024;
 const DEFAULT_TIMEOUT_MS = 15_000;
-const IMAGE_EXTENSIONS = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".heic",
-  ".heif",
-  ".tif",
-  ".tiff",
-  ".bmp",
-]);
 
 const MAX_TESSERACT_OUTPUT_BYTES = 1 * 1_024 * 1_024;
 
@@ -88,7 +77,7 @@ export function validateOcrRequest(value: unknown): OcrRequest {
   if (typeof value.imagePath !== "string" || !path.isAbsolute(value.imagePath)) {
     throw new TypeError("OCR imagePath must be absolute");
   }
-  if (!IMAGE_EXTENSIONS.has(path.extname(value.imagePath).toLowerCase())) {
+  if (!isSupportedOcrImagePath(value.imagePath)) {
     throw new TypeError("OCR input must use a supported image extension");
   }
 
@@ -245,7 +234,7 @@ export function createTesseractOcrClient(
       if (!path.isAbsolute(imagePath)) {
         throw new TypeError("OCR imagePath must be absolute");
       }
-      if (!IMAGE_EXTENSIONS.has(path.extname(imagePath).toLowerCase())) {
+      if (!isSupportedOcrImagePath(imagePath)) {
         throw new TypeError("OCR input must use a supported image extension");
       }
       const file = await stat(imagePath);

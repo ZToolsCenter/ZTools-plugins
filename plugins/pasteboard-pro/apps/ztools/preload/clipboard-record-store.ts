@@ -1,3 +1,27 @@
+import {
+  entityRecordDocumentId,
+  forgetRecordContentFingerprint,
+  indexRecordContentFingerprint,
+  legacyFingerprintDocumentId,
+} from "./clipboard-record-identity";
+import {
+  findCanonicalRecordByFingerprint,
+  findCanonicalRecordDocumentByItemId,
+  hasCanonicalStoredDocumentForItemId,
+  listCanonicalRecordsWithDocumentIds,
+  removeCanonicalSyncedRecord,
+  updateCanonicalRecordDocument,
+  writeCanonicalRecordDocument,
+  type LocatedCanonicalRecordDocument,
+} from "./clipboard-record-persistence";
+import {
+  reclaimPendingBlobs,
+  recordPendingReclaimBlobs,
+  type BlobReclaimResult,
+  type PendingReclaimBlobInput,
+  type RecordPendingReclaimOptions,
+} from "./blob-reclaim-ledger";
+import { runDatabaseCommit } from "./clipboard-write-coordinator";
 import { readHostImageIdentity } from "./mirror-image-host-capture";
 import { MirrorImageRetryJournal } from "./mirror-image-retry-journal";
 import {
@@ -5,25 +29,17 @@ import {
   searchPasteItems,
   type PasteItem,
 } from "@pasteboard-pro/core";
-import { compareStableOrder } from "@pasteboard-pro/core";
 import {
   documentsFromAllDocs,
   getOptionalDocument,
   putWithConflictRetry,
-  removeDocument,
 } from "./clipboard-document-database";
+import { rememberRecord, recordDocumentFor } from "./record-index";
 import {
-  markRecordChanged,
-  rememberRecord,
-  recordDocumentFor,
-} from "./record-index";
-import {
-  compareRecordsByActivity,
   isRecord,
   recordActivityTime,
   storedRecord,
 } from "./clipboard-record-codec";
-import type { StoredRecordDocument } from "./clipboard-record-codec";
 import { storedCursor } from "./clipboard-host-normalization";
 import {
   readMirrorImageRetryBoundary,
@@ -54,29 +70,32 @@ type StoredCursorDocument = Readonly<{
 
 export class ClipboardRecordStore implements CanonicalClipboardStore {
   readonly imageRetries: MirrorImageRetryJournal;
+  protected readonly database: ZToolsDocumentDatabase;
   protected readonly deviceId: string;
   protected readonly now: () => number;
   protected readonly ready: Promise<void>;
 
   constructor(
-    protected readonly database: ZToolsDocumentDatabase,
+    database: ZToolsDocumentDatabase,
     options: CanonicalStoreOptions = {},
   ) {
+    this.database = database;
     this.deviceId = options.deviceId?.trim() || "ztools-local";
     this.now = options.now ?? Date.now;
     this.ready = options.ready ?? Promise.resolve();
-    this.imageRetries = new MirrorImageRetryJournal(database, this.deviceId, this.ready);
+    this.imageRetries = new MirrorImageRetryJournal(database, this.deviceId, this.ready, this.now);
   }
 
   async findRecordByFingerprint(
     fingerprint: string,
   ): Promise<CanonicalClipboardRecord | undefined> {
     await this.ready;
-    const document = await getOptionalDocument(
-      this.database,
-      this.recordDocumentId(fingerprint),
-    );
-    return storedRecord(document);
+    return await findCanonicalRecordByFingerprint({
+      database: this.database,
+      fingerprint,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
+      listWithIds: () => this.listRecordsWithDocumentIds(),
+    });
   }
 
   async findByFingerprint(fingerprint: string): Promise<PasteItem | undefined> {
@@ -85,33 +104,93 @@ export class ClipboardRecordStore implements CanonicalClipboardStore {
 
   async put(record: CanonicalClipboardRecord): Promise<void> {
     await this.ready;
-    const id = this.recordDocumentId(record.item.contentFingerprint);
-    await putWithConflictRetry(this.database, id, (revision) => ({
-      _id: id,
-      ...(revision === undefined ? {} : { _rev: revision }),
-      type: "pasteboard-pro-record",
-      record: structuredClone(record),
-    } satisfies StoredRecordDocument));
-    rememberRecord(this.database, record.item.id, id);
-    markRecordChanged(this.database, id);
+    await writeCanonicalRecordDocument({
+      database: this.database,
+      record,
+      preferEntityKey: false,
+      now: this.now,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
+    });
+  }
+
+  /**
+   * Insert a canonical clipboard record only if no record with the same
+   * `item.id` already exists, returning `false` without overwriting on replay.
+   *
+   * @example
+   * const created = await store.putIfAbsent(record);
+   */
+  async putIfAbsent(record: CanonicalClipboardRecord): Promise<boolean> {
+    await this.ready;
+    const result = await writeCanonicalRecordDocument({
+      database: this.database,
+      record,
+      preferEntityKey: false,
+      now: this.now,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
+      mergeExisting: (current, incoming) => (current === undefined ? incoming : undefined),
+    });
+    return result.written;
+  }
+
+  /**
+   * Atomically update an existing record using revision-guarded CAS retries so
+   * cross-window 409 conflicts re-read and re-evaluate `transform` cleanly.
+   *
+   * @example
+   * await store.updateRecordByItemId(id, (current) => ({ ...current, ... }));
+   */
+  async updateRecordByItemId(
+    itemId: string,
+    transform: (current: CanonicalClipboardRecord) => CanonicalClipboardRecord | undefined,
+  ): Promise<CanonicalClipboardRecord | undefined> {
+    await this.ready;
+    const result = await updateCanonicalRecordDocument({
+      database: this.database,
+      itemId,
+      locateDocumentId: async () => (await this.findRecordDocumentByItemId(itemId))?.documentId,
+      now: this.now,
+      transform,
+    });
+    return result?.record;
+  }
+
+  /**
+   * Persist a synced clipboard record using stable entity-ID document keying
+   * for new entities while updating existing legacy documents in place.
+   *
+   * @example
+   * await store.putSyncedRecord(record);
+   */
+  async putSyncedRecord(record: CanonicalClipboardRecord): Promise<void> {
+    await this.ready;
+    await writeCanonicalRecordDocument({
+      database: this.database,
+      record,
+      preferEntityKey: true,
+      now: this.now,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
+    });
   }
 
   async putSyncedItem(item: PasteItem): Promise<void> {
-    const current = await this.findRecordByItemId(item.id);
-    await this.put({
-      item: PasteItemSchema.parse(item),
-      origin:
-        current !== undefined &&
-        current.item.payload.revision === item.payload.revision
-          ? current.origin
-          : ({
-              host: "sync",
-              remoteAvailable:
-                item.kind !== "image" &&
-                item.kind !== "pdf" &&
-                item.kind !== "files",
-            } as const),
-      ...(current?.activityAt === undefined ? {} : { activityAt: current.activityAt }),
+    await runDatabaseCommit(this.database, async () => {
+      const current = await this.findRecordByItemId(item.id);
+      await this.putSyncedRecord({
+        item: PasteItemSchema.parse(item),
+        origin:
+          current !== undefined &&
+          current.item.payload.revision === item.payload.revision
+            ? current.origin
+            : ({
+                host: "sync",
+                remoteAvailable:
+                  item.kind !== "image" &&
+                  item.kind !== "pdf" &&
+                  item.kind !== "files",
+              } as const),
+        ...(current?.activityAt === undefined ? {} : { activityAt: current.activityAt }),
+      });
     });
   }
 
@@ -120,39 +199,91 @@ export class ClipboardRecordStore implements CanonicalClipboardStore {
     blobId: string,
     imagePath: string,
     blobBytes: number,
-  ): Promise<void> {
-    const current = await this.findRecordByItemId(itemId);
-    if (current === undefined || current.item.payload.blobId !== blobId) return;
-    await this.put({
-      item: current.item,
-      origin:
-        current.origin.host === "ztools"
-          ? current.origin
-          : {
-              host: "sync",
-              remoteAvailable: true,
-              ...(current.origin.hostCapture?.editedBlobId === blobId && readHostImageIdentity(current) !== undefined
-                ? { hostCapture: current.origin.hostCapture } : {}),
-              imagePath,
-              blobBytes,
-              pluginBlobId: blobId,
-            },
-      ...(current.activityAt === undefined ? {} : { activityAt: current.activityAt }),
+  ): Promise<boolean> {
+    await this.ready;
+    const result = await updateCanonicalRecordDocument({
+      database: this.database,
+      itemId,
+      locateDocumentId: async () => (await this.findRecordDocumentByItemId(itemId))?.documentId,
+      now: this.now,
+      transform: (current) => {
+        if (current.item.payload.blobId !== blobId) return undefined;
+        return {
+          item: current.item,
+          origin:
+            current.origin.host === "ztools"
+              ? current.origin
+              : {
+                  host: "sync",
+                  remoteAvailable: true,
+                  ...(current.origin.hostCapture?.editedBlobId === blobId &&
+                  readHostImageIdentity(current) !== undefined
+                    ? { hostCapture: current.origin.hostCapture }
+                    : {}),
+                  imagePath,
+                  blobBytes,
+                  pluginBlobId: blobId,
+                },
+          ...(current.activityAt === undefined ? {} : { activityAt: current.activityAt }),
+        };
+      },
     });
+    return result?.written === true;
   }
 
-  async removeSyncedItem(itemId: string): Promise<void> {
+  async removeSyncedItem(
+    itemId: string,
+    expected?: Readonly<{ documentId: string; rev?: string }>,
+  ): Promise<void> {
     if (this.database.remove === undefined) {
       throw new TypeError("ZTools database does not expose remove");
     }
-    const current = await this.findRecordByItemId(itemId);
-    if (current === undefined) return;
-    const documentId = this.recordDocumentId(current.item.contentFingerprint);
-    const document = await getOptionalDocument(this.database, documentId);
-    if (document !== undefined) {
-      await removeDocument(this.database, document, documentId);
-    }
-    markRecordChanged(this.database, documentId);
+    await runDatabaseCommit(this.database, async () => {
+      const located =
+        expected !== undefined
+          ? { documentId: expected.documentId, rev: expected.rev }
+          : await this.findRecordDocumentByItemId(itemId);
+      if (located === undefined) return;
+      await removeCanonicalSyncedRecord({
+        database: this.database,
+        itemId,
+        documentId: located.documentId,
+        ...(expected?.rev === undefined ? {} : { expectedRev: expected.rev }),
+        strictMatch: expected !== undefined,
+        now: this.now,
+      });
+    });
+  }
+
+  /**
+   * Persist orphaned managed blob candidates into the pending-reclaim ledger.
+   *
+   * @example
+   * await store.recordPendingBlobReclaim([{ blobId, filePath }]);
+   */
+  async recordPendingBlobReclaim(
+    blobs: readonly PendingReclaimBlobInput[],
+    options?: RecordPendingReclaimOptions,
+  ): Promise<void> {
+    await this.ready;
+    await recordPendingReclaimBlobs(this.database, blobs, this.now, options);
+  }
+
+  /**
+   * Reclaim any unreferenced managed blobs recorded in the persistent ledger.
+   *
+   * @example
+   * await store.reclaimPendingBlobs({ delete: (blob) => repo.deleteLocalBlob(blob) });
+   */
+  async reclaimPendingBlobs(
+    blobStore: Readonly<{ delete(input: PendingReclaimBlobInput): Promise<void> }>,
+  ): Promise<BlobReclaimResult> {
+    await this.ready;
+    return await reclaimPendingBlobs({
+      database: this.database,
+      listRecords: () => this.listRecords(),
+      deleteBlob: (blob) => blobStore.delete(blob),
+    });
   }
 
   async getCursor(): Promise<HostCursor | undefined> {
@@ -223,11 +354,7 @@ export class ClipboardRecordStore implements CanonicalClipboardStore {
         ) {
           continue;
         }
-        rememberRecord(
-          this.database,
-          document.record.item.id,
-          document._id,
-        );
+        rememberRecord(this.database, document.record.item.id, document._id);
       }
       if (offset + 500 < documents.length) {
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -245,43 +372,32 @@ export class ClipboardRecordStore implements CanonicalClipboardStore {
           .slice(offset, offset + 50)
           .map((id) => getOptionalDocument(this.database, id)),
       );
-      for (const document of batch) {
+      for (let index = 0; index < batch.length; index += 1) {
+        const document = batch[index];
+        const requestedId = ids[offset + index]!;
         const record = storedRecord(document);
         if (record !== undefined && isRecord(document) && typeof document._id === "string") {
           rememberRecord(this.database, record.item.id, document._id);
+          indexRecordContentFingerprint(this.database, document._id, record);
           documents.push(document);
+        } else {
+          forgetRecordContentFingerprint(this.database, requestedId);
         }
       }
     }
     return documents;
   }
 
-  async listRecords(): Promise<CanonicalClipboardRecord[]> {
+  private async listRecordsWithDocumentIds(): Promise<LocatedCanonicalRecordDocument[]> {
     await this.ready;
-    if (this.database.allDocs === undefined) {
-      throw new TypeError("ZTools database does not expose allDocs");
-    }
-    const result = await this.database.allDocs({
-      include_docs: true,
-      startkey: "pasteboard-pro:record:",
-      endkey: "pasteboard-pro:record:\uffff",
+    return await listCanonicalRecordsWithDocumentIds({
+      database: this.database,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
     });
-    return documentsFromAllDocs(
-      result,
-      "ZTools database returned invalid record rows",
-    )
-      .flatMap((document) => {
-        const record = storedRecord(document);
-        if (record !== undefined) {
-          rememberRecord(
-            this.database,
-            record.item.id,
-            this.recordDocumentId(record.item.contentFingerprint),
-          );
-        }
-        return record === undefined ? [] : [record];
-      })
-      .sort(compareRecordsByActivity);
+  }
+
+  async listRecords(): Promise<CanonicalClipboardRecord[]> {
+    return (await this.listRecordsWithDocumentIds()).map((entry) => entry.record);
   }
 
   async search(
@@ -312,20 +428,64 @@ export class ClipboardRecordStore implements CanonicalClipboardStore {
     return { result: { items: matched.slice(0, limit), total: matched.length }, records };
   }
 
+  /**
+   * Return the cached database document ID for an item if already indexed.
+   *
+   * @example
+   * const docId = store.getRecordDocumentId(item.id);
+   */
+  getRecordDocumentId(itemId: string): string | undefined {
+    return recordDocumentFor(this.database, itemId);
+  }
+
+  /**
+   * Resolve both the stored record and its actual database document `_id` and `_rev`
+   * across legacy fingerprint-keyed and entity-ID-keyed documents.
+   *
+   * @example
+   * const located = await store.findRecordDocumentByItemId("ztools:1");
+   */
+  async findRecordDocumentByItemId(
+    itemId: string,
+    options: Readonly<{ knownFingerprint?: string; allowFullScan?: boolean }> = {},
+  ): Promise<LocatedCanonicalRecordDocument | undefined> {
+    await this.ready;
+    return await findCanonicalRecordDocumentByItemId({
+      database: this.database,
+      itemId,
+      legacyIdOf: (fp) => this.recordDocumentId(fp),
+      entityIdOf: (id) => this.entityDocumentId(id),
+      listWithIds: () => this.listRecordsWithDocumentIds(),
+      ...(options.knownFingerprint === undefined
+        ? {}
+        : { knownFingerprint: options.knownFingerprint }),
+      ...(options.allowFullScan === undefined ? {} : { allowFullScan: options.allowFullScan }),
+    });
+  }
+
   async findRecordByItemId(
     itemId: string,
+    options?: Readonly<{ knownFingerprint?: string; allowFullScan?: boolean }>,
   ): Promise<CanonicalClipboardRecord | undefined> {
-    const documentId = recordDocumentFor(this.database, itemId);
-    if (documentId !== undefined) {
-      await this.ready;
-      const record = storedRecord(await getOptionalDocument(this.database, documentId));
-      return record?.item.id === itemId ? record : undefined;
-    }
-    return (await this.listRecords()).find((record) => record.item.id === itemId);
+    return (await this.findRecordDocumentByItemId(itemId, options))?.record;
+  }
+
+  async hasStoredDocumentForItemId(itemId: string): Promise<boolean> {
+    await this.ready;
+    return await hasCanonicalStoredDocumentForItemId({
+      database: this.database,
+      itemId,
+      findRecord: () => this.findRecordByItemId(itemId),
+      readRawDocuments: () => this.readHistoryDocuments(),
+    });
+  }
+
+  protected entityDocumentId(itemId: string): string {
+    return entityRecordDocumentId(itemId);
   }
 
   protected recordDocumentId(fingerprint: string): string {
-    return "pasteboard-pro:record:" + fingerprint;
+    return legacyFingerprintDocumentId(fingerprint);
   }
 
   protected validTimestamp(): number {

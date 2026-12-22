@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createKeychainSecretStore,
   createPortableSecretStore,
+  createVersionedCredentialAccount,
+  isCredentialAccountForBase,
   PASTEBOARD_KEYCHAIN_SERVICE,
   type KeychainExecFile,
 } from "../preload/keychain";
@@ -121,5 +123,20 @@ describe("PasteboardPro Keychain adapter", () => {
       },
     });
     await expect(store.save("webdav", "secret")).rejects.toThrow(/安全存储/);
+  });
+
+  it("generates monotonic versioned credential accounts and validates base/versioned prefixes", () => {
+    const v1 = createVersionedCredentialAccount("webdav", "webdav", 0);
+    const v2 = createVersionedCredentialAccount("webdav", v1, 0);
+    const v5 = createVersionedCredentialAccount("vault-key", "vault-key", 4);
+
+    expect(v1).toMatch(/^webdav:v1-[0-9a-f]{8}$/u);
+    expect(v2).toMatch(/^webdav:v2-[0-9a-f]{8}$/u);
+    expect(v5).toMatch(/^vault-key:v5-[0-9a-f]{8}$/u);
+    expect(isCredentialAccountForBase("webdav", "webdav")).toBe(true);
+    expect(isCredentialAccountForBase(v1, "webdav")).toBe(true);
+    expect(isCredentialAccountForBase(v5, "vault-key")).toBe(true);
+    expect(isCredentialAccountForBase(v1, "vault-key")).toBe(false);
+    expect(isCredentialAccountForBase("webdav:../escape", "webdav")).toBe(false);
   });
 });

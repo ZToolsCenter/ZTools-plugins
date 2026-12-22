@@ -23,6 +23,7 @@ const {
   hasImageBackground, settingsOpen, settingsSaving, settingsSaveError, settingsInitialTab,
   openPrivacySettings, saveSettings, retrySync, closeSettings,
   selectionPasteNotice, queueSaving, supportsGlobalQueue, editor, editorSaving,
+  rotatingImage, panelError, clearPanelError,
   pasteItem, startSelectionQueue, createTextItem, editItem, renameItem,
   openPreview, saveEditor, pasteStackController, updatePasteStack,
   captureScreen, recognizeItem, rotateImage, quickLookItem,
@@ -37,6 +38,10 @@ function onPreviewUiVersion(v: ShelfUiVersion) {
 function handleCloseSettings() {
   previewUiVersion.value = undefined;
   closeSettings();
+}
+function handleClosePanel(): void {
+  clearPanelError();
+  closeWindow();
 }
 watch(previewUiVersion, (v) => {
   if (typeof document !== "undefined") {
@@ -164,14 +169,25 @@ watch(previewUiVersion, (v) => {
       :title="editor.title"
       :text="editor.text"
       :saving="editorSaving"
-      @close="closeWindow"
+      @close="handleClosePanel"
       @save="saveEditor"
     />
+    <p
+      v-if="panelMode === 'editor' && panelError"
+      class="panel-error-banner"
+      role="alert"
+    >
+      <span>{{ panelError }}</span>
+      <button type="button" aria-label="关闭错误提示" @click="clearPanelError">×</button>
+    </p>
     <Preview
       v-if="panelMode === 'preview' && previewItem"
       standalone
       :item="previewItem"
-      @close="closeWindow"
+      :rotating="rotatingImage"
+      :error="panelError"
+      @close="handleClosePanel"
+      @clear-error="clearPanelError"
       @paste="pasteItem"
       @ocr="recognizeItem"
       @rotate="rotateImage($event.itemId, $event.quarterTurns)"
@@ -205,6 +221,8 @@ watch(previewUiVersion, (v) => {
 }
 
 .stage--shelf {
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: stretch;
   background: transparent !important;
   background-color: transparent !important;
   background-image: none !important;
@@ -258,6 +276,45 @@ watch(previewUiVersion, (v) => {
   transform: translateX(-50%);
 }
 
+.panel-error-banner {
+  position: fixed;
+  z-index: 30;
+  right: 22px;
+  bottom: 68px;
+  left: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, #e5484d 45%, var(--pb-line));
+  border-radius: 10px;
+  background: color-mix(in srgb, #e5484d 14%, var(--pb-glass-strong));
+  color: #d93036;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.panel-error-banner button {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .panel-error-banner {
+    color: #ff8a8f;
+  }
+}
+
 body:has(.shelf--bottom) .stage {
   padding-bottom: 0;
 }
@@ -275,5 +332,12 @@ body:has(.shelf--left) .stage {
 body:has(.shelf--right) .stage {
   padding-right: 0;
   place-items: center end;
+}
+
+body:has(.shelf--bottom) .stage--shelf,
+body:has(.shelf--top) .stage--shelf,
+body:has(.shelf--left) .stage--shelf,
+body:has(.shelf--right) .stage--shelf {
+  justify-items: stretch;
 }
 </style>

@@ -405,4 +405,66 @@ describe("paste stack runtime", () => {
     expect(persistedState.itemIds).toEqual([]);
     runtime.dispose();
   });
+
+  it("prewarms image head items asynchronously and aborts write if request expires mid-preparation", async () => {
+    const stackStore = new ZToolsPasteStackStore({
+      async get() { throw { status: 404 }; },
+      async put() { return { ok: true }; },
+    });
+    const imageBase = historyFixture.find((item) => item.kind === "image")!;
+    const records = new Map<string, CanonicalClipboardRecord>([
+      ["img-1", { item: { ...structuredClone(imageBase), id: "img-1" } as PasteItem, origin: { host: "sync", remoteAvailable: true, imagePath: "/tmp/img-1.png" } }],
+      ["img-2", { item: { ...structuredClone(imageBase), id: "img-2" } as PasteItem, origin: { host: "sync", remoteAvailable: true, imagePath: "/tmp/img-2.png" } }],
+    ]);
+    const writtenImages: unknown[] = [];
+    const fakeImg1 = { isEmpty: () => false, resize: vi.fn(), toJPEG: vi.fn() };
+    const fakeImg2 = { isEmpty: () => false, resize: vi.fn(), toJPEG: vi.fn() };
+    let expiredMidPrepare = false;
+    const createFromPath = vi.fn((imagePath: string) => {
+      if (imagePath === "/tmp/img-2.png") expiredMidPrepare = true;
+      return imagePath === "/tmp/img-1.png" ? fakeImg1 : fakeImg2;
+    });
+    const createFromBuffer = vi.fn((bytes: Buffer) =>
+      bytes.toString("utf8") === "IMG1" ? fakeImg1 : fakeImg2,
+    );
+    const readFileMock = vi.fn(async (filePath: string) =>
+      Buffer.from(filePath.includes("img-1") ? "IMG1" : "IMG2"),
+    );
+
+    let pasteHandler: ((ctx?: { isExpired?: () => boolean }) => boolean) | undefined;
+    const runtime = new PasteStackRuntime(
+      stackStore,
+      { findRecordByItemId: async (id) => records.get(id) },
+      {
+        write: vi.fn(),
+        writeText: vi.fn(),
+        writeImage: (img) => { writtenImages.push(img); },
+        writeBuffer: vi.fn(),
+      },
+      { createFromPath, createFromBuffer } as never,
+      {
+        start(callback) { pasteHandler = callback; },
+        stop() { pasteHandler = undefined; },
+      },
+      undefined,
+      { readFile: readFileMock },
+    );
+
+    await runtime.replace({ direction: "forward", itemIds: ["img-1", "img-2"] });
+    // Wait for async prewarm of head item img-1.
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(readFileMock).toHaveBeenCalledWith("/tmp/img-1.png");
+    expect(createFromPath).not.toHaveBeenCalled();
+
+    // Consuming img-1 uses the prewarmed buffer cache without invoking createFromPath.
+    expect(pasteHandler?.({ isExpired: () => false })).toBe(true);
+    expect(writtenImages).toEqual([fakeImg1]);
+    expect(createFromPath).not.toHaveBeenCalled();
+
+    // Immediately consuming img-2 before prewarm finishes while expiring mid-createFromPath must abort write & keep queue!
+    expect(pasteHandler?.({ isExpired: () => expiredMidPrepare })).toBe(false);
+    expect(writtenImages).toEqual([fakeImg1]);
+    runtime.dispose();
+  });
 });

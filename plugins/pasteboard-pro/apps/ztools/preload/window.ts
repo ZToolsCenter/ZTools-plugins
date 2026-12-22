@@ -1,420 +1,478 @@
-import type { HistoryClearReply } from "./history-clear-rpc";
-import type { HistoryReply } from "./history-rpc";
-import { type DockEdge, type Rect } from "@pasteboard-pro/design-tokens";
-import type { PasteStackState } from "@pasteboard-pro/core";
-import { waitForWindowReadyScript } from "../window-ready";
-import {
-  buildPanelWindowOptions,
-  buildShelfWindowOptions,
-} from "./window-presentation";
-import { applyWindowTopLevel, moveWindowToTop } from "./window-layer";
+import { CLEAR_HISTORY_RESULT_CHANNEL, type HistoryClearReply } from "./history-clear-rpc";
+import { HISTORY_RESULT_CHANNEL, type HistoryReply } from "./history-rpc";
+import { type DockEdge } from "@pasteboard-pro/design-tokens";
+import type { PasteStackChangedPayload } from "./paste-stack-store";
+import { buildShelfWindowOptions } from "./window-presentation";
 import type { ShelfUiVersion } from "./window-preferences";
+import { HiddenHistoryCoalescer } from "./shelf-history-coalescer";
+import {
+  HIDE_SHELF_ACK_CHANNEL,
+  type HideShelfAckDetail,
+  HISTORY_CHANGED_CHANNEL,
+  PASTE_STACK_CHANGED_CHANNEL,
+  PINBOARDS_CHANGED_CHANNEL,
+  PRIVACY_SETTINGS_CHANGED_CHANNEL,
+  SHELF_HIDDEN_CHANNEL,
+  SHELF_SHOWN_CHANNEL,
+  WINDOW_PREFERENCES_CHANGED_CHANNEL,
+} from "./window-channels";
+import {
+  boundsMatch,
+  type ShelfShownDetail,
+  buildShelfUrl,
+  createReadyWindow,
+  dimensionsMatch,
+  getRequestedWindowBounds,
+  revealWindow,
+  revealWindowAfterPaint,
+  revealWindowInPlace,
+  revealWindowRaised,
+  sameDisplayId,
+  scheduleBoundsCorrection,
+  sendWindowEvent,
+  setWindowBounds,
+  type BrowserWindowHandle,
+  type ReadyWindowPendingState,
+  type ShelfDisplay,
+  type ShelfWindowHost,
+} from "./window-dispatch";
 
 export { buildPanelWindowOptions, buildShelfWindowOptions } from "./window-presentation";
 export type { ShelfUiVersion } from "./window-preferences";
-
-export type ShelfDisplay = Readonly<{
-  id: string | number;
-  workArea: Rect;
-  bounds?: Rect;
-}>;
-
-export type SavedShelfPlacement = Readonly<{
-  displayId: string | number;
-  edge: DockEdge;
-}>;
-
-export type BrowserWindowOptions = Readonly<{
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  useContentSize: true;
-  transparent: boolean;
-  backgroundColor: string;
-  frame: false;
-  hasShadow: boolean;
-  alwaysOnTop: true;
-  skipTaskbar: true;
-  minimizable: false;
-  maximizable: false;
-  fullscreenable: false;
-  resizable: boolean;
-  show: false;
-  webPreferences: Readonly<{
-    preload: string;
-    nodeIntegration: false;
-    contextIsolation: false;
-    backgroundThrottling: false;
-  }>;
-}>;
-
-export interface BrowserWindowHandle {
-  isDestroyed(): boolean;
-  isFocused?(): boolean;
-  webContents: Readonly<{
-    executeJavaScript(script: string): Promise<unknown>;
-  }>;
-  show(): void;
-  focus(): void;
-  close(): void;
-  setBounds(bounds: Rect, animate?: boolean): void;
-  getBounds?(): Rect;
-  setOpacity?(opacity: number): void;
-  setContentProtection(enabled: boolean): void;
-  setAlwaysOnTop?(flag: boolean, level?: "screen-saver"): void;
-  moveTop?(): void;
-}
-
-export interface ShelfWindowHost {
-  createBrowserWindow(
-    url: string,
-    options: BrowserWindowOptions,
-    onReady?: () => void,
-  ): BrowserWindowHandle;
-  hideMainWindow(restorePreviousWindow?: boolean): void;
-}
+export {
+  PanelWindowManager,
+  type AuxiliaryPanel,
+  type PanelRequest,
+} from "./panel-window";
+export {
+  HIDE_SHELF_CHANNEL,
+  PINBOARDS_CHANGED_CHANNEL,
+  PRIVACY_SETTINGS_CHANGED_CHANNEL,
+  resolveShelfPlacement,
+  SHELF_HIDDEN_CHANNEL,
+  SHELF_SHOWN_CHANNEL,
+  type BrowserWindowHandle,
+  type BrowserWindowOptions,
+  type HideShelfWindowOptions,
+  type SavedShelfPlacement,
+  type ShelfDisplay,
+  type ShelfHiddenDetail,
+  type ShelfShownDetail,
+  type ShelfWindowHost,
+} from "./window-dispatch";
 
 export type OpenShelfOptions = Readonly<{
   edge: DockEdge;
   contentProtection: boolean;
   uiVersion?: ShelfUiVersion;
+  skipHideMainWindow?: boolean;
 }>;
 
-export type AuxiliaryPanel = "privacy" | "sync" | "preview" | "editor" | "whatsnew";
-
-export type PanelRequest = Readonly<{
-  panel: AuxiliaryPanel;
-  params?: Readonly<Record<string, string>>;
+export type NotifyHistoryChangedOptions = Readonly<{
+  lowPriority?: boolean;
 }>;
-
-const requestedWindowBounds = new WeakMap<BrowserWindowHandle, BrowserWindowOptions>();
-
-function setWindowBounds(
-  handle: BrowserWindowHandle,
-  options: BrowserWindowOptions,
-): void {
-  if (handle.isDestroyed()) return;
-  requestedWindowBounds.set(handle, options);
-  handle.setBounds({
-    x: options.x,
-    y: options.y,
-    width: options.width,
-    height: options.height,
-  }, false);
-}
-
-function scheduleBoundsCorrection(
-  handle: BrowserWindowHandle,
-  options: BrowserWindowOptions,
-): void {
-  for (const delay of [50, 250, 750]) {
-    const timer = globalThis.setTimeout(() => {
-      if (handle.isDestroyed()) return;
-      const target = requestedWindowBounds.get(handle) ?? options;
-      const actual = handle.getBounds?.();
-      if (actual !== undefined && actual.x === target.x && actual.y === target.y &&
-        actual.width === target.width && actual.height === target.height) return;
-      setWindowBounds(handle, target);
-    }, delay);
-    (timer as unknown as { unref?: () => void }).unref?.();
-  }
-}
-
-// On macOS, show() can move an off-primary-screen window even when its
-// hidden bounds are correct. Materialize it at zero opacity, then correct the
-// native frame after show/focus before exposing any pixels. Older hosts without
-// opacity support still receive the immediate post-show correction.
-function revealWindow(handle: BrowserWindowHandle): void {
-  applyWindowTopLevel(handle);
-  handle.setOpacity?.(0);
-  handle.show();
-  handle.focus();
-  moveWindowToTop(handle);
-  const bounds = requestedWindowBounds.get(handle);
-  if (bounds !== undefined) setWindowBounds(handle, bounds);
-  handle.setOpacity?.(1);
-}
-
-// ZTools invokes its DOM-ready callback once. Never reload or reveal the window
-// there: the renderer still needs to load its preferences and initial content.
-function createReadyWindow(
-  host: ShelfWindowHost,
-  url: string,
-  options: BrowserWindowOptions,
-  isCurrent: (handle: BrowserWindowHandle) => boolean,
-  onReady: (handle: BrowserWindowHandle) => void,
-): BrowserWindowHandle {
-  let waiting = false;
-  const handle = host.createBrowserWindow(url, options, () => {
-    if (waiting) return;
-    waiting = true;
-    // Also supports hosts that invoke the callback before returning the handle.
-    queueMicrotask(async () => {
-      if (handle.isDestroyed() || !isCurrent(handle)) return;
-      try {
-        await handle.webContents.executeJavaScript(waitForWindowReadyScript);
-        if (handle.isDestroyed() || !isCurrent(handle)) return;
-        onReady(handle);
-        revealWindow(handle);
-      } catch (error) {
-        // A closed/replaced window must never steal focus when its work settles.
-        if (handle.isDestroyed() || !isCurrent(handle)) return;
-        console.error("Paste window initialization failed", error);
-        handle.close();
-      }
-    });
-  });
-  applyWindowTopLevel(handle);
-  return handle;
-}
-
-function sameDisplayId(left: string | number, right: string | number): boolean {
-  return String(left) === String(right);
-}
-
-export function resolveShelfPlacement(
-  displays: readonly ShelfDisplay[],
-  saved: SavedShelfPlacement | undefined,
-  fallbackDisplayId?: string | number,
-): Readonly<{ display: ShelfDisplay; edge: DockEdge }> {
-  if (displays.length === 0) {
-    throw new RangeError("At least one display is required");
-  }
-
-  if (saved !== undefined) {
-    const savedDisplay = displays.find((display) =>
-      sameDisplayId(display.id, saved.displayId),
-    );
-    if (savedDisplay !== undefined) {
-      return { display: savedDisplay, edge: saved.edge };
-    }
-  }
-
-  const fallbackDisplay =
-    fallbackDisplayId === undefined
-      ? undefined
-      : displays.find((display) =>
-          sameDisplayId(display.id, fallbackDisplayId),
-        );
-
-  return { display: fallbackDisplay ?? displays[0]!, edge: "floating" };
-}
 
 export class ShelfWindowManager {
   private readonly readyHandles = new WeakSet<BrowserWindowHandle>();
+  private readonly revealedHandles = new WeakSet<BrowserWindowHandle>();
+  private readonly pendingLoads = new WeakMap<BrowserWindowHandle, ReadyWindowPendingState>();
+  private readonly hiddenHistory = new HiddenHistoryCoalescer();
   private current: BrowserWindowHandle | undefined;
   private currentEdge: DockEdge | undefined;
+  private currentUiVersion: ShelfUiVersion | undefined;
   private currentDisplay: ShelfDisplay | undefined;
   private currentOptions: OpenShelfOptions | undefined;
+  private currentContentProtection: boolean | undefined;
+  private visible = false;
+  private pendingReveal: AbortController | undefined;
+  private showSeq = 0;
+  private expandedHeight = 0;
 
   constructor(
     private readonly host: ShelfWindowHost,
     private readonly preloadPath = "preload.js",
   ) {}
 
-  isOpen(): boolean {
-    return this.current !== undefined && !this.current.isDestroyed();
+  /** Retain the last open's identity through its hide and subsequent paste.
+   * @example manager.getCurrentShowSeq()
+   */
+  getCurrentShowSeq(): number | undefined {
+    return this.showSeq || undefined;
   }
 
-  toggle(
-    display: ShelfDisplay,
-    options: OpenShelfOptions,
-  ): BrowserWindowHandle | undefined {
-    if (this.isOpen()) {
-      this.close();
-      return undefined;
+  isLocallyVisible(): boolean {
+    return this.current !== undefined && this.visible;
+  }
+
+  isVisible(): boolean {
+    if (this.current === undefined || this.current.isDestroyed()) return false;
+    if (!this.readyHandles.has(this.current)) return this.visible;
+    if (typeof this.current.isVisible === "function") {
+      try {
+        return this.current.isVisible();
+      } catch {
+        return this.visible;
+      }
     }
-    return this.open(display, options);
+    return this.visible;
+  }
+
+  isOpen(): boolean {
+    return this.isVisible();
+  }
+
+  toggle(display: ShelfDisplay, options: OpenShelfOptions): BrowserWindowHandle | undefined {
+    if (this.current === undefined) {
+      return this.openInternal(display, options, false);
+    }
+    if (this.current.isDestroyed()) {
+      this.clearState();
+      return this.openInternal(display, options, false);
+    }
+    if (this.visible) {
+      let currentlyVisible = true;
+      if (this.readyHandles.has(this.current) && typeof this.current.isVisible === "function") {
+        try {
+          currentlyVisible = this.current.isVisible();
+        } catch {
+          currentlyVisible = true;
+        }
+      }
+      if (currentlyVisible) {
+        this.hideKnownAlive();
+        return undefined;
+      }
+      this.visible = false;
+    }
+    return this.openInternal(display, options, true);
+  }
+
+  prewarm(display: ShelfDisplay, options: OpenShelfOptions): BrowserWindowHandle {
+    if (this.current !== undefined && !this.current.isDestroyed()) return this.current;
+    this.clearState();
+    return this.createShelf(display, options, false);
   }
 
   open(display: ShelfDisplay, options: OpenShelfOptions): BrowserWindowHandle {
-    this.host.hideMainWindow(false);
-    const windowOptions = buildShelfWindowOptions(
-      display,
-      options.edge,
-      this.preloadPath,
-      options.uiVersion ?? "classic",
-    );
-    if (
-      this.current !== undefined &&
-      !this.current.isDestroyed() &&
-      this.currentEdge === options.edge
-    ) {
-      setWindowBounds(this.current, windowOptions);
-      scheduleBoundsCorrection(this.current, windowOptions);
-      this.currentDisplay = display;
-      this.currentOptions = options;
-      this.current.setContentProtection(options.contentProtection);
-      if (this.readyHandles.has(this.current)) {
-        revealWindow(this.current);
-      }
-      return this.current;
-    }
-    if (this.current !== undefined && !this.current.isDestroyed()) {
-      this.current.close();
-    }
-    this.current = undefined;
+    const alive = this.current !== undefined && !this.current.isDestroyed();
+    if (!alive && this.current !== undefined) this.clearState();
+    return this.openInternal(display, options, alive);
+  }
 
-    const url = `index.html?shelf=1&dock=${encodeURIComponent(options.edge)}&display=${encodeURIComponent(String(display.id))}`;
+  /** Share the ready/error handshake between cold opens and hidden prewarms.
+   * @example this.createShelf(display, options, false)
+   */
+  private createShelf(display: ShelfDisplay, options: OpenShelfOptions, visible: boolean): BrowserWindowHandle {
+    const uiVersion = options.uiVersion ?? "classic";
+    const windowOptions = buildShelfWindowOptions(display, options.edge, this.preloadPath, uiVersion);
+    const pending = { revealWhenReady: visible, wasPrewarm: !visible };
     const handle = createReadyWindow(
       this.host,
-      url,
+      buildShelfUrl(display, options.edge, uiVersion),
       windowOptions,
       (candidate) => this.current === candidate,
-      (candidate) => this.readyHandles.add(candidate),
+      (candidate, revealed, failed, warmHide) => this.handleWindowReady(candidate, revealed, failed, warmHide),
+      pending,
+      () => this.clearState(),
     );
+    if (!visible) handle.setOpacity?.(0);
+    this.pendingLoads.set(handle, pending);
     this.current = handle;
     this.currentEdge = options.edge;
+    this.currentUiVersion = uiVersion;
     this.currentDisplay = display;
     this.currentOptions = options;
+    this.currentContentProtection = options.contentProtection;
+    this.visible = visible;
     setWindowBounds(handle, windowOptions);
-    scheduleBoundsCorrection(handle, windowOptions);
+    if (visible) scheduleBoundsCorrection(handle, windowOptions);
     handle.setContentProtection(options.contentProtection);
-
     return handle;
   }
 
-  close(): void {
-    if (this.current !== undefined && !this.current.isDestroyed()) {
-      this.current.close();
+  private hasAliveCurrent(): boolean {
+    return this.current !== undefined && !this.current.isDestroyed();
+  }
+
+  private dispatchHistoryChanged(changes: readonly string[] | undefined): void {
+    sendWindowEvent(this.current, HISTORY_CHANGED_CHANNEL, changes, true);
+  }
+
+  /** Arm the renderer's history barrier before flushing the buffered changes.
+   * @example this.notifyShown(handle, true)
+   */
+  private notifyShown(handle: BrowserWindowHandle, reused: boolean, supportsWarmHide = typeof handle.hide === "function"): void {
+    const detail: ShelfShownDetail = {
+      supportsWarmHide,
+      showSeq: this.showSeq,
+      dockEdge: this.currentEdge!,
+      uiVersion: this.currentUiVersion!,
+      reused,
+      ...(this.hiddenHistory.hasPending() ? { hasPendingHistory: true } : {}),
+    };
+    sendWindowEvent(handle, SHELF_SHOWN_CHANNEL, detail, true);
+    this.hiddenHistory.flush((changes) => this.dispatchHistoryChanged(changes));
+  }
+
+  /** A visible error card is dismissible but never reusable.
+   * @example this.handleWindowReady(handle, true, true)
+   */
+  private handleWindowReady(candidate: BrowserWindowHandle, revealed: boolean, failed: boolean, warmHide: boolean): void {
+    if (!failed) this.readyHandles.add(candidate);
+    this.pendingLoads.delete(candidate);
+    this.visible = revealed;
+    if (revealed) {
+      this.revealedHandles.add(candidate);
+      this.notifyShown(candidate, false, warmHide);
+    } else {
+      this.hiddenHistory.scheduleIfNeeded(
+        () => this.hasAliveCurrent(),
+        (changes) => this.dispatchHistoryChanged(changes),
+      );
     }
+  }
+
+  private openInternal(
+    display: ShelfDisplay,
+    options: OpenShelfOptions,
+    currentKnownAlive: boolean,
+  ): BrowserWindowHandle {
+    if (options.skipHideMainWindow !== true) this.host.hideMainWindow(false);
+    const showSeq = ++this.showSeq;
+    const uiVersion = options.uiVersion ?? "classic";
+    const windowOptions = buildShelfWindowOptions(display, options.edge, this.preloadPath, uiVersion);
+    if (
+      currentKnownAlive &&
+      this.current !== undefined &&
+      this.currentEdge === options.edge &&
+      this.currentUiVersion === uiVersion &&
+      (this.readyHandles.has(this.current) || this.pendingLoads.has(this.current))
+    ) {
+      const handle = this.current;
+      const wasVisible = this.visible;
+      const previousBounds = getRequestedWindowBounds(handle);
+      const sameDisplay =
+        this.currentDisplay !== undefined && sameDisplayId(this.currentDisplay.id, display.id);
+      const requestedMatches = sameDisplay && boundsMatch(previousBounds, windowOptions);
+      const sameDimensions = dimensionsMatch(previousBounds, windowOptions);
+      const canRevealInPlace = requestedMatches && this.revealedHandles.has(handle);
+      const isReady = this.readyHandles.has(handle);
+      const needsResizePaintWait =
+        isReady && (!sameDimensions || this.pendingReveal !== undefined) && typeof handle.setOpacity === "function";
+
+      this.cancelReveal();
+      if (needsResizePaintWait) handle.setOpacity?.(0);
+      if (!requestedMatches) {
+        this.expandedHeight = 0;
+        setWindowBounds(handle, windowOptions);
+      }
+      if (!canRevealInPlace) scheduleBoundsCorrection(handle, windowOptions);
+      this.currentDisplay = display;
+      this.currentOptions = options;
+      if (this.currentContentProtection !== options.contentProtection) {
+        handle.setContentProtection(options.contentProtection);
+        this.currentContentProtection = options.contentProtection;
+      }
+
+      this.visible = true;
+      if (isReady) {
+        this.notifyShown(handle, true);
+        this.revealedHandles.add(handle);
+        const waitForPaint = () => {
+          const controller = new AbortController();
+          this.pendingReveal = controller;
+          revealWindowAfterPaint(handle, controller.signal, () => {
+            this.pendingReveal = undefined;
+            return this.current === handle && this.visible && this.showSeq === showSeq;
+          });
+        };
+        if (needsResizePaintWait) {
+          revealWindow(handle, waitForPaint);
+        } else if (!canRevealInPlace) {
+          revealWindow(handle);
+        } else if (wasVisible) {
+          revealWindowRaised(handle);
+        } else {
+          revealWindowInPlace(handle, waitForPaint);
+        }
+      } else {
+        this.pendingLoads.get(handle)!.revealWhenReady = true;
+      }
+      return handle;
+    }
+
+    if (currentKnownAlive && this.current !== undefined) this.current.close();
+    this.clearState();
+    return this.createShelf(display, options, true);
+  }
+
+  /** Supersede both paint completion and its fallback timer.
+   * @example this.cancelReveal()
+   */
+  private cancelReveal(): void {
+    this.pendingReveal?.abort();
+    this.pendingReveal = undefined;
+  }
+
+  /** Reject stale opens and echo the child's dismissal ID before the ACK.
+   * @example manager.hide(undefined, "req-1")
+   */
+  hide(expectedShowSeq?: number, requestId?: string): boolean {
+    if (expectedShowSeq !== undefined && expectedShowSeq !== this.showSeq) return false;
+    if (!this.hasAliveCurrent()) {
+      this.close();
+      return false;
+    }
+    const pending = this.pendingLoads.get(this.current!);
+    if (!this.visible && pending?.revealWhenReady !== true && !this.isVisible()) return false;
+    this.hideKnownAlive(expectedShowSeq, requestId);
+    return true;
+  }
+
+  private hideKnownAlive(expectedShowSeq?: number, requestId?: string): void {
+    this.cancelReveal();
+    const handle = this.current;
+    if (handle === undefined) return;
+    if (typeof handle.hide !== "function" || (!this.readyHandles.has(handle) && !this.pendingLoads.has(handle))) {
+      this.close();
+      return;
+    }
+    this.visible = false;
+    const pending = this.pendingLoads.get(handle);
+    if (pending !== undefined) pending.revealWhenReady = false;
+    handle.setOpacity?.(0);
+    this.setExpandedHeight(0);
+    try {
+      handle.hide();
+    } catch {
+      this.close();
+      return;
+    }
+    const detail = expectedShowSeq === undefined && requestId === undefined ? undefined : {
+      ...(expectedShowSeq === undefined ? {} : { showSeq: expectedShowSeq }),
+      ...(requestId === undefined ? {} : { requestId }),
+    };
+    sendWindowEvent(handle, SHELF_HIDDEN_CHANNEL, detail, true);
+  }
+
+  /** Acknowledge accepted and rejected requests even after the shelf is hidden.
+   * @example manager.notifyHideAck({ requestId: "r1", hidden: true })
+   */
+  notifyHideAck(detail: HideShelfAckDetail): void {
+    sendWindowEvent(this.current, HIDE_SHELF_ACK_CHANNEL, detail);
+  }
+
+  close(): void {
+    if (this.hasAliveCurrent()) this.current!.close();
+    this.clearState();
+  }
+
+  /** Leave a retained, visible shelf unmasked when aborting its paint wait.
+   * @example manager.dispose()
+   */
+  dispose(): void {
+    const restoreOpacity = this.visible && this.pendingReveal !== undefined;
+    this.cancelReveal();
+    if (restoreOpacity && this.current && !this.current.isDestroyed()) this.current.setOpacity?.(1);
+    this.hiddenHistory.clear();
+    if (this.current !== undefined && !this.visible && !this.current.isDestroyed()) {
+      this.current.close();
+      this.clearState();
+    }
+  }
+
+  private clearState(): void {
+    this.cancelReveal();
+    this.hiddenHistory.clear();
     this.current = undefined;
     this.currentEdge = undefined;
+    this.currentUiVersion = undefined;
     this.currentDisplay = undefined;
     this.currentOptions = undefined;
+    this.currentContentProtection = undefined;
+    this.visible = false;
+    this.expandedHeight = 0;
   }
 
   setExpandedHeight(extraHeight: number): void {
-    if (
-      this.current === undefined ||
-      this.current.isDestroyed() ||
-      this.currentDisplay === undefined ||
-      this.currentOptions === undefined
-    ) return;
-    const windowOptions = buildShelfWindowOptions(
-      this.currentDisplay,
-      this.currentOptions.edge,
-      this.preloadPath,
-      this.currentOptions.uiVersion ?? "classic",
-      extraHeight,
+    if (typeof extraHeight !== "number" || !Number.isFinite(extraHeight) || extraHeight < 0) return;
+    if (this.expandedHeight === extraHeight) return;
+    if (!this.hasAliveCurrent() || this.currentDisplay === undefined || this.currentOptions === undefined) {
+      return;
+    }
+    if (extraHeight > 0 && !this.visible) return;
+    this.expandedHeight = extraHeight;
+    setWindowBounds(
+      this.current!,
+      buildShelfWindowOptions(
+        this.currentDisplay,
+        this.currentOptions.edge,
+        this.preloadPath,
+        this.currentOptions.uiVersion ?? "classic",
+        extraHeight,
+      ),
     );
-    setWindowBounds(this.current, windowOptions);
   }
 
   setContentProtection(enabled: boolean): void {
-    if (this.current !== undefined && !this.current.isDestroyed()) {
-      this.current.setContentProtection(enabled);
-    }
+    this.currentContentProtection = enabled;
+    if (this.hasAliveCurrent()) this.current!.setContentProtection(enabled);
   }
 
   notifyClearHistoryResult(result: HistoryClearReply): void {
-    if (this.current === undefined || this.current.isDestroyed()) return;
-    const detail = JSON.stringify(result).replaceAll("<", "\\u003c");
-    void this.current.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('pasteboard-pro:clear-history-result', { detail: ${detail} }))`,
-    ).catch(() => undefined);
+    sendWindowEvent(this.current, CLEAR_HISTORY_RESULT_CHANNEL, result);
   }
 
   notifyHistoryResult(result: HistoryReply): void {
-    if (this.current === undefined || this.current.isDestroyed()) return;
-    const detail = JSON.stringify(result).replaceAll("<", "\\u003c");
-    void this.current.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('pasteboard-pro:history-result', { detail: ${detail} }))`,
-    );
+    sendWindowEvent(this.current, HISTORY_RESULT_CHANNEL, result);
   }
 
-  notifyHistoryChanged(changes?: readonly string[]): void {
-    if (this.current === undefined || this.current.isDestroyed()) return;
-    void this.current.webContents.executeJavaScript(
-      changes === undefined
-        ? "window.dispatchEvent(new CustomEvent('pasteboard-pro:history-changed'))"
-        : `window.dispatchEvent(new CustomEvent('pasteboard-pro:history-changed', { detail: ${JSON.stringify(changes).replaceAll("<", "\\u003c")} }))`,
+  notifyHistoryChanged(
+    changes?: readonly string[],
+    options?: NotifyHistoryChangedOptions,
+  ): void {
+    if (!this.hasAliveCurrent()) return;
+    const isReady = this.readyHandles.has(this.current!);
+    const isPrewarmPending = !isReady && this.pendingLoads.get(this.current!)?.wasPrewarm === true;
+    if (this.visible && !isPrewarmPending) {
+      if (this.hiddenHistory.hasPending()) {
+        this.hiddenHistory.accumulate(changes);
+        this.hiddenHistory.flush((batched) => this.dispatchHistoryChanged(batched));
+        return;
+      }
+      this.hiddenHistory.cancelTimer();
+      this.dispatchHistoryChanged(changes);
+      return;
+    }
+    if (changes !== undefined && changes.length === 0) return;
+    this.hiddenHistory.accumulate(changes);
+    if (options?.lowPriority === true) return;
+    if (!isReady) {
+      this.hiddenHistory.markNeedsTimer();
+      return;
+    }
+    this.hiddenHistory.schedule(
+      () => this.hasAliveCurrent(),
+      (batched) => this.dispatchHistoryChanged(batched),
     );
   }
 
   notifyWindowPreferencesChanged(): void {
-    if (this.current === undefined || this.current.isDestroyed()) return;
-    void this.current.webContents.executeJavaScript(
-      "window.dispatchEvent(new CustomEvent('pasteboard-pro:window-preferences-changed'))",
-    );
+    sendWindowEvent(this.current, WINDOW_PREFERENCES_CHANGED_CHANNEL);
   }
 
-  notifyPasteStackChanged(state: PasteStackState): void {
-    if (this.current === undefined || this.current.isDestroyed()) return;
-    const detail = JSON.stringify(state).replaceAll("<", "\\u003c");
-    void this.current.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('pasteboard-pro:paste-stack-changed', { detail: ${detail} }))`,
-    );
-  }
-}
-
-export class PanelWindowManager {
-  private readonly readyHandles = new WeakSet<BrowserWindowHandle>();
-  private current:
-    | Readonly<{ key: string; handle: BrowserWindowHandle }>
-    | undefined;
-
-  constructor(
-    private readonly host: ShelfWindowHost,
-    private readonly preloadPath = "preload.js",
-  ) {}
-
-  open(display: ShelfDisplay, request: PanelRequest): BrowserWindowHandle {
-    const params = new URLSearchParams({
-      panel: request.panel,
-      display: String(display.id),
-      ...request.params,
-    });
-    const key = params.toString();
-    const windowOptions = buildPanelWindowOptions(
-      display,
-      request.panel,
-      this.preloadPath,
-    );
-    if (
-      this.current !== undefined &&
-      this.current.key === key &&
-      !this.current.handle.isDestroyed()
-    ) {
-      setWindowBounds(this.current.handle, windowOptions);
-      scheduleBoundsCorrection(this.current.handle, windowOptions);
-      if (this.readyHandles.has(this.current.handle)) {
-        revealWindow(this.current.handle);
-      }
-      return this.current.handle;
-    }
-
-    if (this.current !== undefined && !this.current.handle.isDestroyed()) {
-      this.current.handle.close();
-    }
-
-    const url = `index.html?${params.toString()}`;
-    const handle = createReadyWindow(
-      this.host,
-      url,
-      windowOptions,
-      (candidate) => this.current?.handle === candidate,
-      (candidate) => this.readyHandles.add(candidate),
-    );
-    this.current = { key, handle };
-    setWindowBounds(handle, windowOptions);
-    scheduleBoundsCorrection(handle, windowOptions);
-
-    return handle;
-  }
-  notifyHistoryChanged(): void {
-    if (this.current === undefined || this.current.handle.isDestroyed()) return;
-    void this.current.handle.webContents.executeJavaScript(
-      "window.dispatchEvent(new CustomEvent('pasteboard-pro:history-changed'))",
-    ).catch(() => undefined);
+  notifyPrivacySettingsChanged(): void {
+    sendWindowEvent(this.current, PRIVACY_SETTINGS_CHANGED_CHANNEL);
   }
 
-  notifyClearHistoryResult(result: HistoryClearReply): void {
-    if (this.current === undefined || this.current.handle.isDestroyed()) return;
-    const detail = JSON.stringify(result).replaceAll("<", "\\u003c");
-    void this.current.handle.webContents.executeJavaScript(
-      `window.dispatchEvent(new CustomEvent('pasteboard-pro:clear-history-result', { detail: ${detail} }))`,
-    ).catch(() => undefined);
+  notifyPinboardsChanged(): void {
+    sendWindowEvent(this.current, PINBOARDS_CHANGED_CHANNEL);
+  }
+
+  /** Keep the write identity intact for both IPC and direct DOM delivery.
+   * @example shelfWindows.notifyPasteStackChanged({ state, senderId, writeSeq })
+   */
+  notifyPasteStackChanged(payload: PasteStackChangedPayload): void {
+    sendWindowEvent(this.current, PASTE_STACK_CHANGED_CHANNEL, payload);
   }
 }

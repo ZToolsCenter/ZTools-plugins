@@ -1,4 +1,5 @@
 import { CURRENT_APP_VERSION } from "../../apps/ztools/src/whats-new";
+import { formatWhatsNewTitle } from "../../apps/ztools/src/whats-new-changelog";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -233,7 +234,7 @@ for (const version of ["modern", "classic"] as const) {
       if (surface === "preview") await expect(panel).toContainText("Invoice #1042");
       if (surface === "editor") await expect(panel).toContainText("新建文本");
       if (surface === "whatsnew") {
-        await expect(panel.getByRole("heading", { name: "新版界面与使用体验优化", exact: true })).toBeVisible();
+        await expect(panel.getByRole("heading", { name: formatWhatsNewTitle(CURRENT_APP_VERSION), exact: true })).toBeVisible();
         await expect(panel).toContainText(`版本更新 ${CURRENT_APP_VERSION}`);
       }
     });

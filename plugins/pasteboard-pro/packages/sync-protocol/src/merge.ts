@@ -134,14 +134,64 @@ function filePathsEqual(left: PastePayload, right: PastePayload): boolean {
   );
 }
 
-function payloadsEqual(left: PastePayload, right: PastePayload): boolean {
+const TEXT_FAMILY_KINDS: ReadonlySet<PasteItem["kind"]> = new Set([
+  "text",
+  "rich_text",
+  "html",
+  "url",
+  "color",
+]);
+
+function isCompatiblePasteKind(
+  left: PasteItem["kind"],
+  right: PasteItem["kind"],
+): boolean {
   return (
-    left.revision === right.revision &&
+    left === right ||
+    (TEXT_FAMILY_KINDS.has(left) && TEXT_FAMILY_KINDS.has(right))
+  );
+}
+
+function urlMetaEqual(
+  left: PastePayload["urlMeta"],
+  right: PastePayload["urlMeta"],
+): boolean {
+  if (left === undefined || right === undefined) {
+    return left === right;
+  }
+
+  return (
+    Object.is(left.title, right.title) &&
+    Object.is(left.favicon, right.favicon) &&
+    Object.is(left.hostname, right.hostname)
+  );
+}
+
+function cloneUrlMeta(
+  urlMeta: Exclude<PastePayload["urlMeta"], undefined>,
+): Exclude<PastePayload["urlMeta"], undefined> {
+  return {
+    ...(urlMeta.title === undefined ? {} : { title: urlMeta.title }),
+    ...(urlMeta.favicon === undefined ? {} : { favicon: urlMeta.favicon }),
+    ...(urlMeta.hostname === undefined ? {} : { hostname: urlMeta.hostname }),
+  };
+}
+
+function payloadContentEqual(left: PastePayload, right: PastePayload): boolean {
+  return (
     optionalPayloadFieldEqual(left, right, "text") &&
     optionalPayloadFieldEqual(left, right, "html") &&
     optionalPayloadFieldEqual(left, right, "blobId") &&
     optionalPayloadFieldEqual(left, right, "mediaType") &&
     filePathsEqual(left, right)
+  );
+}
+
+function payloadsEqual(left: PastePayload, right: PastePayload): boolean {
+  return (
+    left.revision === right.revision &&
+    payloadContentEqual(left, right) &&
+    urlMetaEqual(left.urlMeta, right.urlMeta)
   );
 }
 
@@ -155,6 +205,9 @@ function clonePayload(payload: PastePayload): PastePayload {
     ...(payload.filePaths === undefined
       ? {}
       : { filePaths: [...payload.filePaths] }),
+    ...(payload.urlMeta === undefined
+      ? {}
+      : { urlMeta: cloneUrlMeta(payload.urlMeta) }),
   };
 }
 
@@ -167,9 +220,40 @@ function cloneSourceApp(
   };
 }
 
+function effectiveKindClock(
+  clocks: Readonly<Record<string, HybridClock>>,
+): HybridClock {
+  const kindClock = fieldClock(clocks, "kind");
+  const payloadClock = fieldClock(clocks, "payload");
+  return compareClock(kindClock, payloadClock) >= 0 ? kindClock : payloadClock;
+}
+
+function selectPasteKind(left: PasteItem, right: PasteItem): PasteItem["kind"] {
+  if (left.kind === right.kind) {
+    return left.kind;
+  }
+  const clockOrder = compareClock(
+    effectiveKindClock(left.fieldClocks),
+    effectiveKindClock(right.fieldClocks),
+  );
+  if (clockOrder < 0) {
+    return right.kind;
+  }
+  if (clockOrder > 0) {
+    return left.kind;
+  }
+  if (left.kind === "text") {
+    return right.kind;
+  }
+  if (right.kind === "text") {
+    return left.kind;
+  }
+  throw new RangeError("Field kind has conflicting values at an equal clock");
+}
+
 function assertPasteCaptureEqual(left: PasteItem, right: PasteItem): void {
   if (
-    left.kind !== right.kind ||
+    !isCompatiblePasteKind(left.kind, right.kind) ||
     left.sourceDeviceId !== right.sourceDeviceId ||
     left.copiedAt !== right.copiedAt ||
     left.contentFingerprint !== right.contentFingerprint ||
@@ -187,10 +271,12 @@ export function mergePasteItem(left: PasteItem, right: PasteItem): PasteItem {
 
   if (
     left.payload.revision === right.payload.revision &&
-    !payloadsEqual(left.payload, right.payload)
+    !payloadContentEqual(left.payload, right.payload)
   ) {
     throw new RangeError("A payload revision cannot contain different content");
   }
+
+  const kind = selectPasteKind(left, right);
 
   const title = selectField(
     "title",
@@ -238,7 +324,7 @@ export function mergePasteItem(left: PasteItem, right: PasteItem): PasteItem {
 
   return {
     id: left.id,
-    kind: left.kind,
+    kind,
     ...(left.sourceApp === undefined
       ? {}
       : { sourceApp: cloneSourceApp(left.sourceApp) }),

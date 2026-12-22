@@ -20,14 +20,19 @@ export function withRichClipboard(
 ): ClipboardPasteHost {
   return {
     write: (id, shouldPaste) => host.write(id, shouldPaste),
-    async writeContent(input, shouldPaste) {
+    /** Recheck ownership after focus returns to the paste target.
+     * @example await richHost.writeContent(input, true, { shouldContinue: isCurrent })
+     */
+    async writeContent(input, shouldPaste, options) {
       if (input.type !== "html") {
         return host.writeContent(input, shouldPaste);
       }
+      if (options?.shouldContinue !== undefined && !options.shouldContinue()) return "cancelled";
       dependencies.write(input.content);
       if (!shouldPaste) return true;
       dependencies.leavePlugin();
       await (dependencies.waitForTarget?.() ?? Promise.resolve());
+      if (options?.shouldContinue !== undefined && !options.shouldContinue()) return "cancelled";
       dependencies.simulatePaste();
       return true;
     },
@@ -88,12 +93,16 @@ function canonicalContentTarget(
   return undefined;
 }
 
+/** Carry shelf ownership through the clipboard-only retry.
+ * @example await pasteCanonicalRecord(record, host, false, () => session.isCurrent())
+ */
 export function pasteCanonicalRecord(
   record: CanonicalClipboardRecord,
   host: ClipboardPasteHost,
   plainText = false,
+  isCurrent?: () => boolean,
 ): Promise<DirectPasteResult> {
-  return performDirectPaste(directPasteTarget(record, plainText), host);
+  return performDirectPaste(directPasteTarget(record, plainText), host, isCurrent);
 }
 
 export async function copyCanonicalRecord(

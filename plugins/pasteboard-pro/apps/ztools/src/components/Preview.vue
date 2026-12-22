@@ -5,9 +5,15 @@ import type { PasteItem } from "@pasteboard-pro/core";
 
 import { loadItemPreview, previewDataUrl } from "../preview-loader";
 
-const props = defineProps<{ item: PasteItem; standalone?: boolean }>();
+const props = defineProps<{
+  item: PasteItem;
+  standalone?: boolean | undefined;
+  rotating?: boolean | undefined;
+  error?: string | undefined;
+}>();
 const emit = defineEmits<{
   close: [];
+  clearError: [];
   paste: [itemId: string, plainText: boolean];
   ocr: [itemId: string];
   rotate: [value: { itemId: string; quarterTurns: -1 | 1 }];
@@ -20,14 +26,12 @@ const previewUrl = ref<string>();
 const previewMediaType = ref<string>();
 const previewError = ref<string>();
 const isActualSize = ref(false);
-const isRotating = ref(false);
 let previewGeneration = 0;
 
 watch(
   () => [props.item.id, props.item.payload.revision] as const,
   async () => {
     isActualSize.value = false;
-    isRotating.value = false;
     const generation = ++previewGeneration;
     previewUrl.value = undefined;
     previewMediaType.value = undefined;
@@ -50,16 +54,19 @@ function toggleActualSize() {
   isActualSize.value = !isActualSize.value;
 }
 
-function handleRotate(quarterTurns: -1 | 1) {
-  if (isRotating.value) return;
-  isRotating.value = true;
+function handleRotate(quarterTurns: -1 | 1): void {
+  if (props.rotating) return;
   isActualSize.value = false;
   emit("rotate", { itemId: props.item.id, quarterTurns });
 }
 </script>
 
 <template>
-  <aside class="preview" :class="{ 'preview--standalone': standalone }" aria-label="内容预览">
+  <aside
+    class="preview"
+    :class="{ 'preview--standalone': standalone, 'preview--has-error': Boolean(error) }"
+    aria-label="内容预览"
+  >
     <header>
       <div>
         <span>{{ item.kind }}</span>
@@ -67,6 +74,10 @@ function handleRotate(quarterTurns: -1 | 1) {
       </div>
       <button type="button" aria-label="关闭预览" @click="emit('close')">×</button>
     </header>
+    <p v-if="error" class="preview-error" role="alert">
+      <span>{{ error }}</span>
+      <button type="button" aria-label="关闭错误提示" @click="emit('clearError')">×</button>
+    </p>
     <div v-if="previewUrl && previewMediaType?.startsWith('image/')" class="preview-body">
       <div class="media" :class="{ 'media--actual-size': isActualSize }">
         <img
@@ -92,7 +103,8 @@ function handleRotate(quarterTurns: -1 | 1) {
           <button
             type="button"
             class="secondary icon-button"
-            :disabled="isRotating"
+            :disabled="Boolean(rotating)"
+            :aria-busy="Boolean(rotating)"
             aria-label="向左旋转"
             title="向左旋转"
             @click="handleRotate(-1)"
@@ -100,7 +112,8 @@ function handleRotate(quarterTurns: -1 | 1) {
           <button
             type="button"
             class="secondary icon-button"
-            :disabled="isRotating"
+            :disabled="Boolean(rotating)"
+            :aria-busy="Boolean(rotating)"
             aria-label="向右旋转"
             title="向右旋转"
             @click="handleRotate(1)"
@@ -137,6 +150,43 @@ function handleRotate(quarterTurns: -1 | 1) {
   background: color-mix(in srgb, var(--pb-glass-strong) 94%, transparent);
   box-shadow: 0 24px 60px var(--pb-shadow);
   backdrop-filter: blur(30px);
+}
+
+.preview--has-error {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.preview-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid color-mix(in srgb, #e5484d 45%, var(--pb-line));
+  border-radius: 10px;
+  background: color-mix(in srgb, #e5484d 14%, var(--pb-glass));
+  color: #d93036;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.preview-error button {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 15px;
+  line-height: 1;
+}
+
+@media (prefers-color-scheme: dark) {
+  .preview-error {
+    color: #ff8a8f;
+  }
 }
 
 .preview--standalone {

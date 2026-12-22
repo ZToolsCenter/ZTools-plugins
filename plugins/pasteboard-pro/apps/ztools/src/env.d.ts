@@ -15,9 +15,17 @@ import type { WindowPreferences } from "../preload/window-preferences";
 import type { ListOrders } from "../preload/list-order-store";
 import type { ClearClipboardHistoryResult } from "../preload/clear-history";
 import type { MirrorImageRetrySummary } from "../preload/mirror-image-retry-types";
+import type { PasteStackMonitorStatus } from "../preload/paste-stack-monitor-protocol";
 import type { PasteStackState } from "@pasteboard-pro/core";
 
+import type { HideShelfWindowOptions, ShelfHiddenDetail, ShelfShownDetail } from "../preload/window";
+
 declare global {
+  interface WindowEventMap {
+    "pasteboard-pro:shelf-hidden": CustomEvent<ShelfHiddenDetail | undefined>;
+    "pasteboard-pro:shelf-shown": CustomEvent<ShelfShownDetail>;
+  }
+
   interface Window {
     pasteboardPro?: Readonly<{
       getHostCompatibility(): {
@@ -61,8 +69,8 @@ declare global {
       savePrivacySettings(settings: PrivacySettings): Promise<PrivacySettings>;
       setCapturePause(pause: CapturePauseState): Promise<PrivacySettings>;
       pasteHostItem(hostItemId: string): Promise<DirectPasteResult>;
-      pasteContent(content: ClipboardWriteContent): Promise<DirectPasteResult>;
-      pasteItem(itemId: string, plainText?: boolean): Promise<DirectPasteResult>;
+      pasteContent(content: ClipboardWriteContent, expectedShowSeq?: number): Promise<DirectPasteResult>;
+      pasteItem(itemId: string, plainText?: boolean, expectedShowSeq?: number): Promise<DirectPasteResult>;
       copyItem(itemId: string, plainText?: boolean): Promise<void>;
       createTextItem(
         text: string,
@@ -110,8 +118,10 @@ declare global {
       getListOrders(): Promise<ListOrders>;
       saveListOrder(scope: string, itemIds: readonly string[]): Promise<ListOrders>;
       getPasteStack(): Promise<PasteStackState>;
-      savePasteStack(state: PasteStackState): Promise<PasteStackState>;
+      getPasteStackMonitorStatus?(): PasteStackMonitorStatus;
+      savePasteStack(state: PasteStackState, expectedShowSeq?: number): Promise<PasteStackState | undefined>;
       setShelfExpanded?(expanded: boolean, extraHeight?: number): void;
+      hideShelfWindow?(options?: HideShelfWindowOptions): Promise<boolean>;
       openPanel(
         panel: "privacy" | "sync" | "preview" | "editor" | "whatsnew",
         params?: Readonly<Record<string, string>>,

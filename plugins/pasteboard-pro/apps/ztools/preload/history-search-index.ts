@@ -93,18 +93,27 @@ export class HistorySearchIndex {
   }
 }
 
+/** Maximum UTF-16 code units kept in paged card previews for text, HTML, and OCR. */
+export const HISTORY_CARD_PREVIEW_LIMIT = 4_096;
+
 /** The list gets bounded previews; clipboard actions always fetch full records. */
 function historyCard(item: PasteItem): PasteItem {
-  return {
+  const truncated =
+    (item.payload.text !== undefined && item.payload.text.length > HISTORY_CARD_PREVIEW_LIMIT) ||
+    (item.payload.html !== undefined && item.payload.html.length > HISTORY_CARD_PREVIEW_LIMIT) ||
+    (item.ocrText !== undefined && item.ocrText.length > HISTORY_CARD_PREVIEW_LIMIT);
+  const card: PasteItem & { previewTruncated?: boolean } = {
     ...item,
     ...(item.title === undefined ? {} : { title: item.title.slice(0, 1_024) }),
-    ...(item.ocrText === undefined ? {} : { ocrText: item.ocrText.slice(0, 4_096) }),
+    ...(item.ocrText === undefined ? {} : { ocrText: item.ocrText.slice(0, HISTORY_CARD_PREVIEW_LIMIT) }),
     payload: {
       ...item.payload,
-      ...(item.payload.text === undefined ? {} : { text: item.payload.text.slice(0, 4_096) }),
-      ...(item.payload.html === undefined ? {} : { html: item.payload.html.slice(0, 4_096) }),
+      ...(item.payload.text === undefined ? {} : { text: item.payload.text.slice(0, HISTORY_CARD_PREVIEW_LIMIT) }),
+      ...(item.payload.html === undefined ? {} : { html: item.payload.html.slice(0, HISTORY_CARD_PREVIEW_LIMIT) }),
     },
+    ...(truncated ? { previewTruncated: true } : {}),
   };
+  return card;
 }
 
 /** Normalize searchable fields once per change, retaining originals for display/paste. */

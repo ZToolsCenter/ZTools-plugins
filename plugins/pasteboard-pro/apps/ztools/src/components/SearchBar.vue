@@ -34,7 +34,15 @@ watch(
     lastEmittedValue = value;
     if (composing) return;
     draft.value = value;
-    if (value.length > 0) expanded.value = true;
+    if (value.length > 0) {
+      expanded.value = true;
+    } else if (
+      props.collapsible &&
+      !props.keepExpanded &&
+      document.activeElement !== input.value
+    ) {
+      expanded.value = false;
+    }
   },
 );
 
@@ -109,16 +117,26 @@ function handleCompositionEnd(event: CompositionEvent): void {
   emitInputValue(target.value);
 }
 
+function handleShelfHidden(): void {
+  composing = false;
+  outsidePointer = false;
+  lastEmittedValue = "";
+  draft.value = "";
+  expanded.value = !props.collapsible;
+}
+
 onMounted(() => {
   document.addEventListener("pointerdown", handleDocumentPointerDown, true);
   document.addEventListener("click", handleDocumentClick, true);
   document.addEventListener("pointercancel", handleDocumentClick, true);
+  window.addEventListener("pasteboard-pro:shelf-hidden", handleShelfHidden);
 });
 
 onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", handleDocumentPointerDown, true);
   document.removeEventListener("click", handleDocumentClick, true);
   document.removeEventListener("pointercancel", handleDocumentClick, true);
+  window.removeEventListener("pasteboard-pro:shelf-hidden", handleShelfHidden);
 });
 
 function handleKeydown(event: KeyboardEvent): void {

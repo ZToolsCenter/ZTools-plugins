@@ -66,7 +66,7 @@ const footerTitle = computed(() => {
         alt=""
         @error="onFaviconError"
       />
-      <SourceAppIcon v-else :source-app="item.sourceApp" :fallback="initial" />
+      <SourceAppIcon v-else :source-app="item.sourceApp" :fallback="initial" :lazy="true" />
       <span :title="headerTitle" :alt="headerTitle">{{ headerTitle }}</span>
     </span>
     <time :datetime="item.copiedAt" :title="new Date(item.copiedAt).toLocaleString()">{{ copiedTimeLabel(item.copiedAt) }}</time>
@@ -93,6 +93,7 @@ const footerTitle = computed(() => {
         v-if="item.sourceApp"
         :source-app="item.sourceApp"
         :fallback="initial"
+        :lazy="true"
         class="modern-card-summary__app-icon"
       />
       <span class="modern-card-summary__text">{{ footerSummary }}</span>

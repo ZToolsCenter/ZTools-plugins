@@ -1,11 +1,18 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, toRef, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, ref, toRef, watch } from "vue";
 
 import type { PasteItem, Pinboard } from "@pasteboard-pro/core";
 
+import type { ShelfUiVersion } from "../../preload/window-preferences";
 import type { ListReorderRequest } from "../list-order";
+import { shelfUiVersionKey } from "../shelf-presentation";
 import { usePointerCardReorder } from "../use-pointer-card-reorder";
-import { timelineFocusOffset, timelineRange } from "../virtual-timeline";
+import {
+  estimateTimelineCardSize,
+  estimateTimelineViewport,
+  timelineFocusOffset,
+  timelineRange,
+} from "../virtual-timeline";
 import PasteCard from "./PasteCard.vue";
 
 const props = withDefaults(
@@ -36,11 +43,14 @@ const emit = defineEmits<{
   pointerReorderActive: [active: boolean];
 }>();
 
+const uiVersion = inject(shelfUiVersionKey, ref<ShelfUiVersion>("modern"));
 const track = ref<HTMLElement | null>();
 const followLatest = ref(true);
 const offset = ref(0);
-const viewport = ref(800);
-const cardSize = ref(240);
+const viewport = ref(estimateTimelineViewport(props.vertical));
+const cardSize = ref(
+  estimateTimelineCardSize(uiVersion.value, props.vertical, props.compact),
+);
 const gap = computed(() => props.vertical && props.compact ? 8 : 12);
 const stride = computed(() => cardSize.value + gap.value);
 const selectedIdSet = computed(() => new Set(props.selectedIds));
@@ -107,6 +117,7 @@ const contentStyle = computed(() => {
 });
 let resizeObserver: ResizeObserver | undefined;
 let itemsRevision = 0;
+let measureSeq = 0;
 
 function slotStyle(index: number): Record<string, string> {
   return props.vertical
@@ -119,8 +130,10 @@ function scrollOffset(element: HTMLElement): number {
 }
 
 function setScrollOffset(element: HTMLElement, value: number): void {
-  if (props.vertical) element.scrollTop = value;
-  else element.scrollLeft = value;
+  if (scrollOffset(element) !== value) {
+    if (props.vertical) element.scrollTop = value;
+    else element.scrollLeft = value;
+  }
   updateFollowLatest();
 }
 
@@ -137,14 +150,29 @@ function updateFollowLatest(): void {
 function measureTrack(): void {
   const element = track.value;
   if (element == null) return;
+  measureSeq += 1;
   const css = getComputedStyle(element);
-  cardSize.value = props.vertical
-    ? Number.parseFloat(css.getPropertyValue("--pb-card-height")) || 142
-    : Number.parseFloat(css.getPropertyValue("--pb-card-width")) || 240;
+  const fallbackCardSize = estimateTimelineCardSize(
+    uiVersion.value,
+    props.vertical,
+    props.compact,
+  );
+  const measuredCardSize = props.vertical
+    ? Number.parseFloat(css.getPropertyValue("--pb-card-height")) || fallbackCardSize
+    : Number.parseFloat(css.getPropertyValue("--pb-card-width")) || fallbackCardSize;
+  if (Math.abs(measuredCardSize - cardSize.value) > 0.5) {
+    cardSize.value = measuredCardSize;
+  }
   const padding = props.vertical
-    ? Number.parseFloat(css.paddingTop) + Number.parseFloat(css.paddingBottom)
-    : Number.parseFloat(css.paddingLeft) + Number.parseFloat(css.paddingRight);
-  viewport.value = Math.max(1, (props.vertical ? element.clientHeight : element.clientWidth) - padding);
+    ? (Number.parseFloat(css.paddingTop) || 0) + (Number.parseFloat(css.paddingBottom) || 0)
+    : (Number.parseFloat(css.paddingLeft) || 0) + (Number.parseFloat(css.paddingRight) || 0);
+  const rawExtent = props.vertical ? element.clientHeight : element.clientWidth;
+  if (rawExtent > 0) {
+    const measuredViewport = Math.max(1, rawExtent - padding);
+    if (Math.abs(measuredViewport - viewport.value) > 0.5) {
+      viewport.value = measuredViewport;
+    }
+  }
   updateFollowLatest();
 }
 
@@ -157,6 +185,7 @@ function restoreViewportForItems(
   previousItems: readonly PasteItem[],
 ): void {
   const revision = ++itemsRevision;
+  const measureBeforeTick = measureSeq;
   const shouldFollow = followLatest.value;
   const previousIndex = previousItems.length === 0
     ? 0 : Math.min(previousItems.length - 1, Math.floor(offset.value / stride.value));
@@ -168,7 +197,9 @@ function restoreViewportForItems(
   offset.value = nextOffset;
   void nextTick(() => {
     if (revision !== itemsRevision || track.value == null) return;
-    measureTrack();
+    if (measureSeq === measureBeforeTick) {
+      measureTrack();
+    }
     setScrollOffset(track.value, nextOffset);
     if (nextOffset === 0 && items[0] !== undefined && items[0].id !== previousItems[0]?.id) {
       emit("latestVisible", items[0].id);
@@ -207,19 +238,32 @@ async function focusItem(itemId: string): Promise<void> {
   card?.focus({ preventScroll: true });
 }
 
-defineExpose({ focusItem });
+function scrollToStart(): void {
+  itemsRevision += 1;
+  reorder.cancelPointerReorder();
+  offset.value = 0;
+  followLatest.value = true;
+  const element = track.value;
+  if (element == null) return;
+  if (props.vertical) element.scrollTop = 0;
+  else element.scrollLeft = 0;
+}
+
+defineExpose({ focusItem, scrollToStart });
 
 watch(track, (element) => {
   resizeObserver?.disconnect();
   if (element == null) return;
   measureTrack();
-  resizeObserver = new ResizeObserver(measureTrack);
-  resizeObserver.observe(element);
+  if (typeof ResizeObserver !== "undefined") {
+    resizeObserver = new ResizeObserver(measureTrack);
+    resizeObserver.observe(element);
+  }
   const itemId = effectiveItems.value[0]?.id;
   if (itemId !== undefined && followLatest.value) emit("latestVisible", itemId);
 }, { flush: "post" });
 
-watch(() => [props.vertical, props.compact], async () => {
+watch(() => [props.vertical, props.compact, uiVersion.value], async () => {
   reorder.cancelPointerReorder();
   const index = Math.floor(offset.value / stride.value);
   await nextTick();

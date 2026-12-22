@@ -9,16 +9,29 @@ import {
 } from "./clipboard-host-normalization";
 import {
   hasHistoryClearIdentity,
+  historyClearIdentity,
   MAX_HISTORY_CLEAR_IDENTITIES,
+  mergeHistoryClearIdentities,
+  mergeHistoryClearIdentityLists,
 } from "./history-clear-identity";
 import {
   getOptionalDocument,
   putWithConflictRetry,
 } from "./clipboard-document-database";
+import {
+  copySortedIdentities,
+  partitionIdentitiesForShards,
+  readShardedIdentities,
+  shardDocumentId,
+  subtractShardedIdentities,
+  validateShardIds,
+  writeShardDocument,
+} from "./history-clear-boundary-shards";
 
 const DOCUMENT_ID_PREFIX = "pasteboard-pro:history-clear-boundary:";
 const DOCUMENT_TYPE = "pasteboard-pro-history-clear-boundary";
 const MAX_ID_LENGTH = 4096;
+const MAX_ROLLOVER_RETRIES = 3;
 
 type HistoryClearBoundaryDocument = Readonly<{
   _id: string;
@@ -28,16 +41,47 @@ type HistoryClearBoundaryDocument = Readonly<{
   deviceIdHash: string;
   through: HostCursor;
   clearedIdentities: readonly string[];
+  shardIds?: readonly string[];
 }>;
 
-const CURSOR_IDENTITY_PATTERN = /^[0-9a-f]{64}$/u;
+type ParsedPrimaryBoundary = Readonly<{
+  through: HostCursor;
+  clearedIdentities: readonly string[];
+  shardIds?: readonly string[];
+}>;
+
+/** Optional tuning for sharded clear-boundary persistence. */
+export type AdvanceHistoryClearBoundaryOptions = Readonly<{
+  shardCapacity?: number;
+}>;
+
+class ShardRolloverSignal {
+  readonly current: ParsedPrimaryBoundary | undefined;
+  readonly revision: string | undefined;
+
+  constructor(
+    current: ParsedPrimaryBoundary | undefined,
+    revision: string | undefined,
+  ) {
+    this.current = current;
+    this.revision = revision;
+  }
+}
 
 function invalidBoundary(): TypeError {
   return new TypeError("History clear boundary is invalid");
 }
 
-function boundaryCapacityExceeded(): RangeError {
-  return new RangeError("History clear boundary capacity exceeded");
+function resolveShardCapacity(value: number | undefined): number {
+  const capacity = value ?? MAX_HISTORY_CLEAR_IDENTITIES;
+  if (
+    !Number.isSafeInteger(capacity) ||
+    capacity < 1 ||
+    capacity > MAX_HISTORY_CLEAR_IDENTITIES
+  ) {
+    throw invalidBoundary();
+  }
+  return capacity;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -114,27 +158,8 @@ export function copyHistoryClearBoundary(value: unknown): HistoryClearBoundary {
     }
 
     const through = normalizeCursor(value.through);
-    const identities = value.clearedIdentities;
-    if (through === undefined || !Array.isArray(identities)) throw invalidBoundary();
-    if (identities.length > MAX_HISTORY_CLEAR_IDENTITIES) {
-      throw boundaryCapacityExceeded();
-    }
-    if (identities.length === 0) throw invalidBoundary();
-
-    const copy: string[] = [];
-    for (let index = 0; index < identities.length; index += 1) {
-      const identity = identities[index];
-      const previous = copy[index - 1];
-      if (
-        typeof identity !== "string" ||
-        !CURSOR_IDENTITY_PATTERN.test(identity) ||
-        (index > 0 && previous !== undefined && previous >= identity)
-      ) {
-        throw invalidBoundary();
-      }
-      copy.push(identity);
-    }
-
+    if (through === undefined) throw invalidBoundary();
+    const copy = copySortedIdentities(value.clearedIdentities);
     if (!hasHistoryClearIdentity(copy, through)) throw invalidBoundary();
     return {
       through: { id: through.id, timestamp: through.timestamp },
@@ -144,12 +169,6 @@ export function copyHistoryClearBoundary(value: unknown): HistoryClearBoundary {
     if (
       error instanceof TypeError &&
       error.message === "History clear boundary is invalid"
-    ) {
-      throw error;
-    }
-    if (
-      error instanceof RangeError &&
-      error.message === "History clear boundary capacity exceeded"
     ) {
       throw error;
     }
@@ -163,11 +182,11 @@ function deviceIdentity(deviceId: unknown): Readonly<{ id: string; hash: string 
   return { id: `${DOCUMENT_ID_PREFIX}${hash}`, hash };
 }
 
-function storedBoundary(
+function parsePrimaryDocument(
   value: unknown,
   expectedId: string,
   expectedDeviceHash: string,
-): HistoryClearBoundary | undefined {
+): ParsedPrimaryBoundary | undefined {
   if (value === undefined) return undefined;
   if (!isRecord(value)) throw invalidBoundary();
 
@@ -179,6 +198,7 @@ function storedBoundary(
     "deviceIdHash",
     "through",
     "clearedIdentities",
+    "shardIds",
   ]);
   const revisionIsValid = !Object.hasOwn(value, "_rev") ||
     (typeof value._rev === "string" && value._rev.trim().length > 0);
@@ -192,87 +212,215 @@ function storedBoundary(
   ) {
     throw invalidBoundary();
   }
-  return copyHistoryClearBoundary({
-    through: value.through,
-    clearedIdentities: value.clearedIdentities,
-  });
+  const through = normalizeCursor(value.through);
+  if (through === undefined) throw invalidBoundary();
+  const clearedIdentities = copySortedIdentities(
+    value.clearedIdentities,
+    MAX_HISTORY_CLEAR_IDENTITIES,
+  );
+  const shardIds = Object.hasOwn(value, "shardIds")
+    ? validateShardIds(value.shardIds, expectedId)
+    : undefined;
+  if (!hasHistoryClearIdentity(clearedIdentities, through)) {
+    throw invalidBoundary();
+  }
+  return {
+    through: { id: through.id, timestamp: through.timestamp },
+    clearedIdentities,
+    ...(shardIds === undefined ? {} : { shardIds }),
+  };
 }
 
+function buildPrimaryDocument(
+  identity: Readonly<{ id: string; hash: string }>,
+  revision: string | undefined,
+  through: HostCursor,
+  clearedIdentities: readonly string[],
+  shardIds: readonly string[] | undefined,
+): HistoryClearBoundaryDocument {
+  return {
+    _id: identity.id,
+    ...(revision === undefined ? {} : { _rev: revision }),
+    type: DOCUMENT_TYPE,
+    schemaVersion: 1,
+    deviceIdHash: identity.hash,
+    through: { id: through.id, timestamp: through.timestamp },
+    clearedIdentities: [...clearedIdentities],
+    ...(shardIds === undefined || shardIds.length === 0 ? {} : { shardIds: [...shardIds] }),
+  };
+}
+
+/**
+ * Read the device's full clear boundary, seamlessly assembling any overflow shards.
+ *
+ * @example
+ * const boundary = await readHistoryClearBoundary(database, "device-one");
+ */
 export async function readHistoryClearBoundary(
   database: ZToolsDocumentDatabase,
   deviceId: string,
 ): Promise<HistoryClearBoundary | undefined> {
   const identity = deviceIdentity(deviceId);
   const document = await getOptionalDocument(database, identity.id);
-  return storedBoundary(document, identity.id, identity.hash);
+  const primary = parsePrimaryDocument(document, identity.id, identity.hash);
+  if (primary === undefined) return undefined;
+  if (primary.shardIds === undefined) {
+    return {
+      through: primary.through,
+      clearedIdentities: primary.clearedIdentities,
+    };
+  }
+  const shardLists = await readShardedIdentities(
+    database,
+    primary.shardIds,
+    identity.hash,
+  );
+  const merged = mergeHistoryClearIdentityLists([
+    primary.clearedIdentities,
+    ...shardLists,
+  ]);
+  if (!hasHistoryClearIdentity(merged, primary.through)) {
+    throw invalidBoundary();
+  }
+  return {
+    through: primary.through,
+    clearedIdentities: merged,
+  };
 }
 
+/**
+ * Union new cleared host identities into the device's boundary, automatically
+ * rolling overflow identities into content-addressed shards so cumulative clears
+ * beyond 100,000 identities never fail with capacity errors.
+ *
+ * @example
+ * await advanceHistoryClearBoundary(database, "device-one", boundary);
+ */
 export async function advanceHistoryClearBoundary(
   database: ZToolsDocumentDatabase,
   deviceId: string,
   boundary: HistoryClearBoundary,
+  options?: AdvanceHistoryClearBoundaryOptions,
 ): Promise<void> {
   const identity = deviceIdentity(deviceId);
   const candidate = copyHistoryClearBoundary(boundary);
+  const shardCapacity = resolveShardCapacity(options?.shardCapacity);
 
-  await putWithConflictRetry(
-    database,
-    identity.id,
-    (revision, currentDocument) => {
-      const current = storedBoundary(currentDocument, identity.id, identity.hash);
-      const through = current !== undefined &&
-        compareCursor(current.through, candidate.through) > 0
-        ? current.through
-        : candidate.through;
-      const clearedIdentities = unionIdentities(
-        current?.clearedIdentities ?? [],
+  let preparedShards: Readonly<{
+    sourceRevision: string | undefined;
+    activeIdentities: readonly string[];
+    shardIds: readonly string[];
+  }> | undefined;
+  let rolloverAttempts = 0;
+
+  while (true) {
+    try {
+      await putWithConflictRetry(
+        database,
+        identity.id,
+        (revision, currentDocument) => {
+          const current = parsePrimaryDocument(
+            currentDocument,
+            identity.id,
+            identity.hash,
+          );
+          const through = current !== undefined &&
+            compareCursor(current.through, candidate.through) > 0
+            ? current.through
+            : candidate.through;
+          if (
+            preparedShards !== undefined &&
+            preparedShards.sourceRevision === revision
+          ) {
+            return buildPrimaryDocument(
+              identity,
+              revision,
+              through,
+              preparedShards.activeIdentities,
+              preparedShards.shardIds,
+            );
+          }
+          const mergedActive = mergeHistoryClearIdentities(
+            current?.clearedIdentities ?? [],
+            candidate.clearedIdentities,
+          );
+          if (
+            mergedActive.length <= shardCapacity &&
+            hasHistoryClearIdentity(mergedActive, through)
+          ) {
+            return buildPrimaryDocument(
+              identity,
+              revision,
+              through,
+              mergedActive,
+              current?.shardIds,
+            );
+          }
+          throw new ShardRolloverSignal(current, revision);
+        },
+      );
+      return;
+    } catch (error) {
+      if (!(error instanceof ShardRolloverSignal)) {
+        throw error;
+      }
+      rolloverAttempts += 1;
+      if (rolloverAttempts > MAX_ROLLOVER_RETRIES) {
+        const conflictError = new Error("Database conflict") as Error & {
+          status: number;
+          statusCode: number;
+        };
+        conflictError.name = "ZToolsDatabaseError";
+        conflictError.status = 409;
+        conflictError.statusCode = 409;
+        throw conflictError;
+      }
+      const existingShardIds = error.current?.shardIds ?? [];
+      const existingShardedLists = existingShardIds.length === 0
+        ? []
+        : await readShardedIdentities(database, existingShardIds, identity.hash);
+      const mergedActive = mergeHistoryClearIdentities(
+        error.current?.clearedIdentities ?? [],
         candidate.clearedIdentities,
       );
-      return {
-        _id: identity.id,
-        ...(revision === undefined ? {} : { _rev: revision }),
-        type: DOCUMENT_TYPE,
-        schemaVersion: 1,
-        deviceIdHash: identity.hash,
-        through: { id: through.id, timestamp: through.timestamp },
-        clearedIdentities,
-      } satisfies HistoryClearBoundaryDocument;
-    },
-  );
-}
-
-function unionIdentities(
-  left: readonly string[],
-  right: readonly string[],
-): string[] {
-  const result: string[] = [];
-  let leftIndex = 0;
-  let rightIndex = 0;
-  while (leftIndex < left.length || rightIndex < right.length) {
-    const leftValue = left[leftIndex];
-    const rightValue = right[rightIndex];
-    let next: string;
-    if (leftValue === undefined) {
-      next = rightValue!;
-      rightIndex += 1;
-    } else if (rightValue === undefined) {
-      next = leftValue;
-      leftIndex += 1;
-    } else if (leftValue < rightValue) {
-      next = leftValue;
-      leftIndex += 1;
-    } else if (rightValue < leftValue) {
-      next = rightValue;
-      rightIndex += 1;
-    } else {
-      next = leftValue;
-      leftIndex += 1;
-      rightIndex += 1;
-    }
-    result.push(next);
-    if (result.length > MAX_HISTORY_CLEAR_IDENTITIES) {
-      throw boundaryCapacityExceeded();
+      const through = error.current !== undefined &&
+        compareCursor(error.current.through, candidate.through) > 0
+        ? error.current.through
+        : candidate.through;
+      const throughIdentity = historyClearIdentity(through);
+      const dedupedActive = subtractShardedIdentities(
+        mergedActive,
+        existingShardedLists,
+        throughIdentity,
+      );
+      if (dedupedActive.length <= shardCapacity) {
+        preparedShards = {
+          sourceRevision: error.revision,
+          activeIdentities: dedupedActive,
+          shardIds: existingShardIds,
+        };
+        continue;
+      }
+      const { sealedChunks, activeIdentities } = partitionIdentitiesForShards(
+        dedupedActive,
+        throughIdentity,
+        shardCapacity,
+      );
+      const nextShardIds = [...existingShardIds];
+      const knownShardIds = new Set(nextShardIds);
+      for (const chunk of sealedChunks) {
+        const shardId = shardDocumentId(identity.id, chunk);
+        await writeShardDocument(database, shardId, identity.hash, chunk);
+        if (!knownShardIds.has(shardId)) {
+          knownShardIds.add(shardId);
+          nextShardIds.push(shardId);
+        }
+      }
+      preparedShards = {
+        sourceRevision: error.revision,
+        activeIdentities,
+        shardIds: nextShardIds,
+      };
     }
   }
-  return result;
 }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from "vue";
+import { computed, onMounted, onUnmounted } from "vue";
 import { CURRENT_APP_VERSION } from "../whats-new";
+import { getBundledWhatsNewRelease } from "../whats-new-source";
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   version?: string;
   standalone?: boolean;
 }>(), { version: CURRENT_APP_VERSION });
@@ -11,50 +12,7 @@ const emit = defineEmits<{
   close: [];
 }>();
 
-const features = [
-  {
-    icon: "✨",
-    title: "新版浮窗与界面切换",
-    badge: "全新外观",
-    tagClass: "badge--violet",
-    desc: "保留 Paste 标识，短搜索框与收藏分组集中在顶部；新版卡片和设置保持统一风格，通用设置中可随时切回旧版界面。",
-  },
-  {
-    icon: "🔎",
-    title: "搜索展开与多选粘贴",
-    badge: "操作优化",
-    tagClass: "badge--blue",
-    desc: "搜索框展开、收起加入过渡动画，输入时合并重复检索；完善多选计数、混合类型粘贴提示与连续粘贴队列。",
-  },
-  {
-    icon: "🖱️",
-    title: "卡片与分组拖动排序",
-    badge: "拖动整理",
-    tagClass: "badge--amber",
-    desc: "改进列表内卡片排序和拖动预览，收藏分组通过拖动把手调整顺序；新建分组和分组菜单也采用新版样式。",
-  },
-  {
-    icon: "🖼️",
-    title: "背景图片与主题编辑",
-    badge: "自定义",
-    tagClass: "badge--emerald",
-    desc: "背景图片支持裁切、旋转、缩放和比例调整，并可设置平铺等渲染方式；磨砂效果可选，卡片和背景底色可单独调整。",
-  },
-  {
-    icon: "🛡️",
-    title: "应用来源与隐私设置",
-    badge: "设置完善",
-    tagClass: "badge--pink",
-    desc: "通过应用图标辨认复制来源，用应用选择列表设置屏蔽项；屏幕共享隐藏浮窗默认关闭，开关选择可持久保存。",
-  },
-  {
-    icon: "🗂️",
-    title: "历史保存与清空修复",
-    badge: "可靠性",
-    tagClass: "badge--cyan",
-    desc: "改进历史图片保存失败后的重试，并抑制清空后已清理旧项再次导入；读取或保存清理状态失败时停止后续清空操作。",
-  },
-];
+const release = computed(() => getBundledWhatsNewRelease(props.version));
 
 function handleKeydown(event: KeyboardEvent) {
   if (event.key === "Escape") {
@@ -85,15 +43,19 @@ onUnmounted(() => {
       <header class="whats-new-header">
         <div class="whats-new-tag">
           <span class="pulse-dot"></span>
-          <span>🚀 版本更新 {{ version }} · {{ features.length }} 项更新</span>
+          <span>🚀 版本更新 {{ release.version }} · {{ release.features.length }} 项更新</span>
         </div>
         <button type="button" class="whats-new-close" aria-label="关闭更新日志" @click="emit('close')">×</button>
-        <h2 id="whats-new-title" class="whats-new-title">新版界面与使用体验优化</h2>
-        <p class="whats-new-subtitle">更集中地浏览、搜索和整理剪贴板历史</p>
+        <h2 id="whats-new-title" class="whats-new-title">{{ release.title }}</h2>
+        <p class="whats-new-subtitle">{{ release.subtitle }}</p>
       </header>
 
       <div class="whats-new-body">
-        <div v-for="feature in features" :key="feature.title" class="feature-card">
+        <div
+          v-for="(feature, index) in release.features"
+          :key="`${feature.badge}-${index}-${feature.title}`"
+          class="feature-card"
+        >
           <div class="feature-card__icon-wrap">
             <span class="feature-card__icon" role="img" aria-hidden="true">{{ feature.icon }}</span>
           </div>
@@ -102,7 +64,7 @@ onUnmounted(() => {
               <h3 class="feature-card__title">{{ feature.title }}</h3>
               <span class="feature-card__badge" :class="feature.tagClass">{{ feature.badge }}</span>
             </div>
-            <p class="feature-card__desc">{{ feature.desc }}</p>
+            <p v-if="feature.desc" class="feature-card__desc">{{ feature.desc }}</p>
           </div>
         </div>
       </div>
@@ -340,6 +302,8 @@ onUnmounted(() => {
 }
 
 .feature-card__badge {
+  flex-shrink: 0;
+  white-space: nowrap;
   font-size: 10px;
   font-weight: 600;
   padding: 2px 7px;

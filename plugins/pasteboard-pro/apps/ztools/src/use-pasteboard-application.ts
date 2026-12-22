@@ -13,8 +13,11 @@ export function usePasteboardApplication() {
   const status = ref("本地历史已就绪");
   const paused = ref(false);
   const startupError = ref<string>();
-  // The application needs only Shelf's exposed focus handle, not its SFC type.
-  const shelfView = ref<{ focusItem(itemId: string): Promise<void> | void }>();
+  // The application needs only Shelf's exposed focus/scroll handle, not its SFC type.
+  const shelfView = ref<{
+    focusItem(itemId: string): Promise<void> | void;
+    scrollToStart(): void;
+  }>();
   const history = useApplicationHistory(context, status,
     (): Promise<void> => actions.updatePasteStack({ type: "clear" }));
   const settings = useApplicationSettings(context, history.state, status, paused,
@@ -25,6 +28,9 @@ export function usePasteboardApplication() {
   function focusListCard(itemId: string | undefined): void {
     if (itemId === undefined) return;
     void shelfView.value?.focusItem(itemId);
+  }
+  function scrollTimelineToStart(): void {
+    shelfView.value?.scrollToStart();
   }
   function openWhatsNew(): void { window.pasteboardPro?.openPanel("whatsnew"); }
   function closeWindow(): void { window.close(); }
@@ -47,7 +53,7 @@ export function usePasteboardApplication() {
     context, history, settings, actions, togglePause, focusListCard,
   );
   useApplicationLifecycle(context, history, settings, actions,
-    { status, paused, startupError, onKeydown, openWhatsNew });
+    { status, paused, startupError, onKeydown, openWhatsNew, focusListCard, scrollTimelineToStart });
   return {
     ...history, ...settings, ...actions,
     panelMode: context.panelMode, isShelfMode: context.isShelfMode,

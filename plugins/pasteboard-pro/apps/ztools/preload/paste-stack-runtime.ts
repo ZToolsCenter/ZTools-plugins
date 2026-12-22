@@ -1,270 +1,209 @@
-import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import path from "node:path";
-import readline from "node:readline";
-import { pathToFileURL } from "node:url";
-
 import {
   reducePasteStack,
   type PasteStackState,
 } from "@pasteboard-pro/core";
 
-import type {
-  CanonicalClipboardRecord,
-  ZToolsCanonicalClipboardStore,
-} from "./clipboard-store";
-import type { NativeImageApi, NativeImageLike } from "./thumbnail";
+import type { ZToolsCanonicalClipboardStore } from "./clipboard-store";
+import type { NativeImageApi } from "./thumbnail";
 import {
   normalizePasteStackState,
+  type PasteStackChangeOrigin,
   type ZToolsPasteStackStore,
 } from "./paste-stack-store";
+import {
+  PasteStackHeadCache,
+  prepareStackEntry,
+  writePreparedStackItem,
+  type ClipboardWriter,
+  type PreparedStackEntry,
+} from "./paste-stack-clipboard";
+import { PasteStackHookLifecycle } from "./paste-stack-hook-lifecycle";
+import { PasteStackPersistence } from "./paste-stack-persistence";
+import {
+  PasteStackMonitorError,
+  isPasteRequestExpired,
+  toPasteStackError,
+  type PasteStackMonitorStatus,
+} from "./paste-stack-monitor-protocol";
+import type { GlobalPasteHook, GlobalPasteRequestContext } from "./paste-stack-key-hook";
 
-export type GlobalPasteHook = Readonly<{
-  start(
-    callback: () => boolean,
-    onStopped: (reason: "accessibility-required" | "exit" | "error") => void,
-  ): void;
-  stop(): void;
+export {
+  prepareStackItem,
+  writePreparedStackItem,
+  type ClipboardWriter,
+  type PreparedStackItem,
+} from "./paste-stack-clipboard";
+export {
+  PasteStackMonitorError,
+  type GlobalPasteHookStopReason,
+  type PasteStackMonitorStatus,
+} from "./paste-stack-monitor-protocol";
+export {
+  createZToolsGlobalPasteHook,
+  type CreateZToolsGlobalPasteHookOptions,
+  type GlobalPasteHook,
+  type GlobalPasteHookStartOptions,
+  type GlobalPasteRequestContext,
+} from "./paste-stack-key-hook";
+
+/** Optional runtime collaborators for diagnostics, testing, and async image prewarming. */
+export type PasteStackRuntimeOptions = Readonly<{
+  platform?: NodeJS.Platform;
+  now?: () => number;
+  readFile?: (filePath: string) => Promise<Buffer>;
+  onMonitorError?: (error: PasteStackMonitorError, origin?: PasteStackChangeOrigin) => void;
+  onPasteError?: (error: Error, itemId: string) => void;
 }>;
 
-export type ClipboardWriter = Readonly<{
-  write(data: Readonly<{ text?: string; html?: string }>): void;
-  writeText(text: string): void;
-  writeImage(image: NativeImageLike): void;
-  writeBuffer(format: string, buffer: Uint8Array): void;
+type ConsumedSnapshot = Readonly<{
+  requestId?: string;
+  itemId: string;
+  entry: PreparedStackEntry;
+  previousState: PasteStackState;
+  consumedStateVersion: number;
 }>;
 
-export type PreparedStackItem =
-  | Readonly<{ type: "text"; text: string }>
-  | Readonly<{ type: "html"; text: string; html: string }>
-  | Readonly<{ type: "image"; imagePath: string }>
-  | Readonly<{ type: "files"; filePaths: string[] }>;
-
-export function prepareStackItem(
-  record: CanonicalClipboardRecord,
-): PreparedStackItem | null {
-  const filePaths = record.item.payload.filePaths?.filter((value) => value.length > 0);
-  if (filePaths !== undefined && filePaths.length > 0) {
-    return { type: "files", filePaths: [...filePaths] };
-  }
-  const imagePath = record.origin.imagePath;
-  if (record.item.kind === "image" && imagePath !== undefined) {
-    return { type: "image", imagePath };
-  }
-  const text = record.item.payload.text ?? record.item.ocrText ?? "";
-  const html = record.item.payload.html;
-  if (html !== undefined) return { type: "html", text, html };
-  if (text.length > 0) return { type: "text", text };
-  return null;
-}
-
-function escapeXml(value: string): string {
-  return value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&apos;");
-}
-
-function fileListPropertyList(filePaths: readonly string[]): Uint8Array {
-  const values = filePaths.map((filePath) => `<string>${escapeXml(filePath)}</string>`).join("");
-  return Buffer.from(
-    `<?xml version="1.0" encoding="UTF-8"?>` +
-      `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" ` +
-      `"http://www.apple.com/DTDs/PropertyList-1.0.dtd">` +
-      `<plist version="1.0"><array>${values}</array></plist>`,
-    "utf8",
-  );
-}
-
-function windowsFileDropBuffer(filePaths: readonly string[]): Uint8Array {
-  const names = Buffer.from(`${filePaths.join("\0")}\0\0`, "utf16le");
-  const header = Buffer.alloc(20);
-  header.writeUInt32LE(20, 0);
-  header.writeUInt32LE(1, 16);
-  return Buffer.concat([header, names]);
-}
-
-function linuxFileUriList(filePaths: readonly string[]): Uint8Array {
-  return Buffer.from(
-    `${filePaths.map((filePath) => pathToFileURL(filePath).href).join("\r\n")}\r\n`,
-    "utf8",
-  );
-}
-
-function fileClipboardData(
-  filePaths: readonly string[],
-  platform: NodeJS.Platform,
-): Readonly<{ format: string; buffer: Uint8Array }> {
-  if (platform === "darwin") {
-    return { format: "NSFilenamesPboardType", buffer: fileListPropertyList(filePaths) };
-  }
-  if (platform === "win32") {
-    return { format: "FileNameW", buffer: windowsFileDropBuffer(filePaths) };
-  }
-  if (platform === "linux") {
-    return { format: "text/uri-list", buffer: linuxFileUriList(filePaths) };
-  }
-  throw new Error("当前平台不支持文件粘贴");
-}
-
-export function writePreparedStackItem(
-  item: PreparedStackItem,
-  clipboard: ClipboardWriter,
-  nativeImage: NativeImageApi,
-  platform: NodeJS.Platform = process.platform,
-): boolean {
-  if (item.type === "text") {
-    clipboard.writeText(item.text);
-    return true;
-  }
-  if (item.type === "html") {
-    clipboard.write({ text: item.text, html: item.html });
-    return true;
-  }
-  if (item.type === "files") {
-    const data = fileClipboardData(item.filePaths, platform);
-    clipboard.writeBuffer(data.format, data.buffer);
-    return true;
-  }
-  const image = nativeImage.createFromPath(item.imagePath);
-  if (image.isEmpty()) return false;
-  clipboard.writeImage(image);
-  return true;
-}
-
-export function createZToolsGlobalPasteHook(options: Readonly<{
-  simulatePaste(): void;
-  pythonPath?: string;
-  scriptPath?: string;
-}>): GlobalPasteHook | undefined {
-  if (process.platform !== "darwin") return undefined;
-  let child: ChildProcessWithoutNullStreams | undefined;
-  const intentionallyStopped = new WeakSet<ChildProcessWithoutNullStreams>();
-  return {
-    start(callback, onStopped) {
-      if (child !== undefined) return;
-      const monitor = spawn(
-        options.pythonPath ?? "/usr/bin/python3",
-        [options.scriptPath ?? path.join(__dirname, "paste-stack-key-monitor.py")],
-        { stdio: ["pipe", "pipe", "pipe"] },
-      );
-      child = monitor;
-      monitor.stderr.resume();
-      monitor.stdin.on("error", () => undefined);
-      let stopReason: "accessibility-required" | "exit" | "error" = "exit";
-      monitor.on("error", () => {
-        stopReason = "error";
-      });
-      const lines = readline.createInterface({ input: monitor.stdout });
-      lines.on("line", (line) => {
-        if (line === "accessibility-required") {
-          stopReason = "accessibility-required";
-          return;
-        }
-        const match = /^paste:(\d+)$/u.exec(line);
-        if (match === null || child !== monitor) return;
-        const requestId = match[1]!;
-        let consumed = false;
-        try {
-          consumed = callback();
-        } catch {
-          consumed = false;
-        }
-        if (monitor.stdin.destroyed) return;
-        monitor.stdin.write(`${consumed ? "consume" : "pass"}:${requestId}\n`);
-        if (consumed) {
-          monitor.stdin.write("allow-next\n");
-          globalThis.setTimeout(() => {
-            try {
-              options.simulatePaste();
-            } catch {}
-          }, 20);
-        }
-      });
-      monitor.once("close", () => {
-        lines.close();
-        if (child === monitor) {
-          child = undefined;
-          if (!intentionallyStopped.has(monitor)) onStopped(stopReason);
-        }
-      });
-    },
-    stop() {
-      const monitor = child;
-      child = undefined;
-      if (monitor !== undefined) intentionallyStopped.add(monitor);
-      monitor?.kill();
-    },
-  };
-}
+type FailedWriteContext = Readonly<{
+  requestId: string;
+  itemId: string;
+}>;
 
 export class PasteStackRuntime {
+  private readonly stackStore: ZToolsPasteStackStore;
+  private readonly clipboardStore: Pick<ZToolsCanonicalClipboardStore, "findRecordByItemId">;
+  private readonly clipboard: ClipboardWriter;
+  private readonly nativeImage: NativeImageApi;
+  private readonly onChange: (state: PasteStackState, origin?: PasteStackChangeOrigin) => void;
+  private readonly platform: NodeJS.Platform;
+  private readonly now: () => number;
+  private readonly headCache: PasteStackHeadCache;
+  private readonly persistence: PasteStackPersistence;
+  private readonly hookLifecycle: PasteStackHookLifecycle;
+  private readonly onMonitorError?: PasteStackRuntimeOptions["onMonitorError"];
+  private readonly onPasteError?: PasteStackRuntimeOptions["onPasteError"];
+
   private state: PasteStackState = { direction: "forward", itemIds: [] };
-  private prepared = new Map<string, PreparedStackItem>();
-  private hookStarted = false;
+  private prepared = new Map<string, PreparedStackEntry>();
+  private lastConsumed: ConsumedSnapshot | undefined;
+  private lastFailedWrite: FailedWriteContext | undefined;
   private generation = 0;
   private stateVersion = 0;
-  private persistence = Promise.resolve();
-  private persistenceFailed = false;
-  private hookRestartTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
-  private hookRestartAttempt = 0;
-  private hookBlockedForPermission = false;
-  private persistenceRetryTimer: ReturnType<typeof globalThis.setTimeout> | undefined;
-  private persistenceRetryAttempt = 0;
 
   constructor(
-    private readonly stackStore: ZToolsPasteStackStore,
-    private readonly clipboardStore: Pick<ZToolsCanonicalClipboardStore, "findRecordByItemId">,
-    private readonly clipboard: ClipboardWriter,
-    private readonly nativeImage: NativeImageApi,
-    private readonly hook: GlobalPasteHook | undefined,
-    private readonly onChange: (state: PasteStackState) => void = () => undefined,
-  ) {}
+    stackStore: ZToolsPasteStackStore,
+    clipboardStore: Pick<ZToolsCanonicalClipboardStore, "findRecordByItemId">,
+    clipboard: ClipboardWriter,
+    nativeImage: NativeImageApi,
+    hook: GlobalPasteHook | undefined,
+    onChange: (state: PasteStackState, origin?: PasteStackChangeOrigin) => void = () => undefined,
+    options: PasteStackRuntimeOptions = {},
+  ) {
+    this.stackStore = stackStore;
+    this.clipboardStore = clipboardStore;
+    this.clipboard = clipboard;
+    this.nativeImage = nativeImage;
+    this.onChange = onChange;
+    this.platform = options.platform ?? process.platform;
+    this.now = options.now ?? Date.now;
+    this.headCache = new PasteStackHeadCache({
+      nativeImage,
+      platform: this.platform,
+      ...(options.readFile === undefined ? {} : { readFile: options.readFile }),
+    });
+    this.persistence = new PasteStackPersistence(
+      stackStore,
+      () => structuredClone(this.state),
+    );
+    this.hookLifecycle = new PasteStackHookLifecycle({
+      hook,
+      hasItems: () => this.state.itemIds.length > 0,
+      onPasteRequest: (context) => this.handlePasteRequest(context),
+      canConsume: () => this.hasConsumableHead(),
+      onPasteError: (error, requestId) => this.handlePasteFailure(error, requestId),
+    });
+    this.onMonitorError = options.onMonitorError;
+    this.onPasteError = options.onPasteError;
+  }
+
+  getMonitorStatus(): PasteStackMonitorStatus {
+    return this.hookLifecycle.getStatus();
+  }
 
   async initialize(): Promise<void> {
     await this.replace(await this.stackStore.get(), false);
   }
 
-  async replace(input: PasteStackState, persist = true): Promise<PasteStackState> {
+  /** Replace the active queue, verify monitor readiness for non-empty queues, and forward origin.
+   * @example await runtime.replace(snapshot, false, origin)
+   */
+  async replace(
+    input: PasteStackState,
+    persist = true,
+    origin?: PasteStackChangeOrigin,
+  ): Promise<PasteStackState> {
     const generation = ++this.generation;
     const normalized = normalizePasteStackState(input);
-    this.hookBlockedForPermission = false;
-    this.hookRestartAttempt = 0;
+    this.hookLifecycle.resetForReplace();
     const entries = await Promise.all(
       normalized.itemIds.map(async (itemId) => {
         const record = await this.clipboardStore.findRecordByItemId(itemId);
-        const item = record === undefined ? null : prepareStackItem(record);
-        return item === null ? null : ([itemId, item] as const);
+        const entry = record === undefined ? null : prepareStackEntry(record);
+        return entry === null ? null : ([itemId, entry] as const);
       }),
     );
     if (generation !== this.generation) return structuredClone(this.state);
 
-    this.prepared = new Map(entries.flatMap((entry) => (entry === null ? [] : [entry])));
-    this.state = {
+    const previousState = this.state;
+    const previousPrepared = this.prepared;
+    const nextPrepared = new Map(entries.flatMap((entry) => (entry === null ? [] : [entry])));
+    const nextState: PasteStackState = {
       direction: normalized.direction,
-      itemIds: normalized.itemIds.filter((itemId) => this.prepared.has(itemId)),
+      itemIds: normalized.itemIds.filter((itemId) => nextPrepared.has(itemId)),
     };
+
+    this.hookLifecycle.cancelPendingStop();
+    this.lastConsumed = undefined;
+    this.lastFailedWrite = undefined;
+    this.prepared = nextPrepared;
+    this.state = nextState;
     this.stateVersion += 1;
-    this.syncHook();
-    if (persist || this.state.itemIds.length !== normalized.itemIds.length) {
-      this.state = await this.stackStore.put(this.state);
+    this.prewarmHead();
+
+    if (this.state.itemIds.length > 0 && this.hookLifecycle.hasHook) {
+      try {
+        await this.hookLifecycle.ensureReady();
+      } catch (error) {
+        if (generation !== this.generation) return structuredClone(this.state);
+        const monitorError = this.hookLifecycle.recordStartupFailure(error);
+        this.prepared = previousPrepared;
+        this.state = previousState;
+        this.stateVersion += 1;
+        this.prewarmHead();
+        if (this.state.itemIds.length === 0) this.hookLifecycle.stop();
+        this.onMonitorError?.(monitorError, origin);
+        throw monitorError;
+      }
+      if (generation !== this.generation) return structuredClone(this.state);
+    } else {
+      this.hookLifecycle.sync();
     }
-    this.onChange(structuredClone(this.state));
+
+    if (persist || this.state.itemIds.length !== normalized.itemIds.length) {
+      const saved = await this.stackStore.put(this.state, {
+        shouldContinue: () => generation === this.generation,
+      });
+      if (saved === undefined || generation !== this.generation) return structuredClone(this.state);
+      this.state = saved;
+    }
+
+    this.onChange(structuredClone(this.state), origin);
     return structuredClone(this.state);
   }
 
   async refreshFromStore(): Promise<PasteStackState> {
     const baselineVersion = this.stateVersion;
-    while (true) {
-      const pending = this.persistence;
-      await pending;
-      if (pending === this.persistence) break;
-    }
-    if (this.persistenceFailed) {
-      this.persistSnapshot(structuredClone(this.state));
-      await this.persistence;
-      if (this.persistenceFailed) return structuredClone(this.state);
+    if (!(await this.persistence.flush())) {
+      return structuredClone(this.state);
     }
     if (baselineVersion !== this.stateVersion) return structuredClone(this.state);
     const stored = await this.stackStore.get();
@@ -280,111 +219,168 @@ export class PasteStackRuntime {
   }
 
   dispose(): void {
-    if (this.hookRestartTimer !== undefined) {
-      globalThis.clearTimeout(this.hookRestartTimer);
-      this.hookRestartTimer = undefined;
-    }
-    if (this.persistenceRetryTimer !== undefined) {
-      globalThis.clearTimeout(this.persistenceRetryTimer);
-      this.persistenceRetryTimer = undefined;
-    }
-    if (this.hookStarted) this.hook?.stop();
-    this.hookStarted = false;
-  }
-
-  private syncHook(): void {
-    const shouldStart =
-      this.state.itemIds.length > 0 &&
-      this.hook !== undefined &&
-      !this.hookBlockedForPermission;
-    if (shouldStart && !this.hookStarted) {
-      this.hookStarted = true;
-      try {
-        this.hook?.start(
-          () => this.handlePasteRequest(),
-          (reason) => this.handleHookStopped(reason),
-        );
-      } catch {
-        this.hookStarted = false;
-      }
-    } else if (!shouldStart && this.hookStarted) {
-      this.hook?.stop();
-      this.hookStarted = false;
-    }
-  }
-
-  private handleHookStopped(reason: "accessibility-required" | "exit" | "error"): void {
-    this.hookStarted = false;
-    if (this.state.itemIds.length === 0) return;
-    if (this.hookRestartTimer !== undefined) globalThis.clearTimeout(this.hookRestartTimer);
-    if (reason === "accessibility-required") {
-      this.hookBlockedForPermission = true;
-      this.hookRestartTimer = undefined;
-      return;
-    }
-    const delay = Math.min(1_000 * 2 ** this.hookRestartAttempt, 30_000);
-    this.hookRestartAttempt += 1;
-    this.hookRestartTimer = globalThis.setTimeout(() => {
-      this.hookRestartTimer = undefined;
-      this.syncHook();
-    }, delay);
+    this.headCache.dispose();
+    this.persistence.dispose();
+    this.lastConsumed = undefined;
+    this.lastFailedWrite = undefined;
+    this.hookLifecycle.dispose();
   }
 
   retryGlobalHook(): void {
-    this.hookBlockedForPermission = false;
-    this.hookRestartAttempt = 0;
-    this.syncHook();
+    this.hookLifecycle.retry();
   }
 
-  private handlePasteRequest(): boolean {
-    this.hookRestartAttempt = 0;
-    return this.consumeCurrent();
+  private headItemId(): string | undefined {
+    return this.state.direction === "forward"
+      ? this.state.itemIds[0]
+      : this.state.itemIds.at(-1);
   }
 
-  private consumeCurrent(): boolean {
-    const itemId =
-      this.state.direction === "forward"
-        ? this.state.itemIds[0]
-        : this.state.itemIds.at(-1);
-    const item = itemId === undefined ? undefined : this.prepared.get(itemId);
-    if (itemId === undefined || item === undefined) return false;
-    if (!writePreparedStackItem(item, this.clipboard, this.nativeImage)) return false;
+  private headEntry(): Readonly<{ itemId: string; entry: PreparedStackEntry }> | undefined {
+    const itemId = this.headItemId();
+    if (itemId === undefined) return undefined;
+    const entry = this.prepared.get(itemId);
+    return entry === undefined ? undefined : { itemId, entry };
+  }
 
+  private headContentKey(): string | undefined {
+    return this.headEntry()?.entry.contentKey;
+  }
+
+  private removeHeadEntry(itemId: string): void {
+    if (this.headItemId() !== itemId) return;
+    const entry = this.prepared.get(itemId);
+    this.lastConsumed = undefined;
     this.generation += 1;
     this.state = reducePasteStack(this.state, { type: "consume" });
     this.stateVersion += 1;
     this.prepared.delete(itemId);
-    globalThis.setTimeout(() => this.syncHook(), 100);
+    if (entry !== undefined) {
+      this.headCache.evict(entry.contentKey);
+    }
+    this.prewarmHead();
+    this.hookLifecycle.scheduleSync();
     const snapshot = structuredClone(this.state);
     this.onChange(snapshot);
-    this.persistSnapshot(snapshot);
-    return true;
+    this.persistence.enqueue(snapshot);
   }
 
-  private persistSnapshot(snapshot: PasteStackState): void {
-    this.persistence = this.persistence.then(async () => {
-      try {
-        await this.stackStore.put(snapshot);
-        this.persistenceFailed = false;
-        this.persistenceRetryAttempt = 0;
-        if (this.persistenceRetryTimer !== undefined) {
-          globalThis.clearTimeout(this.persistenceRetryTimer);
-          this.persistenceRetryTimer = undefined;
-        }
-      } catch {
-        this.persistenceFailed = true;
-        this.schedulePersistenceRetry();
+  private hasConsumableHead(): boolean {
+    const head = this.headEntry();
+    if (head === undefined) return false;
+    const writability = this.headCache.checkWritability(head.entry.contentKey, head.entry.item);
+    if (writability.writable) return true;
+    this.removeHeadEntry(head.itemId);
+    this.onPasteError?.(writability.error, head.itemId);
+    return false;
+  }
+
+  private prewarmHead(): void {
+    const head = this.headEntry();
+    this.headCache.prewarm(
+      head?.entry.contentKey,
+      head?.entry.item,
+      () => this.headContentKey(),
+    );
+  }
+
+  private isRequestExpired(context?: GlobalPasteRequestContext): boolean {
+    if (context?.isExpired !== undefined) return context.isExpired();
+    if (context?.deadlineMs !== undefined) {
+      return isPasteRequestExpired(context.deadlineMs, this.now());
+    }
+    return false;
+  }
+
+  private handlePasteRequest(context?: GlobalPasteRequestContext): boolean {
+    this.hookLifecycle.recordPasteAttempt();
+    return this.consumeCurrent(context);
+  }
+
+  private handlePasteFailure(error: Error, requestId?: string): void {
+    if (
+      this.lastFailedWrite !== undefined &&
+      (requestId === undefined || this.lastFailedWrite.requestId === requestId)
+    ) {
+      const failedItemId = this.lastFailedWrite.itemId;
+      this.lastFailedWrite = undefined;
+      this.onPasteError?.(error, failedItemId);
+      return;
+    }
+    const last = this.lastConsumed;
+    const matchesLastConsumed =
+      last !== undefined &&
+      (requestId === undefined || last.requestId === requestId);
+    let failedItemId = matchesLastConsumed ? last.itemId : (this.headItemId() ?? "");
+    if (matchesLastConsumed && this.stateVersion === last.consumedStateVersion) {
+      this.lastConsumed = undefined;
+      this.hookLifecycle.cancelPendingStop();
+      failedItemId = last.itemId;
+      this.prepared.set(last.itemId, last.entry);
+      this.state = structuredClone(last.previousState);
+      this.stateVersion += 1;
+      this.generation += 1;
+      this.prewarmHead();
+      this.hookLifecycle.sync();
+      const restored = structuredClone(this.state);
+      this.onChange(restored);
+      this.persistence.enqueue(restored);
+    }
+    this.onPasteError?.(error, failedItemId);
+  }
+
+  private consumeCurrent(context?: GlobalPasteRequestContext): boolean {
+    if (this.isRequestExpired(context)) return false;
+    const head = this.headEntry();
+    if (head === undefined) return false;
+    const { itemId, entry } = head;
+    const preparedItem = this.headCache.attach(entry.contentKey, entry.item);
+    let wrote = false;
+    let writeError: Error | undefined;
+    try {
+      wrote = writePreparedStackItem(
+        preparedItem,
+        this.clipboard,
+        this.nativeImage,
+        this.platform,
+        () => !this.isRequestExpired(context),
+      );
+    } catch (error) {
+      writeError = toPasteStackError(error, "写入粘贴队列内容到剪贴板失败");
+    }
+    if (!wrote) {
+      if (writeError === undefined && this.isRequestExpired(context)) return false;
+      const failure =
+        writeError ?? new Error("队列中的图片文件不存在或无法写入剪贴板，已跳过该项");
+      if (writeError === undefined) {
+        this.removeHeadEntry(itemId);
       }
-    });
-  }
+      if (context?.requestId !== undefined) {
+        this.lastFailedWrite = { requestId: context.requestId, itemId };
+        throw failure;
+      }
+      this.onPasteError?.(failure, itemId);
+      return false;
+    }
 
-  private schedulePersistenceRetry(): void {
-    if (this.persistenceRetryTimer !== undefined) return;
-    const delay = Math.min(250 * 2 ** this.persistenceRetryAttempt, 30_000);
-    this.persistenceRetryAttempt += 1;
-    this.persistenceRetryTimer = globalThis.setTimeout(() => {
-      this.persistenceRetryTimer = undefined;
-      this.persistSnapshot(structuredClone(this.state));
-    }, delay);
+    const previousState = structuredClone(this.state);
+    this.generation += 1;
+    this.state = reducePasteStack(this.state, { type: "consume" });
+    this.stateVersion += 1;
+    this.prepared.delete(itemId);
+    this.headCache.evict(entry.contentKey);
+    this.lastConsumed = {
+      ...(context?.requestId === undefined ? {} : { requestId: context.requestId }),
+      itemId,
+      entry,
+      previousState,
+      consumedStateVersion: this.stateVersion,
+    };
+    this.prewarmHead();
+    this.hookLifecycle.scheduleSync();
+    const snapshot = structuredClone(this.state);
+    this.onChange(snapshot);
+    this.persistence.enqueue(snapshot);
+    return true;
   }
 }

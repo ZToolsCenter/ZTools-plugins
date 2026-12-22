@@ -4,12 +4,15 @@ import { historyFixture } from "@pasteboard-pro/contract-fixtures";
 import { PasteItemSchema, type PasteItem } from "@pasteboard-pro/core";
 
 import {
+  MAX_VAULT_INDEX_BYTES,
   MemorySyncQueue,
+  VaultSyncError,
   createWebDavVaultClient,
   type WebDavRequest,
   type WebDavResponse,
   type WebDavTransport,
 } from "../preload/sync";
+import { encryptVaultIndex } from "../preload/sync-vault-objects";
 import {
   syncZToolsVault,
   type SyncBlob,
@@ -30,7 +33,18 @@ class MemoryRepository implements SyncEntityRepository {
   }
 
   async applyEntities(entities: readonly SyncEntity[]): Promise<void> {
-    this.entities = structuredClone([...entities]);
+    const keyOf = (entity: SyncEntity): string => {
+      if ("deleted" in entity) return `${entity.entityType}\0${entity.id}`;
+      if ("entityType" in entity) return `${entity.entityType}\0${entity.id}`;
+      return `${"kind" in entity ? "paste_item" : "pinboard"}\0${entity.id}`;
+    };
+    const merged = new Map(
+      this.entities.map((entity) => [keyOf(entity), structuredClone(entity)] as const),
+    );
+    for (const entity of entities) {
+      merged.set(keyOf(entity), structuredClone(entity));
+    }
+    this.entities = [...merged.values()];
   }
 
   async readBlob(blobId: string): Promise<SyncBlob | undefined> {
@@ -68,9 +82,17 @@ class MemoryRepository implements SyncEntityRepository {
 
 function webDavMemoryTransport(): WebDavTransport {
   const files = new Map<string, { body: Uint8Array; etag: string }>();
+  const collections = new Set<string>();
   let revision = 0;
   return async (request: WebDavRequest): Promise<WebDavResponse> => {
     const path = new URL(request.url).pathname;
+    if (request.method === "MKCOL") {
+      if (collections.has(path)) {
+        return { status: 405, headers: new Headers(), body: new Uint8Array() };
+      }
+      collections.add(path);
+      return { status: 201, headers: new Headers(), body: new Uint8Array() };
+    }
     const existing = files.get(path);
     if (request.method === "GET") {
       return {
@@ -242,5 +264,227 @@ describe("ZTools encrypted vault runtime", () => {
     await syncZToolsVault({ client: client(), key: new Uint8Array(32).fill(4), repository: hostB });
 
     expect(hostB.preferences()).toEqual(preferences);
+  });
+
+  it("performs 0 entity/blob GETs and 0 PUTs on a no-op sync round and never double-PUTs entities", async () => {
+    const baseTransport = webDavMemoryTransport();
+    const requests: Array<{ method: WebDavRequest["method"]; path: string }> = [];
+    const transport: WebDavTransport = async (request) => {
+      requests.push({ method: request.method, path: new URL(request.url).pathname });
+      return await baseTransport(request);
+    };
+    const client = () =>
+      createWebDavVaultClient({
+        baseUrl: "https://dav.example.com/PasteboardPro/v1/",
+        credentials: async () => ({ username: "alice", password: "dav-secret" }),
+        queue: new MemorySyncQueue(),
+        transport,
+      });
+    const key = new Uint8Array(32).fill(9);
+    const textItem = PasteItemSchema.parse(historyFixture[0]);
+    const imageItem = PasteItemSchema.parse(historyFixture[1]);
+    const blob: SyncBlob = {
+      id: imageItem.payload.blobId!,
+      mediaType: imageItem.payload.mediaType!,
+      bytes: new Uint8Array([10, 20, 30, 40]),
+    };
+    const hostA = new MemoryRepository([textItem, imageItem], [blob]);
+
+    // Round 1: initial upload — each entity and blob MUST be PUT exactly once (+1 index.enc).
+    await expect(
+      syncZToolsVault({ client: client(), key, repository: hostA }),
+    ).resolves.toMatchObject({ state: "success", uploadedObjects: 3 });
+    const round1Puts = requests.filter((entry) => entry.method === "PUT");
+    expect(round1Puts).toHaveLength(4); // 2 entities + 1 blob + 1 index.enc
+    expect(new Set(round1Puts.map((entry) => entry.path)).size).toBe(4);
+
+    // Round 2: no-op sync — 0 entity/blob GETs and 0 PUTs (only 1 GET index.enc).
+    requests.length = 0;
+    await expect(
+      syncZToolsVault({ client: client(), key, repository: hostA }),
+    ).resolves.toMatchObject({ state: "success", uploadedObjects: 0 });
+    const entityGets = requests.filter(
+      (entry) => entry.method === "GET" && !entry.path.endsWith("/index.enc"),
+    );
+    const allPuts = requests.filter((entry) => entry.method === "PUT");
+    expect(entityGets).toEqual([]);
+    expect(allPuts).toEqual([]);
+
+    // Round 3: edit only 1 of 2 items — only the edited item is downloaded/uploaded.
+    const hostB = new MemoryRepository([textItem, imageItem], [blob]);
+    const editedText: PasteItem = {
+      ...textItem,
+      title: "Updated title",
+      updatedAt: "2026-07-17T00:00:00.000Z",
+      fieldClocks: {
+        ...textItem.fieldClocks,
+        title: { wallMs: 2_500_000_000_000, counter: 0, deviceId: "host-b" },
+      },
+    };
+    await hostB.applyEntities([editedText]);
+    requests.length = 0;
+    await expect(
+      syncZToolsVault({ client: client(), key, repository: hostB }),
+    ).resolves.toMatchObject({ state: "success", uploadedObjects: 1 });
+    // Unchanged image item and blob must NOT be fetched or re-uploaded.
+    const round3ObjectGets = requests.filter(
+      (entry) => entry.method === "GET" && !entry.path.endsWith("/index.enc"),
+    );
+    const round3Puts = requests.filter((entry) => entry.method === "PUT");
+    expect(round3ObjectGets).toHaveLength(1);
+    expect(round3ObjectGets[0]!.path).toContain(encodeURIComponent(textItem.id));
+    expect(round3Puts).toHaveLength(2); // 1 updated entity + 1 index.enc
+  });
+
+  it("enforces the symmetric 16 MiB cap on index.enc uploads before PUT and preserves previous remote index", async () => {
+    const key = new Uint8Array(32).fill(9);
+    const thirteenMibJson = JSON.stringify({
+      version: 1,
+      objects: [{ padding: "x".repeat(13 * 1_024 * 1_024) }],
+    });
+    expect(() => encryptVaultIndex(thirteenMibJson, key)).toThrow(VaultSyncError);
+    expect(() => encryptVaultIndex(thirteenMibJson, key)).toThrow(/16 MiB/);
+
+    const previousBody = new TextEncoder().encode("previous-valid-index");
+    let currentRemote = previousBody;
+    const putUrls: string[] = [];
+    const client = createWebDavVaultClient({
+      baseUrl: "https://dav.example.com/PasteboardPro/v1/",
+      credentials: async () => ({ username: "alice", password: "secret" }),
+      queue: new MemorySyncQueue(),
+      transport: async (request) => {
+        if (request.method === "GET") {
+          return { status: 200, headers: new Headers({ etag: '"etag-prev"' }), body: currentRemote };
+        }
+        if (request.method === "PUT") {
+          putUrls.push(request.url);
+          currentRemote = new Uint8Array(request.body ?? []);
+        }
+        return { status: 201, headers: new Headers({ etag: '"etag-next"' }), body: new Uint8Array() };
+      },
+    });
+
+    const result = await client.syncEncryptedVault({
+      objects: [],
+      buildIndex: () => new Uint8Array(MAX_VAULT_INDEX_BYTES + 1),
+    });
+
+    expect(result.state).toBe("corrupted");
+    expect(putUrls).toEqual([]);
+    expect(currentRemote).toEqual(previousBody);
+  });
+
+  it("aborts cleanly on mid-download config switch without calling applyEntities or writeBlob", async () => {
+    const baseTransport = webDavMemoryTransport();
+    const key = new Uint8Array(32).fill(15);
+    const textItem = PasteItemSchema.parse(historyFixture[0]);
+    const imageItem = PasteItemSchema.parse(historyFixture[1]);
+    const blob: SyncBlob = {
+      id: imageItem.payload.blobId!,
+      mediaType: imageItem.payload.mediaType!,
+      bytes: new Uint8Array([7, 8, 9, 10]),
+    };
+
+    const seedClient = createWebDavVaultClient({
+      baseUrl: "https://dav.example.com/PasteboardPro/v1/",
+      credentials: async () => ({ username: "alice", password: "dav-secret" }),
+      queue: new MemorySyncQueue(),
+      transport: baseTransport,
+    });
+    await expect(
+      syncZToolsVault({
+        client: seedClient,
+        key,
+        repository: new MemoryRepository([textItem, imageItem], [blob]),
+      }),
+    ).resolves.toMatchObject({ state: "success" });
+
+    // Case 1: Config switches during first remote entity download -> no second GET, no applyEntities, no writeBlob, no PUTs.
+    let entityCurrent = true;
+    const entityRequests: Array<{ method: WebDavRequest["method"]; path: string }> = [];
+    const clientEntity = createWebDavVaultClient({
+      baseUrl: "https://dav.example.com/PasteboardPro/v1/",
+      credentials: async () => ({ username: "alice", password: "dav-secret" }),
+      queue: new MemorySyncQueue(),
+      transport: async (request) => {
+        const pathname = new URL(request.url).pathname;
+        entityRequests.push({ method: request.method, path: pathname });
+        const result = await baseTransport(request);
+        if (request.method === "GET" && !pathname.endsWith("/index.enc")) {
+          entityCurrent = false;
+        }
+        return result;
+      },
+    });
+    const hostEntity = new MemoryRepository([]);
+    let entityApplyCalls = 0;
+    let entityWriteBlobCalls = 0;
+    const guardedEntityRepo: SyncEntityRepository = {
+      listEntities: () => hostEntity.listEntities(),
+      applyEntities: async (entities) => {
+        entityApplyCalls += 1;
+        await hostEntity.applyEntities(entities);
+      },
+      readBlob: (id) => hostEntity.readBlob(id),
+      writeBlob: async (nextBlob) => {
+        entityWriteBlobCalls += 1;
+        await hostEntity.writeBlob(nextBlob);
+      },
+    };
+    const entityResult = await syncZToolsVault({
+      client: clientEntity,
+      key,
+      repository: guardedEntityRepo,
+      shouldContinue: async () => entityCurrent,
+    });
+    expect(entityResult.state).toBe("partial");
+    expect(
+      entityRequests.filter(
+        (entry) => entry.method === "GET" && !entry.path.endsWith("/index.enc"),
+      ),
+    ).toHaveLength(1);
+    expect(entityRequests.filter((entry) => entry.method === "PUT")).toEqual([]);
+    expect(entityApplyCalls).toBe(0);
+    expect(entityWriteBlobCalls).toBe(0);
+    expect(await hostEntity.listEntities()).toEqual([]);
+
+    // Case 2: Config switches during remote blob download -> writeBlob is never called and local blobs remain untouched.
+    let blobCurrent = true;
+    const blobRequests: Array<{ method: WebDavRequest["method"]; path: string }> = [];
+    const clientBlob = createWebDavVaultClient({
+      baseUrl: "https://dav.example.com/PasteboardPro/v1/",
+      credentials: async () => ({ username: "alice", password: "dav-secret" }),
+      queue: new MemorySyncQueue(),
+      transport: async (request) => {
+        const pathname = new URL(request.url).pathname;
+        blobRequests.push({ method: request.method, path: pathname });
+        const result = await baseTransport(request);
+        if (request.method === "GET" && pathname.includes("/blob/")) {
+          blobCurrent = false;
+        }
+        return result;
+      },
+    });
+    const hostBlob = new MemoryRepository([textItem, imageItem]);
+    let blobWriteCalls = 0;
+    const guardedBlobRepo: SyncEntityRepository = {
+      listEntities: () => hostBlob.listEntities(),
+      applyEntities: (entities) => hostBlob.applyEntities(entities),
+      readBlob: (id) => hostBlob.readBlob(id),
+      writeBlob: async (nextBlob) => {
+        blobWriteCalls += 1;
+        await hostBlob.writeBlob(nextBlob);
+      },
+    };
+    const blobResult = await syncZToolsVault({
+      client: clientBlob,
+      key,
+      repository: guardedBlobRepo,
+      shouldContinue: async () => blobCurrent,
+    });
+    expect(blobResult.state).toBe("partial");
+    expect(blobWriteCalls).toBe(0);
+    expect(hostBlob.blob(blob.id)).toBeUndefined();
+    expect(blobRequests.filter((entry) => entry.method === "PUT")).toEqual([]);
   });
 });

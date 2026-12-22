@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   isCapturePaused,
   defaultPrivacySettings,
+  matchesExcludedContent,
   performDirectPaste,
   planRetentionPrune,
   shouldPersistClipboard,
@@ -109,6 +110,22 @@ describe("clipboard privacy", () => {
     );
     expect(
       shouldPersistClipboard({ text: `${"a".repeat(16_383)}b` }, adversarialRules),
+    ).toBe(false);
+  });
+
+  it("evaluates content exclusion rules directly for both rules and PrivacySettings", () => {
+    expect(
+      matchesExcludedContent("Bearer abcdefghijklmnopqrstuvwxyz012345", defaultPrivacySettings),
+    ).toBe(true);
+    expect(matchesExcludedContent("PRIVATE NOTE", rules)).toBe(true);
+    expect(matchesExcludedContent("card-payroll-secret", rules)).toBe(true);
+    expect(matchesExcludedContent("INTERNAL-2026", rules)).toBe(true);
+    expect(matchesExcludedContent("ordinary ocr text", rules)).toBe(false);
+    expect(
+      matchesExcludedContent("Bearer abcdefghijklmnopqrstuvwxyz012345", {
+        ...defaultPrivacySettings,
+        rules: { ...defaultPrivacySettings.rules, blockLikelySecrets: false },
+      }),
     ).toBe(false);
   });
 

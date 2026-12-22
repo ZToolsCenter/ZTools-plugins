@@ -44,18 +44,33 @@ function isThemeImageTilesPerRow(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 12;
 }
 
+let lastValidThemeImageDataUrl: string | undefined;
+
 export function isThemeImageDataUrl(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length <= MAX_THEME_IMAGE_DATA_URL_LENGTH &&
-    /^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value)
-  );
+  if (
+    typeof value !== "string" ||
+    value.length > MAX_THEME_IMAGE_DATA_URL_LENGTH
+  ) {
+    return false;
+  }
+  if (value === lastValidThemeImageDataUrl) {
+    return true;
+  }
+  if (!/^data:image\/(?:png|jpeg|webp);base64,[a-z0-9+/]+={0,2}$/i.test(value)) {
+    return false;
+  }
+  lastValidThemeImageDataUrl = value;
+  return true;
 }
 
 export function parseThemeBackground(value: unknown): ThemeBackground | undefined {
   if (!isRecord(value)) return undefined;
-  if (value.type === "default") return { type: "default" };
+  if (value.type === "default") {
+    lastValidThemeImageDataUrl = undefined;
+    return { type: "default" };
+  }
   if (value.type === "color" && isThemeColor(value.color)) {
+    lastValidThemeImageDataUrl = undefined;
     return { type: "color", color: value.color.toLowerCase() };
   }
   if (value.type === "image" && isThemeImageDataUrl(value.imageDataUrl)) {

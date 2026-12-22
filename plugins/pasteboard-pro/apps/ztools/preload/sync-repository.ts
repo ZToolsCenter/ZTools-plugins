@@ -8,11 +8,18 @@ import {
   type Tombstone,
 } from "@pasteboard-pro/sync-protocol";
 
+import { registerDatabaseBlobReclaimer } from "./blob-reclaim-ledger";
+import { isDatabaseStatus } from "./clipboard-document-database";
 import {
   documentsFromAllDocs,
   ZToolsCanonicalClipboardStore,
+  type CanonicalClipboardRecord,
   type ZToolsDocumentDatabase,
 } from "./clipboard-store";
+import {
+  getDatabaseWriteGeneration,
+  runDatabaseCommit,
+} from "./clipboard-write-coordinator";
 import { ZToolsPinboardStore } from "./pinboard-store";
 import {
   deleteManagedSyncBlobFile,
@@ -20,49 +27,25 @@ import {
   readBoundedImageBytes,
   writeVerifiedSyncBlobFile,
 } from "./sync-blob-files";
+import {
+  commitSyncedPasteItem,
+  commitSyncedPinboard,
+  commitSyncedTombstone,
+  parseStoredTombstone,
+  TOMBSTONE_PREFIX,
+} from "./sync-entity-commit";
 import type { SyncBlob, SyncEntity, SyncEntityRepository } from "./sync-runtime";
 import {
   ZToolsWindowPreferencesStore,
   type SyncedWindowPreferences,
 } from "./window-preferences";
 
-const TOMBSTONE_PREFIX = "pasteboard-pro:tombstone:";
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function databaseStatus(error: unknown, status: number): boolean {
-  return isRecord(error) && (error.status === status || error.statusCode === status);
-}
-
 function missingFile(error: unknown): boolean {
   return isRecord(error) && error.code === "ENOENT";
-}
-
-function revision(value: unknown): string | undefined {
-  return isRecord(value) && typeof value._rev === "string" ? value._rev : undefined;
-}
-
-function parsedTombstone(value: unknown): Tombstone | undefined {
-  if (!isRecord(value) || value.type !== "pasteboard-pro-tombstone" || !isRecord(value.tombstone)) {
-    return undefined;
-  }
-  const tombstone = value.tombstone;
-  if (
-    typeof tombstone.id !== "string" ||
-    (tombstone.entityType !== "paste_item" && tombstone.entityType !== "pinboard") ||
-    tombstone.deleted !== true ||
-    typeof tombstone.deletedAt !== "string" ||
-    typeof tombstone.sourceDeviceId !== "string" ||
-    !isRecord(tombstone.clock) ||
-    !Number.isSafeInteger(tombstone.clock.wallMs) ||
-    !Number.isSafeInteger(tombstone.clock.counter) ||
-    typeof tombstone.clock.deviceId !== "string"
-  ) {
-    return undefined;
-  }
-  return structuredClone(tombstone) as Tombstone;
 }
 
 function identity(entity: SyncEntity): string {
@@ -77,10 +60,20 @@ function isWindowPreferences(
   return !("deleted" in entity) && "entityType" in entity;
 }
 
+type BlobRecordLocation = {
+  itemId: string;
+  host: CanonicalClipboardRecord["origin"]["host"];
+  mediaType?: string;
+  imagePath?: string;
+};
+
 export class ZToolsSyncEntityRepository implements SyncEntityRepository {
   private readonly clipboard: ZToolsCanonicalClipboardStore;
   private readonly pinboards: ZToolsPinboardStore;
   private readonly preferences: ZToolsWindowPreferencesStore;
+  private blobLookupByBlobId: Map<string, BlobRecordLocation[]> | undefined;
+  private blobLookupVersion = -1;
+  private readonly blobIdByItemId = new Map<string, string>();
 
   constructor(
     private readonly database: ZToolsDocumentDatabase,
@@ -97,6 +90,11 @@ export class ZToolsSyncEntityRepository implements SyncEntityRepository {
     this.clipboard = new ZToolsCanonicalClipboardStore(database, { deviceId });
     this.pinboards = new ZToolsPinboardStore(database, { deviceId });
     this.preferences = new ZToolsWindowPreferencesStore(database, { deviceId });
+    registerDatabaseBlobReclaimer(database, () =>
+      this.clipboard.reclaimPendingBlobs({
+        delete: (blob) => this.deleteLocalBlob(blob),
+      }),
+    );
   }
 
   private async tombstones(): Promise<Tombstone[]> {
@@ -109,21 +107,107 @@ export class ZToolsSyncEntityRepository implements SyncEntityRepository {
     return documentsFromAllDocs(
       result,
       "ZTools database returned invalid tombstone rows",
-    ).flatMap((document) =>
-      parsedTombstone(document) !== undefined
-        ? [parsedTombstone(document)!]
-        : [],
-    );
+    ).flatMap((document) => {
+      const tombstone = parseStoredTombstone(document);
+      return tombstone !== undefined ? [tombstone] : [];
+    });
+  }
+
+  private indexBlobRecords(records: readonly CanonicalClipboardRecord[]): void {
+    const nextLookup = new Map<string, BlobRecordLocation[]>();
+    this.blobIdByItemId.clear();
+
+    for (const record of records) {
+      const blobId = record.item.payload.blobId;
+      if (blobId === undefined) continue;
+      this.blobIdByItemId.set(record.item.id, blobId);
+      const bucket = nextLookup.get(blobId) ?? [];
+      bucket.push({
+        itemId: record.item.id,
+        host: record.origin.host,
+        ...(record.item.payload.mediaType === undefined
+          ? {}
+          : { mediaType: record.item.payload.mediaType }),
+        ...(record.origin.imagePath === undefined
+          ? {}
+          : { imagePath: record.origin.imagePath }),
+      });
+      nextLookup.set(blobId, bucket);
+    }
+
+    this.blobLookupByBlobId = nextLookup;
+    this.blobLookupVersion = getDatabaseWriteGeneration(this.database);
+  }
+
+  private removeItemFromBlobLookup(itemId: string): void {
+    if (this.blobLookupByBlobId === undefined) return;
+    const previousBlobId = this.blobIdByItemId.get(itemId);
+    if (previousBlobId === undefined) return;
+    this.blobIdByItemId.delete(itemId);
+    const bucket = this.blobLookupByBlobId.get(previousBlobId);
+    if (bucket === undefined) return;
+    const remaining = bucket.filter((entry) => entry.itemId !== itemId);
+    if (remaining.length === 0) {
+      this.blobLookupByBlobId.delete(previousBlobId);
+    } else {
+      this.blobLookupByBlobId.set(previousBlobId, remaining);
+    }
+  }
+
+  private upsertItemInBlobLookup(record: CanonicalClipboardRecord): void {
+    if (this.blobLookupByBlobId === undefined) return;
+    this.removeItemFromBlobLookup(record.item.id);
+    const blobId = record.item.payload.blobId;
+    if (blobId === undefined) return;
+    this.blobIdByItemId.set(record.item.id, blobId);
+    const bucket = this.blobLookupByBlobId.get(blobId) ?? [];
+    bucket.push({
+      itemId: record.item.id,
+      host: record.origin.host,
+      ...(record.item.payload.mediaType === undefined
+        ? {}
+        : { mediaType: record.item.payload.mediaType }),
+      ...(record.origin.imagePath === undefined
+        ? {}
+        : { imagePath: record.origin.imagePath }),
+    });
+    this.blobLookupByBlobId.set(blobId, bucket);
+  }
+
+  private invalidateBlobLookup(): void {
+    this.blobLookupByBlobId = undefined;
+    this.blobLookupVersion = -1;
+    this.blobIdByItemId.clear();
+  }
+
+  private async rebuildBlobLookup(): Promise<Map<string, BlobRecordLocation[]>> {
+    const records = await this.clipboard.listRecords();
+    this.indexBlobRecords(records);
+    return this.blobLookupByBlobId!;
+  }
+
+  private async ensureFreshBlobLookup(): Promise<Map<string, BlobRecordLocation[]>> {
+    const currentVersion = getDatabaseWriteGeneration(this.database);
+    if (this.blobLookupByBlobId === undefined || this.blobLookupVersion !== currentVersion) {
+      return await this.rebuildBlobLookup();
+    }
+    return this.blobLookupByBlobId;
   }
 
   async listEntities(): Promise<SyncEntity[]> {
     await this.ready;
-    const preferences = await this.preferences.getSyncEntity();
+    const [preferences, records, pinboards, tombstones] = await Promise.all([
+      this.preferences.getSyncEntity(),
+      this.clipboard.listRecords(),
+      this.pinboards.list(),
+      this.tombstones(),
+    ]);
+    this.indexBlobRecords(records);
     const entities: SyncEntity[] = [
-      ...(await this.clipboard.listRecords()).map((record) => record.item),
-      ...(await this.pinboards.list()),
+      ...records.map((record) => record.item),
+      ...pinboards,
       ...(preferences === undefined ? [] : [preferences]),
-      ...(await this.tombstones()),
+      ...tombstones,
     ];
     const merged = new Map<string, SyncEntity>();
     for (const entity of entities) {
@@ -146,90 +230,136 @@ export class ZToolsSyncEntityRepository implements SyncEntityRepository {
     return [...merged.values()].map((entity) => structuredClone(entity));
   }
 
-  private tombstoneDocumentId(tombstone: Tombstone): string {
-    return `${TOMBSTONE_PREFIX}${tombstone.entityType}:${tombstone.id}`;
+  /**
+   * Return the monotonic local write generation for this repository's database.
+   *
+   * @example
+   * const version = repository.getLocalWriteVersion();
+   */
+  getLocalWriteVersion(): number {
+    return getDatabaseWriteGeneration(this.database);
   }
 
-  private async removeTombstone(entityType: Tombstone["entityType"], id: string): Promise<void> {
-    if (this.database.remove === undefined) return;
-    const documentId = `${TOMBSTONE_PREFIX}${entityType}:${id}`;
-    try {
-      await this.database.remove(await this.database.get(documentId));
-    } catch (error) {
-      if (!databaseStatus(error, 404)) throw error;
-    }
-  }
-
-  private async putTombstone(tombstone: Tombstone): Promise<void> {
-    const id = this.tombstoneDocumentId(tombstone);
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      let current: unknown;
-      try {
-        current = await this.database.get(id);
-      } catch (error) {
-        if (!databaseStatus(error, 404)) throw error;
-      }
-      try {
-        await this.database.put({
-          _id: id,
-          ...(revision(current) === undefined ? {} : { _rev: revision(current) }),
-          type: "pasteboard-pro-tombstone",
-          tombstone: structuredClone(tombstone),
-        });
-        return;
-      } catch (error) {
-        if (!databaseStatus(error, 409) || attempt === 2) throw error;
-      }
-    }
-  }
-
-  async applyEntities(entities: readonly SyncEntity[]): Promise<void> {
+  /**
+   * Execute a sync commit phase inside the database's unified write serializer.
+   *
+   * @example
+   * await repository.runCommit(async () => { ... });
+   */
+  async runCommit<T>(action: () => Promise<T>): Promise<T> {
     await this.ready;
-    for (const entity of entities) {
-      if ("deleted" in entity) {
-        if (entity.entityType === "paste_item") {
-          await this.clipboard.removeSyncedItem(entity.id);
+    return await runDatabaseCommit(this.database, action);
+  }
+
+  async applyEntities(entities: readonly SyncEntity[]): Promise<SyncEntity[]> {
+    await this.ready;
+    let shouldReclaimBlobs = false;
+    const committed: SyncEntity[] = [];
+    await runDatabaseCommit(this.database, async () => {
+      if (
+        this.blobLookupByBlobId !== undefined &&
+        this.blobLookupVersion !== getDatabaseWriteGeneration(this.database)
+      ) {
+        this.invalidateBlobLookup();
+      }
+      for (const entity of entities) {
+        if ("deleted" in entity) {
+          const outcome = await commitSyncedTombstone({
+            database: this.database,
+            clipboard: this.clipboard,
+            pinboards: this.pinboards,
+            tombstone: entity,
+          });
+          committed.push(outcome.entity);
+          if (entity.entityType === "paste_item") {
+            if (outcome.deleted) {
+              this.removeItemFromBlobLookup(entity.id);
+              shouldReclaimBlobs = true;
+            } else {
+              this.invalidateBlobLookup();
+            }
+          }
+        } else if ("entityType" in entity) {
+          await this.preferences.putSynced(entity);
+          const actual = await this.preferences.getSyncEntity();
+          committed.push(actual ?? structuredClone(entity));
+        } else if ("kind" in entity) {
+          const outcome = await commitSyncedPasteItem({
+            database: this.database,
+            clipboard: this.clipboard,
+            item: entity,
+          });
+          if (outcome.kind === "paste_item") {
+            this.upsertItemInBlobLookup(outcome.record);
+            shouldReclaimBlobs = true;
+            committed.push(outcome.record.item);
+          } else {
+            this.removeItemFromBlobLookup(entity.id);
+            committed.push(outcome.tombstone);
+          }
         } else {
-          await this.pinboards.removeSynced(entity.id);
+          const outcome = await commitSyncedPinboard({
+            database: this.database,
+            pinboards: this.pinboards,
+            pinboard: entity,
+          });
+          committed.push(outcome.kind === "pinboard" ? outcome.pinboard : outcome.tombstone);
         }
-        await this.putTombstone(entity);
-      } else if ("entityType" in entity) {
-        await this.preferences.putSynced(entity);
-      } else if ("kind" in entity) {
-        await this.removeTombstone("paste_item", entity.id);
-        await this.clipboard.putSyncedItem(entity);
-      } else {
-        await this.removeTombstone("pinboard", entity.id);
-        await this.pinboards.putSynced(entity);
+      }
+    });
+    if (this.blobLookupByBlobId !== undefined) {
+      this.blobLookupVersion = getDatabaseWriteGeneration(this.database);
+    }
+    if (shouldReclaimBlobs) {
+      try {
+        await this.clipboard.reclaimPendingBlobs({
+          delete: (blob) => this.deleteLocalBlob(blob),
+        });
+      } catch {
+        // Failed blob unlinks remain persisted in the ledger for later retry.
       }
     }
+    return committed.map((entity) => structuredClone(entity));
+  }
+
+  async hasUnboundBlobReferences(blobId: string): Promise<boolean> {
+    await this.ready;
+    const lookup = await this.ensureFreshBlobLookup();
+    const locations = lookup.get(blobId);
+    return (
+      locations?.some(
+        (location) =>
+          location.host !== "ztools" && location.imagePath === undefined,
+      ) ?? false
+    );
   }
 
   async readBlob(blobId: string): Promise<SyncBlob | undefined> {
     await this.ready;
-    const record = (await this.clipboard.listRecords()).find(
-      (candidate) => candidate.item.payload.blobId === blobId,
-    );
-    if (record === undefined) return undefined;
-    const imagePath = record.origin.imagePath;
-    if (imagePath === undefined) return undefined;
-    let bytes: Buffer;
-    try {
-      bytes = await readBoundedImageBytes(imagePath);
-    } catch (error) {
-      if (databaseStatus(error, 404) || (isRecord(error) && error.code === "ENOENT")) {
-        return undefined;
+    const lookup = await this.ensureFreshBlobLookup();
+    const locations = lookup.get(blobId);
+    for (const candidate of locations ?? []) {
+      if (candidate.imagePath === undefined) continue;
+      let bytes: Buffer;
+      try {
+        bytes = await readBoundedImageBytes(candidate.imagePath);
+      } catch (error) {
+        if (isDatabaseStatus(error, 404) || missingFile(error)) {
+          delete candidate.imagePath;
+          continue;
+        }
+        throw error;
       }
-      throw error;
+      if (bytes.byteLength > MAX_SYNC_BLOB_BYTES) {
+        throw new RangeError(`Blob ${blobId} exceeds 100 MiB`);
+      }
+      return {
+        id: blobId,
+        mediaType: candidate.mediaType ?? "application/octet-stream",
+        bytes: new Uint8Array(bytes),
+      };
     }
-    if (bytes.byteLength > MAX_SYNC_BLOB_BYTES) {
-      throw new RangeError(`Blob ${blobId} exceeds 100 MiB`);
-    }
-    return {
-      id: blobId,
-      mediaType: record.item.payload.mediaType ?? "application/octet-stream",
-      bytes: new Uint8Array(bytes),
-    };
+    return undefined;
   }
 
   async storeLocalBlob(
@@ -282,23 +412,44 @@ export class ZToolsSyncEntityRepository implements SyncEntityRepository {
     if (blob.bytes.byteLength > MAX_SYNC_BLOB_BYTES) {
       throw new RangeError(`Blob ${blob.id} exceeds 100 MiB`);
     }
+    const lookup = await this.ensureFreshBlobLookup();
+    const targetLocations = (lookup.get(blob.id) ?? []).filter(
+      (location) => location.host !== "ztools",
+    );
+    if (targetLocations.length === 0) {
+      return;
+    }
     const stored = await writeVerifiedSyncBlobFile(
       this.blobRoot,
       blob.bytes,
       blob.mediaType,
     );
-    const records = await this.clipboard.listRecords();
+    let hasBoundLocation = false;
     await Promise.all(
-      records
-        .filter((record) => record.item.payload.blobId === blob.id)
-        .map((record) =>
-          this.clipboard.attachSyncedBlob(
-            record.item.id,
-            blob.id,
-            stored.filePath,
-            stored.byteLength,
-          ),
-        ),
+      targetLocations.map(async (location) => {
+        if (location.imagePath === stored.filePath) {
+          hasBoundLocation = true;
+          return;
+        }
+        const attached = await this.clipboard.attachSyncedBlob(
+          location.itemId,
+          blob.id,
+          stored.filePath,
+          stored.byteLength,
+        );
+        if (attached) {
+          location.imagePath = stored.filePath;
+          hasBoundLocation = true;
+        }
+      }),
     );
+    if (!hasBoundLocation) {
+      await this.deleteLocalBlob({ blobId: blob.id, filePath: stored.filePath }).catch(
+        () => undefined,
+      );
+    }
+    if (this.blobLookupByBlobId !== undefined) {
+      this.blobLookupVersion = getDatabaseWriteGeneration(this.database);
+    }
   }
 }
