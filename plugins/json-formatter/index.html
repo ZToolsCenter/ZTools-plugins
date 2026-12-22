@@ -67,15 +67,30 @@
             </div>
             <div id="jsonTree" class="json-tree"></div>
             <aside id="nodeInspector" class="node-inspector" hidden>
-              <div class="inspector-meta">
-                <span id="nodeType" class="type-badge">string</span>
-                <code id="nodePath">$</code>
+              <div
+                id="inspectorResizer"
+                class="inspector-resizer"
+                role="separator"
+                tabindex="0"
+                aria-orientation="horizontal"
+                aria-label="拖动调整节点编辑区高度"
+                title="上下拖动调整高度，双击恢复默认"
+              >
+                <span class="inspector-resizer-grip" aria-hidden="true"></span>
               </div>
-              <textarea id="nodeValue" spellcheck="false" aria-label="节点值"></textarea>
-              <div class="inspector-actions">
-                <button id="copyPathButton" class="text-button" type="button">复制路径</button>
-                <button id="copyValueButton" class="text-button" type="button">复制值</button>
-                <button id="saveNodeButton" class="text-button accent" type="button">应用修改</button>
+              <div id="inspectorHeader" class="inspector-header">
+                <div class="inspector-meta">
+                  <span id="nodeType" class="type-badge">string</span>
+                  <code id="nodePath">$</code>
+                </div>
+                <div class="inspector-actions">
+                  <button id="copyPathButton" class="text-button" type="button">复制路径</button>
+                  <button id="copyValueButton" class="text-button" type="button">复制值</button>
+                  <button id="saveNodeButton" class="text-button" type="button" disabled>应用修改</button>
+                </div>
+              </div>
+              <div class="inspector-body">
+                <textarea id="nodeValue" spellcheck="false" aria-label="节点值"></textarea>
               </div>
             </aside>
           </section>
@@ -91,6 +106,12 @@
         <span id="statusText" role="status" aria-live="polite">输入停止后自动格式化 · Ctrl + Enter 立即格式化</span>
         <span id="parseMode">JSON / JSON5</span>
       </footer>
+      <div id="treeContextMenu" class="tree-context-menu" role="menu" aria-label="节点展开收起操作" hidden>
+        <button id="ctxToggleNode" class="context-menu-item" type="button" role="menuitem">展开</button>
+        <button id="ctxExpandSubtree" class="context-menu-item" type="button" role="menuitem">全部展开此节点</button>
+        <button id="ctxCollapseSubtree" class="context-menu-item" type="button" role="menuitem">全部收起此节点</button>
+      </div>
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
     </main>
     <script type="module" src="/src/main.js"></script>
   </body>

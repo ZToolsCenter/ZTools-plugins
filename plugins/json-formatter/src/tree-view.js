@@ -6,9 +6,12 @@ const MAX_RENDERED_NODES = 12000
  * 渲染可折叠 JSON 树。
  * @param {HTMLElement} container
  * @param {unknown} value
- * @param {{onSelect?: (detail: {path: (string|number)[], value: unknown, row: HTMLElement}) => void}} options
+ * @param {{
+ *   onSelect?: (detail: {path: (string|number)[], value: unknown, row: HTMLElement}) => void,
+ *   onContextMenu?: (detail: {event: MouseEvent, path: (string|number)[], value: unknown, row: HTMLElement, details: HTMLDetailsElement}) => void
+ * }} options
  */
-export function renderJsonTree(container, value, { onSelect } = {}) {
+export function renderJsonTree(container, value, { onSelect, onContextMenu } = {}) {
   container.replaceChildren()
   let renderedCount = 0
 
@@ -68,6 +71,15 @@ export function renderJsonTree(container, value, { onSelect } = {}) {
       onSelect?.({ path, value: nodeValue, row })
     })
 
+    if (complex) {
+      row.addEventListener('contextmenu', (event) => {
+        event.preventDefault()
+        container.querySelector('.tree-row.selected')?.classList.remove('selected')
+        row.classList.add('selected')
+        onContextMenu?.({ event, path, value: nodeValue, row, details })
+      })
+    }
+
     details.append(row)
     if (complex) {
       const children = document.createElement('div')
@@ -92,4 +104,11 @@ export function renderJsonTree(container, value, { onSelect } = {}) {
 /** @param {HTMLElement} container @param {boolean} open */
 export function setAllTreeNodesOpen(container, open) {
   for (const node of container.querySelectorAll('details.tree-node')) node.open = open
+}
+
+/** @param {HTMLDetailsElement|null|undefined} node @param {boolean} open */
+export function setTreeNodeSubtreeOpen(node, open) {
+  if (!node) return
+  node.open = open
+  for (const child of node.querySelectorAll('details.tree-node')) child.open = open
 }

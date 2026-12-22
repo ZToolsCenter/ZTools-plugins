@@ -2,6 +2,10 @@ const { clipboard, dialog } = require('electron')
 
 window.jsonFormatterBridge = Object.freeze({
   readClipboardText: () => clipboard.readText(),
+  writeClipboardText: (text) => {
+    clipboard.writeText(String(text ?? ''))
+    return true
+  },
   saveJson: async (text) => {
     const result = await dialog.showSaveDialog({
       title: '保存 JSON',

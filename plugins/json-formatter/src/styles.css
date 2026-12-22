@@ -258,6 +258,22 @@ select {
 .input-panel .editor-wrap { grid-row: 3; }
 .mini-button:hover:not(:disabled) { background: var(--accent); color: #fff; }
 .mini-button:disabled { cursor: default; opacity: 0.4; }
+.mini-button.is-copied,
+.mini-button.is-copied:hover:not(:disabled),
+.text-button.is-copied,
+.text-button.is-copied:hover {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 36%, transparent);
+}
+.mini-button.is-copy-error,
+.mini-button.is-copy-error:hover:not(:disabled),
+.text-button.is-copy-error,
+.text-button.is-copy-error:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 36%, transparent);
+}
 
 .editor-wrap { min-height: 0; display: grid; grid-template-columns: 58px minmax(0, 1fr); overflow: hidden; }
 .input-editor { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
@@ -384,19 +400,207 @@ textarea::placeholder { color: color-mix(in srgb, var(--faint) 74%, transparent)
 
 .node-inspector {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-rows: 32px 150px;
-  column-gap: 8px;
-  padding: 9px 10px;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  height: var(--inspector-height, 210px);
+  min-height: 112px;
+  padding: 0;
   border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--surface-solid) 82%, transparent);
+  background: color-mix(in srgb, var(--surface-solid) 86%, transparent);
 }
 .node-inspector[hidden] { display: none; }
-.inspector-meta { grid-column: 1 / -1; gap: 7px; min-width: 0; }
-.inspector-meta code { overflow: hidden; color: var(--muted); font: 9.5px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
-.type-badge { padding: 2px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 8.5px; text-transform: uppercase; }
-#nodeValue { padding: 6px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-solid); font-size: 14.25px; line-height: 1.45; }
-.inspector-actions { align-content: center; flex-direction: column; align-items: stretch; justify-content: center; gap: 1px; }
+.inspector-resizer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+  transition: background 140ms ease;
+}
+.inspector-resizer-grip {
+  width: 44px;
+  height: 4px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--faint) 55%, transparent);
+  transition: background 140ms ease, width 140ms ease;
+}
+.inspector-resizer:hover,
+.inspector-resizer:focus-visible,
+.node-inspector.is-resizing .inspector-resizer,
+.node-inspector:has(.inspector-header:hover:not(:has(button:hover))) .inspector-resizer {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.inspector-resizer:hover .inspector-resizer-grip,
+.inspector-resizer:focus-visible .inspector-resizer-grip,
+.node-inspector.is-resizing .inspector-resizer-grip,
+.node-inspector:has(.inspector-header:hover:not(:has(button:hover))) .inspector-resizer-grip {
+  width: 60px;
+  background: var(--accent);
+}
+.inspector-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 2px 10px 7px;
+  cursor: row-resize;
+  touch-action: none;
+  user-select: none;
+}
+.inspector-meta { gap: 7px; min-width: 0; flex: 0 1 auto; }
+.inspector-meta code { min-width: 0; overflow: hidden; color: var(--muted); font: 11px var(--mono); text-overflow: ellipsis; white-space: nowrap; }
+.type-badge { flex-shrink: 0; padding: 2px 7px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); font-size: 9.5px; font-weight: 600; text-transform: uppercase; }
+.inspector-actions { flex-direction: row; flex-shrink: 0; gap: 6px; cursor: default; }
+.inspector-actions .text-button {
+  padding: 3px 9px;
+  border-radius: 6px;
+  background: rgba(35, 43, 36, 0.05);
+  font-size: 12px;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+.inspector-actions .text-button:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.inspector-actions .text-button:disabled,
+.inspector-actions .text-button:disabled:hover {
+  cursor: default;
+  opacity: 0.55;
+  background: rgba(35, 43, 36, 0.04);
+  color: var(--muted);
+}
+.inspector-actions .text-button.accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
+}
+.inspector-actions .text-button.accent:hover {
+  background: var(--accent);
+  color: #fff;
+}
+.inspector-actions .text-button.is-copied,
+.inspector-actions .text-button.is-copied:hover {
+  background: color-mix(in srgb, var(--green) 15%, transparent);
+  color: var(--green);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--green) 36%, transparent);
+}
+.inspector-actions .text-button.is-copy-error,
+.inspector-actions .text-button.is-copy-error:hover {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 36%, transparent);
+}
+.inspector-body {
+  min-height: 0;
+  display: flex;
+  padding: 0 10px 10px;
+}
+#nodeValue {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-solid);
+  font-size: 14.25px;
+  line-height: 1.45;
+}
+body.is-resizing,
+body.is-resizing * {
+  cursor: row-resize !important;
+  user-select: none !important;
+}
+
+.toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border: 1px solid color-mix(in srgb, var(--green) 32%, var(--line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface-solid) 95%, transparent);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  box-shadow: 0 10px 28px rgba(24, 28, 25, 0.16);
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, -8px) scale(0.98);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.toast[hidden] { display: none; }
+.toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.toast::before {
+  content: '✓';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+  font-size: 11px;
+  font-weight: 700;
+}
+.toast[data-tone='error'] {
+  border-color: color-mix(in srgb, var(--danger) 36%, var(--line));
+}
+.toast[data-tone='error']::before {
+  content: '!';
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.tree-context-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 70;
+  min-width: 156px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-solid) 96%, transparent);
+  box-shadow: 0 12px 32px rgba(24, 28, 25, 0.18);
+  backdrop-filter: blur(12px);
+}
+.tree-context-menu[hidden] { display: none; }
+.context-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+.context-menu-item:hover,
+.context-menu-item:focus-visible {
+  background: var(--accent-soft);
+  color: var(--accent);
+  outline: none;
+}
 
 .statusbar {
   justify-content: space-between;
@@ -443,4 +647,7 @@ textarea::placeholder { color: color-mix(in srgb, var(--faint) 74%, transparent)
   .search-match { background: #655619; }
   .search-match.current-match { background: #8a4510; outline-color: #ffbf69; }
   .view-tabs { background: rgba(255, 255, 255, 0.045); }
+  .inspector-actions .text-button { background: rgba(255, 255, 255, 0.06); }
+  .inspector-actions .text-button:disabled,
+  .inspector-actions .text-button:disabled:hover { background: rgba(255, 255, 255, 0.04); }
 }
