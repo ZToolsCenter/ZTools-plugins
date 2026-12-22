@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "ztools-api-toolkit",
+  "title": "ApiToolkit",
+  "description": "极简快速的API调试工具，发起网络请求，界面简单快速，支持从curl/wget等命令中直接解析，适合AI时代",
+  "author": "Agitator",
+  "version": "0.0.1",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "request",
+      "explain": "快速编辑发起 HTTP / SSE 请求，支持解析 curl、wget 命令",
+      "icon": "logo.png",
+      "cmds": [
+        "请求",
+        "api",
+        "http",
+        {
+          "type": "over",
+          "label": "发起请求"
+        }
+      ]
+    }
+  ]
+}
