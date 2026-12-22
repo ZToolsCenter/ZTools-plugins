@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="ApiToolkit logo">
+  <title>ApiToolkit</title>
+  <desc>命令提示符箭头：终端命令解析后一键发出请求</desc>
+  <defs>
+    <linearGradient id="at-tile" x1="64" y1="56" x2="448" y2="464" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#5B5BF7"/>
+      <stop offset="1" stop-color="#22C7E0"/>
+    </linearGradient>
+    <radialGradient id="at-highlight" cx="0.24" cy="0.16" r="0.85">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#FFFFFF" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="at-depth" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0.55" stop-color="#0B1B5B" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0B1B5B" stop-opacity="0.22"/>
+    </linearGradient>
+  </defs>
+
+  <rect x="44" y="44" width="424" height="424" rx="112" fill="url(#at-tile)"/>
+  <rect x="44" y="44" width="424" height="424" rx="112" fill="url(#at-depth)"/>
+  <rect x="44" y="44" width="424" height="424" rx="112" fill="url(#at-highlight)"/>
+
+  <!-- 命令提示符 ">" 尾部与发送箭头合为一体的标记 -->
+  <g transform="translate(-7 0)" fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M164 188 L228 256 L164 324" stroke-width="40"/>
+    <path d="M228 256 H362" stroke-width="40"/>
+    <path d="M326 220 L364 256 L326 292" stroke-width="36"/>
+  </g>
+</svg>
