@@ -1,4 +1,6 @@
 import { ClipboardRecordStore } from "./clipboard-record-store";
+import type { LocatedCanonicalRecordDocument } from "./clipboard-record-persistence";
+import { runDatabaseCommit } from "./clipboard-write-coordinator";
 import {
   assignToPinboard as assignToPinboardCommand,
   deleteRecords as deleteRecordsCommand,
@@ -20,6 +22,7 @@ import type {
   ClipboardCommandPort,
   ClipboardGroupPort,
   DeleteRecordsResult,
+  UrlMetadataUpdateGuard,
 } from "./clipboard-store-types";
 
 export type {
@@ -32,6 +35,7 @@ export type {
   HostCursor,
   MirrorHostHistoryOptions,
   MirrorHostHistoryResult,
+  UrlMetadataUpdateGuard,
   ZToolsDocumentDatabase,
 } from "./clipboard-store-types";
 export { documentsFromAllDocs } from "./clipboard-document-database";
@@ -43,21 +47,40 @@ export class ZToolsCanonicalClipboardStore
   extends ClipboardRecordStore
   implements CanonicalClipboardStore
 {
-  private commandPort(): ClipboardCommandPort {
+  private commandPort(): ClipboardCommandPort & Readonly<{
+    updateRecord: (
+      itemId: string,
+      transform: (current: CanonicalClipboardRecord) => CanonicalClipboardRecord | undefined,
+    ) => Promise<CanonicalClipboardRecord | undefined>;
+  }> {
     return {
       deviceId: this.deviceId,
       validTimestamp: () => this.validTimestamp(),
       findRecordByItemId: (itemId) => this.findRecordByItemId(itemId),
       listRecords: () => this.listRecords(),
       put: (record) => this.put(record),
+      recordPendingBlobReclaim: (blobs) => this.recordPendingBlobReclaim(blobs),
+      updateRecord: (itemId, transform) => this.updateRecordByItemId(itemId, transform),
     };
   }
 
-  private groupPort(): ClipboardGroupPort {
+  private groupPort(): ClipboardGroupPort & Readonly<{
+    findRecordDocument: (
+      record: CanonicalClipboardRecord,
+    ) => Promise<LocatedCanonicalRecordDocument | undefined>;
+    updateRecord: (
+      itemId: string,
+      transform: (current: CanonicalClipboardRecord) => CanonicalClipboardRecord | undefined,
+    ) => Promise<CanonicalClipboardRecord | undefined>;
+  }> {
     return {
       ...this.commandPort(),
       database: this.database,
       recordDocumentId: (fingerprint) => this.recordDocumentId(fingerprint),
+      findRecordDocument: (record) =>
+        this.findRecordDocumentByItemId(record.item.id, {
+          knownFingerprint: record.item.contentFingerprint,
+        }),
     };
   }
 
@@ -66,7 +89,9 @@ export class ZToolsCanonicalClipboardStore
     title?: string,
     pinboardId?: string,
   ): Promise<CanonicalClipboardRecord> {
-    return createTextItemCommand(this.commandPort(), text, title, pinboardId);
+    return runDatabaseCommit(this.database, () =>
+      createTextItemCommand(this.commandPort(), text, title, pinboardId),
+    );
   }
 
   async updateTextItem(
@@ -74,21 +99,28 @@ export class ZToolsCanonicalClipboardStore
     text: string,
     title?: string,
   ): Promise<CanonicalClipboardRecord> {
-    return updateTextItemCommand(this.commandPort(), itemId, text, title);
+    return runDatabaseCommit(this.database, () =>
+      updateTextItemCommand(this.commandPort(), itemId, text, title),
+    );
   }
 
   async updateItemTitle(
     itemId: string,
     title: string,
   ): Promise<CanonicalClipboardRecord> {
-    return updateItemTitleCommand(this.commandPort(), itemId, title);
+    return runDatabaseCommit(this.database, () =>
+      updateItemTitleCommand(this.commandPort(), itemId, title),
+    );
   }
 
   async updateItemUrlMetadata(
     itemId: string,
     metadata: UrlMeta,
+    guard?: UrlMetadataUpdateGuard,
   ): Promise<CanonicalClipboardRecord> {
-    return updateItemUrlMetadataCommand(this.commandPort(), itemId, metadata);
+    return runDatabaseCommit(this.database, () =>
+      updateItemUrlMetadataCommand(this.commandPort(), itemId, metadata, guard),
+    );
   }
 
   async deleteRecords(itemIds: readonly string[]): Promise<DeleteRecordsResult> {
@@ -99,25 +131,33 @@ export class ZToolsCanonicalClipboardStore
     itemIds: readonly string[],
     pinboardId: string | undefined,
   ): Promise<CanonicalClipboardRecord[]> {
-    return assignToPinboardCommand(this.groupPort(), itemIds, pinboardId);
+    return runDatabaseCommit(this.database, () =>
+      assignToPinboardCommand(this.groupPort(), itemIds, pinboardId),
+    );
   }
 
   async restoreRecords(records: readonly CanonicalClipboardRecord[]): Promise<void> {
-    await restoreRecordsCommand(this.groupPort(), records);
+    await runDatabaseCommit(this.database, () =>
+      restoreRecordsCommand(this.groupPort(), records),
+    );
   }
 
   async updateOcrText(
     itemId: string,
     ocrText: string | undefined,
   ): Promise<CanonicalClipboardRecord> {
-    return updateOcrTextCommand(this.commandPort(), itemId, ocrText);
+    return runDatabaseCommit(this.database, () =>
+      updateOcrTextCommand(this.commandPort(), itemId, ocrText),
+    );
   }
 
   async promoteRecord(
     itemId: string,
     timestampMs?: number,
   ): Promise<CanonicalClipboardRecord | undefined> {
-    return promoteRecordCommand(this.commandPort(), itemId, timestampMs);
+    return runDatabaseCommit(this.database, () =>
+      promoteRecordCommand(this.commandPort(), itemId, timestampMs),
+    );
   }
 
   async updateImagePayload(
@@ -130,6 +170,8 @@ export class ZToolsCanonicalClipboardStore
       mediaType: "image/png";
     }>,
   ): Promise<CanonicalClipboardRecord> {
-    return updateImagePayloadCommand(this.commandPort(), itemId, input);
+    return runDatabaseCommit(this.database, () =>
+      updateImagePayloadCommand(this.commandPort(), itemId, input),
+    );
   }
 }

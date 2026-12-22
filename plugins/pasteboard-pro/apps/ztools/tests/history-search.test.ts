@@ -122,7 +122,7 @@ describe("history pager", () => {
     expect(apply.mock.lastCall?.[0].items).toHaveLength(100);
     index.update([doc(item(-1))], []);
     await pager.loadMore();
-    expect(apply.mock.lastCall?.[0].items).toHaveLength(50);
+    expect(apply.mock.lastCall?.[0].items).toHaveLength(121);
     expect(apply.mock.lastCall?.[0].items[0].id).toBe("item--1");
   });
 });

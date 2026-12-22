@@ -1,7 +1,19 @@
+import {
+  syncCredentialTargetFor,
+  type SyncCredentialTarget,
+} from "./credential-account";
 import type { KeychainSecretStore } from "./keychain";
-import { createWebDavVaultClient, type WebDavVaultClient } from "./sync";
+import {
+  createWebDavVaultClient,
+  type SyncQueue,
+  type WebDavVaultClient,
+} from "./sync";
 import { syncZToolsVault, type SyncEntityRepository } from "./sync-runtime";
-import { type SyncSettings, ZToolsSyncStore } from "./sync-store";
+import {
+  type SyncSettings,
+  type SyncStatus,
+  ZToolsSyncStore,
+} from "./sync-store";
 
 export type SyncControllerOptions = Readonly<{
   store: ZToolsSyncStore;
@@ -14,23 +26,76 @@ export type SyncControllerOptions = Readonly<{
   now?: () => number;
 }>;
 
+function credentialTargetMatches(
+  bound: SyncCredentialTarget | undefined,
+  expected: SyncCredentialTarget | undefined,
+): boolean {
+  return (
+    bound !== undefined &&
+    expected !== undefined &&
+    bound.baseUrl === expected.baseUrl &&
+    bound.username === expected.username
+  );
+}
+
+function createScopedSyncQueue(
+  store: ZToolsSyncStore,
+  configVersion: number,
+  isCurrent: () => Promise<boolean>,
+): SyncQueue {
+  return {
+    enqueueObjects: (objects) => store.enqueueObjects(objects, configVersion),
+    listObjects: () => store.listObjects(configVersion),
+    getPendingObjects: () => store.getPendingObjects(configVersion),
+    isCurrent,
+    removeObjects: (paths) => store.removeObjects(paths, configVersion),
+    setRetryRequired: (required) => store.setRetryRequired(required, configVersion),
+    isRetryRequired: () => store.isRetryRequired(configVersion),
+  };
+}
+
 export async function runConfiguredVaultSync(
   options: SyncControllerOptions,
 ): Promise<SyncSettings> {
-  const settings = await options.store.getSettings();
+  const snapshot = await options.store.getSettingsSnapshot();
+  const settings = snapshot.settings;
   if (!settings.enabled) return settings;
 
-  const syncing: SyncSettings = {
-    ...settings,
-    status: {
-      state: "syncing",
-      pendingObjects: (await options.store.listObjects()).length,
-      ...(settings.status.lastSyncedAt === undefined
-        ? {}
-        : { lastSyncedAt: settings.status.lastSyncedAt }),
-    },
-  };
-  await options.store.putSettings(syncing);
+  const commitStatus = async (status: SyncStatus) =>
+    await options.store.updateRuntimeStatus(
+      snapshot.configVersion,
+      settings,
+      status,
+    );
+
+  const expectedTarget = syncCredentialTargetFor(
+    settings.baseUrl,
+    settings.username,
+  );
+  if (!credentialTargetMatches(snapshot.webdavCredentialTarget, expectedTarget)) {
+    return (
+      await commitStatus({
+        state: "auth_required",
+        pendingObjects: (await options.store.listObjects(snapshot.configVersion)).length,
+        ...(settings.status.lastSyncedAt === undefined
+          ? {}
+          : { lastSyncedAt: settings.status.lastSyncedAt }),
+      })
+    ).settings;
+  }
+
+  const started = await commitStatus({
+    state: "syncing",
+    pendingObjects: (await options.store.listObjects(snapshot.configVersion)).length,
+    ...(settings.status.lastSyncedAt === undefined
+      ? {}
+      : { lastSyncedAt: settings.status.lastSyncedAt }),
+  });
+  if (!started.applied) return started.settings;
+
+  const syncingStatus = started.settings.status;
+  const shouldContinue = (): Promise<boolean> =>
+    options.store.isConfigVersionCurrent(snapshot.configVersion);
 
   try {
     const [webdavPassword, encodedKey] = await Promise.all([
@@ -38,21 +103,18 @@ export async function runConfiguredVaultSync(
       options.keychain.load(settings.vaultKeyAccount),
     ]);
     if (webdavPassword === undefined || encodedKey === undefined) {
-      const missing: SyncSettings = {
-        ...syncing,
-        status: { ...syncing.status, state: "auth_required" },
-      };
-      await options.store.putSettings(missing);
-      return missing;
+      return (
+        await commitStatus({ ...syncingStatus, state: "auth_required" })
+      ).settings;
     }
     const key = new Uint8Array(Buffer.from(encodedKey, "base64"));
     if (key.byteLength !== 32) {
-      const invalid: SyncSettings = {
-        ...syncing,
-        status: { ...syncing.status, state: "wrong_password" },
-      };
-      await options.store.putSettings(invalid);
-      return invalid;
+      return (
+        await commitStatus({ ...syncingStatus, state: "wrong_password" })
+      ).settings;
+    }
+    if (!(await shouldContinue())) {
+      return await options.store.getSettings();
     }
     const client =
       options.clientFactory?.(settings, webdavPassword) ??
@@ -62,40 +124,37 @@ export async function runConfiguredVaultSync(
           username: settings.username,
           password: webdavPassword,
         }),
-        queue: options.store,
+        queue: createScopedSyncQueue(
+          options.store,
+          snapshot.configVersion,
+          shouldContinue,
+        ),
       });
     const result = await syncZToolsVault({
       client,
       key,
       repository: options.repository,
+      shouldContinue,
     });
     const now = options.now ?? Date.now;
-    const completed: SyncSettings = {
-      ...syncing,
-      status: {
-        state: result.state,
-        pendingObjects: result.pendingObjects,
-        ...(result.state === "success"
-          ? { lastSyncedAt: new Date(now()).toISOString() }
-          : settings.status.lastSyncedAt === undefined
-            ? {}
-            : { lastSyncedAt: settings.status.lastSyncedAt }),
-      },
-    };
-    await options.store.putSettings(completed);
-    return completed;
-  } catch {
-    const failed: SyncSettings = {
-      ...syncing,
-      status: {
-        state: "partial",
-        pendingObjects: (await options.store.listObjects()).length,
-        ...(settings.status.lastSyncedAt === undefined
+    const completedStatus: SyncStatus = {
+      state: result.state,
+      pendingObjects: result.pendingObjects,
+      ...(result.state === "success"
+        ? { lastSyncedAt: new Date(now()).toISOString() }
+        : settings.status.lastSyncedAt === undefined
           ? {}
           : { lastSyncedAt: settings.status.lastSyncedAt }),
-      },
     };
-    await options.store.putSettings(failed);
-    return failed;
+    return (await commitStatus(completedStatus)).settings;
+  } catch {
+    const failedStatus: SyncStatus = {
+      state: "partial",
+      pendingObjects: (await options.store.listObjects(snapshot.configVersion)).length,
+      ...(settings.status.lastSyncedAt === undefined
+        ? {}
+        : { lastSyncedAt: settings.status.lastSyncedAt }),
+    };
+    return (await commitStatus(failedStatus)).settings;
   }
 }

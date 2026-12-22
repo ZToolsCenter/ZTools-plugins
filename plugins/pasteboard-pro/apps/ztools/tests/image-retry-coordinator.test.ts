@@ -140,7 +140,8 @@ describe("production coordinator image retry ownership", () => {
     expect(f.enter).toHaveLength(0);
     expect(f.ipc.has("pasteboard-pro:request-history-mirror")).toBe(false);
     await expect(f.coordinator.scheduleHistoryMirror()).rejects.toThrow("primary owner");
-    f.changes[0]!(); await vi.advanceTimersByTimeAsync(60_000);
+    expect(f.changes).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(mirrorHostHistory).not.toHaveBeenCalled();
     expect(f.privacyGet).not.toHaveBeenCalled();
   });

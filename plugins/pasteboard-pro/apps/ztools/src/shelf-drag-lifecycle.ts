@@ -24,5 +24,10 @@ export function createShelfDragLifecycle(closeShelf: () => void, hasFocus: () =>
     return true;
   }
 
-  return { start, end, deferBlur, get active() { return dragging; } };
+  function reset(): void {
+    dragging = false;
+    blurred = false;
+  }
+
+  return { start, end, deferBlur, reset, get active() { return dragging; } };
 }

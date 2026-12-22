@@ -21,7 +21,7 @@ const fixtures = new Set<TemporaryLmdbHostDatabase>();
 type Entry = { identity: string; cursor: HostCursor; state: "pending" | "failed"; attempts: number; reason?: "image-read-failed" };
 function entry(id: string, timestamp: number, failed = false): Entry {
   const cursor = { id, timestamp };
-  return { identity: historyClearIdentity(cursor), cursor, state: failed ? "failed" : "pending", attempts: failed ? 1 : 0,
+  return { identity: historyClearIdentity(cursor), cursor, state: failed ? "failed" : "pending", attempts: 1,
     ...(failed ? { reason: "image-read-failed" as const } : {}) };
 }
 function sort(entries: Entry[]): Entry[] { return entries.sort((a, b) => a.identity < b.identity ? -1 : a.identity > b.identity ? 1 : 0); }

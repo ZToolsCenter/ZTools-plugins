@@ -69,3 +69,10 @@ body.shelf-window--expanded-top .shelf {
   flex: 0 0 360px !important;
   align-self: start !important;
 }
+
+:root[data-pb-shelf-hidden="true"] *,
+:root[data-pb-shelf-hidden="true"] *::before,
+:root[data-pb-shelf-hidden="true"] *::after {
+  transition: none !important;
+  animation: none !important;
+}

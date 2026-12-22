@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { observeSourceAppIconVisibility } from "../source-app-icon-observer";
 
 type SourceApp = Readonly<{ name?: string | undefined; bundleId?: string | undefined }>;
 type FallbackKind = "initial" | "application";
@@ -16,7 +17,7 @@ const iconElement = ref<HTMLElement | null>(null);
 let requestVersion = 0;
 let requestedVersion: number | undefined;
 let observedVersion: number | undefined;
-let visibilityObserver: IntersectionObserver | undefined;
+let stopVisibilityObserver: (() => void) | undefined;
 
 function isBoundedPngDataUrl(value: unknown): value is string {
   return typeof value === "string" &&
@@ -25,8 +26,8 @@ function isBoundedPngDataUrl(value: unknown): value is string {
 }
 
 function stopObserving(): void {
-  visibilityObserver?.disconnect();
-  visibilityObserver = undefined;
+  stopVisibilityObserver?.();
+  stopVisibilityObserver = undefined;
   observedVersion = undefined;
 }
 
@@ -49,6 +50,7 @@ async function loadIcon(version: number, bundleId: string | undefined, name: str
 }
 
 function scheduleIconLoad(version: number, bundleId: string | undefined, name: string | undefined): void {
+  if (bundleId === undefined && name === undefined) return;
   if (version !== requestVersion || requestedVersion === version) return;
   if (!props.lazy || typeof IntersectionObserver === "undefined") {
     void loadIcon(version, bundleId, name);
@@ -61,12 +63,11 @@ function scheduleIconLoad(version: number, bundleId: string | undefined, name: s
     if (target === null) return;
 
     observedVersion = version;
-    const scrollRoot = target.closest(".blocked-app-select__chips, .blocked-app-select__options");
-    visibilityObserver = new IntersectionObserver((entries) => {
+    stopVisibilityObserver = observeSourceAppIconVisibility(target, () => {
+      stopVisibilityObserver = undefined;
       if (version !== requestVersion) return;
-      if (entries.some((entry) => entry.isIntersecting)) void loadIcon(version, bundleId, name);
-    }, { root: scrollRoot, rootMargin: "32px", threshold: 0 });
-    visibilityObserver.observe(target);
+      void loadIcon(version, bundleId, name);
+    });
   });
 }
 

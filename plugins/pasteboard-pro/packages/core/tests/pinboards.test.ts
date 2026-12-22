@@ -2,8 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import {
   compareStableOrder,
+  generateBalancedOrderKeys,
   hasOrderKeyCollision,
+  needsOrderKeyRebalance,
+  ORDER_KEY_REBALANCE_THRESHOLD,
   orderKeyBetween,
+  rebalanceStableOrder,
   type StableOrderEntry,
 } from "../src/index";
 
@@ -135,5 +139,63 @@ describe("stable pinboard ordering", () => {
     expect(hasOrderKeyCollision(distinct)).toBe(false);
     expect(collisions).toEqual(originalCollisions);
     expect(distinct).toEqual(originalDistinct);
+  });
+
+  it("generates deterministic, strictly ascending balanced keys with headroom in every gap", () => {
+    expect(generateBalancedOrderKeys(0)).toEqual([]);
+
+    const keys = generateBalancedOrderKeys(25);
+    expect(keys).toEqual(generateBalancedOrderKeys(25));
+    expect(keys).toHaveLength(25);
+    expectBetween(orderKeyBetween(undefined, keys[0]), undefined, keys[0]);
+    for (let index = 0; index < keys.length - 1; index += 1) {
+      expect(keys[index]! < keys[index + 1]!).toBe(true);
+      expectBetween(
+        orderKeyBetween(keys[index], keys[index + 1]),
+        keys[index],
+        keys[index + 1],
+      );
+    }
+    expectBetween(orderKeyBetween(keys.at(-1), undefined), keys.at(-1), undefined);
+
+    const large = generateBalancedOrderKeys(1500);
+    expect(large).toHaveLength(1500);
+    expect(new Set(large).size).toBe(1500);
+    for (let index = 0; index < large.length - 1; index += 1) {
+      expect(large[index]! < large[index + 1]!).toBe(true);
+    }
+  });
+
+  it("detects when rebalancing is needed and preserves stable order across collisions", () => {
+    expect(
+      needsOrderKeyRebalance([
+        { id: "a", orderKey: "a0" },
+        { id: "b", orderKey: "a0" },
+      ]),
+    ).toBe(true);
+    expect(
+      needsOrderKeyRebalance([
+        { id: "a", orderKey: "a".repeat(ORDER_KEY_REBALANCE_THRESHOLD) },
+      ]),
+    ).toBe(true);
+    expect(
+      needsOrderKeyRebalance([
+        { id: "a", orderKey: "a0" },
+        { id: "b", orderKey: "a2" },
+      ]),
+    ).toBe(false);
+
+    const rebalanced = rebalanceStableOrder([
+      { id: "board-b", orderKey: "a0" },
+      { id: "board-a", orderKey: "a0" },
+      { id: "board-c", orderKey: "z".repeat(128) },
+    ]);
+    expect(rebalanced.map((entry) => entry.id)).toEqual([
+      "board-a",
+      "board-b",
+      "board-c",
+    ]);
+    expect(hasOrderKeyCollision(rebalanced)).toBe(false);
+    expect(needsOrderKeyRebalance(rebalanced)).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import type { HostImageCaptureV1 } from "./mirror-image-host-capture";
 import type { MirrorImageRetryJournal } from "./mirror-image-retry-journal";
-import type { PasteItem } from "@pasteboard-pro/core";
+import type { HybridClock, PasteItem } from "@pasteboard-pro/core";
 
 export type HostCursor = Readonly<{
   id: string;
@@ -36,8 +36,16 @@ export type CanonicalClipboardRecord = Readonly<{
   activityAt?: string;
 }>;
 
-export type MirrorImageRetryJournalPort = Pick<MirrorImageRetryJournal,
-  "readSummary" | "observe" | "begin" | "fail" | "complete" | "listReconciliationCandidates" | "readClearBoundary" | "clear">;
+export type MirrorImageRetryJournalPort = Pick<
+  MirrorImageRetryJournal,
+  "readSummary" | "observe" | "begin" | "fail" | "complete" | "listReconciliationCandidates" | "readClearBoundary" | "clear"
+> &
+  Partial<
+    Pick<
+      MirrorImageRetryJournal,
+      "readActionableSummary" | "markMissingFailedAsUnavailable"
+    >
+  >;
 
 export interface CanonicalClipboardStore {
   readonly imageRetries?: MirrorImageRetryJournalPort;
@@ -93,6 +101,7 @@ export type MirrorHostHistoryOptions = Readonly<{
     record: CanonicalClipboardRecord,
   ) => CanonicalClipboardRecord | Promise<CanonicalClipboardRecord>;
   onDuplicatePromoted?: (record: CanonicalClipboardRecord) => void | Promise<void>;
+  onRecordImported?: (record: CanonicalClipboardRecord) => void | Promise<void>;
 }>;
 
 export type MirrorHostHistoryResult = Readonly<{
@@ -101,15 +110,29 @@ export type MirrorHostHistoryResult = Readonly<{
   pages: number;
 }>;
 
+/** Optimistic concurrency guard for asynchronous URL metadata enrichment. */
+export type UrlMetadataUpdateGuard = Readonly<{
+  expectedUrl?: string;
+  expectedPayloadRevision?: string;
+  expectedContentFingerprint?: string;
+  expectedTitle?: string | undefined;
+  expectedTitleClock?: HybridClock | undefined;
+  preserveCustomTitle?: boolean;
+}>;
+
 export type ClipboardCommandPort = Readonly<{
   deviceId: string;
   validTimestamp(): number;
   findRecordByItemId(itemId: string): Promise<CanonicalClipboardRecord | undefined>;
   listRecords(): Promise<CanonicalClipboardRecord[]>;
   put(record: CanonicalClipboardRecord): Promise<void>;
+  recordPendingBlobReclaim?(
+    blobs: readonly Readonly<{ blobId: string; filePath: string }>[],
+  ): Promise<void>;
 }>;
 
 export type ClipboardGroupPort = ClipboardCommandPort & Readonly<{
   database: ZToolsDocumentDatabase;
   recordDocumentId(fingerprint: string): string;
+  resolveRecordDocumentId?(record: CanonicalClipboardRecord): Promise<string>;
 }>;

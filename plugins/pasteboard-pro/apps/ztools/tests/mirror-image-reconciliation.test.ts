@@ -81,9 +81,10 @@ describe("persisted image reconciliation", () => {
     const reopened = new ZToolsCanonicalClipboardStore(createCheckedZToolsDocumentDatabase(state.fixture.raw), { deviceId });
     const verify = vi.fn((candidate: HostCursor) => reconcilePersistedMirrorImage(reopened, candidate, deviceId, state.blobRoot));
     await expect(mirrorHostHistory(host([]), reopened, { deviceId, reconcilePersistedImage: verify }))
-      .rejects.toMatchObject({ code: "image-retry-pending" });
+      .resolves.toMatchObject({ imported: 0, skipped: 0, pages: 1 });
     expect(verify).not.toHaveBeenCalled();
     expect(await reopened.imageRetries.readSummary()).toMatchObject({ failed: 1, total: 1 });
+    expect(await reopened.imageRetries.readDetailedSummary()).toMatchObject({ sourceUnavailable: 1, actionableTotal: 0 });
     expect(await reopened.getCursor()).toEqual({ id: "initial", timestamp: 1 });
   });
 
@@ -219,8 +220,9 @@ describe("persisted image reconciliation", () => {
     await expect(mirrorHostHistory(host([]), state.store, { deviceId, reconcilePersistedImage: async (candidate) => {
       expect(Reflect.set(candidate, "id", "other")).toBe(false);
       return true;
-    } })).rejects.toMatchObject({ code: "image-retry-pending" });
+    } })).resolves.toMatchObject({ imported: 0, skipped: 0, pages: 1 });
     expect(await state.store.imageRetries.readSummary()).toMatchObject({ pending: 0, failed: 1, total: 1 });
+    expect(await state.store.imageRetries.readDetailedSummary()).toMatchObject({ sourceUnavailable: 1, actionableTotal: 0 });
     expect(await state.store.imageRetries.readClearBoundary()).toMatchObject({ through: { id: "other", timestamp: 300 } });
   });
 

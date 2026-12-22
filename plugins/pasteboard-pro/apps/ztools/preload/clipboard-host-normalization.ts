@@ -16,6 +16,7 @@ import {
   textTitle,
 } from "./clipboard-record-codec";
 import { classifyTextKind } from "./text-kind-classifier";
+import { inferImageMediaTypeFromPath } from "./media-type-extensions";
 
 type HostClipboardFile = Readonly<{
   name?: string;
@@ -109,21 +110,8 @@ function normalizeFiles(value: Record<string, unknown>): HostClipboardFile[] {
   return [{ path, ...(name === undefined ? {} : { name }) }];
 }
 
-function inferImageMediaType(path: string): string {
-  const extension = path.split(".").pop()?.toLowerCase();
-  switch (extension) {
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    case "heic":
-      return "image/heic";
-    default:
-      return "image/png";
-  }
+function inferImageMediaType(filePath: string): string {
+  return inferImageMediaTypeFromPath(filePath);
 }
 
 function sourceApp(value: Record<string, unknown>): PasteItem["sourceApp"] {
@@ -135,6 +123,26 @@ function sourceApp(value: Record<string, unknown>): PasteItem["sourceApp"] {
         ...(name === undefined ? {} : { name }),
         ...(bundleId === undefined ? {} : { bundleId }),
       };
+}
+
+/**
+ * Compute the canonical dedup fingerprint for plain/rich text content.
+ *
+ * @example
+ * hostTextContentFingerprint("hello");
+ */
+export function hostTextContentFingerprint(text: string): string {
+  return fingerprint({ type: "text", text });
+}
+
+/**
+ * Compute the canonical dedup fingerprint for file-list clipboard content.
+ *
+ * @example
+ * hostFilesContentFingerprint(["/tmp/a.pdf"]);
+ */
+export function hostFilesContentFingerprint(filePaths: readonly string[]): string {
+  return fingerprint({ type: "file", filePaths });
 }
 
 export function normalizeHostClipboardItem(
@@ -184,7 +192,7 @@ export function normalizeHostClipboardItem(
     ) {
       return null;
     }
-    const contentFingerprint = fingerprint({ type: hostType, text });
+    const contentFingerprint = hostTextContentFingerprint(text);
     kind = classifyTextKind(text);
     payload = { revision: contentFingerprint, text };
     title = textTitle(text);
@@ -221,7 +229,7 @@ export function normalizeHostClipboardItem(
       return null;
     }
     const filePaths = files.map((file) => file.path);
-    const contentFingerprint = fingerprint({ type: hostType, filePaths });
+    const contentFingerprint = hostFilesContentFingerprint(filePaths);
     kind = "files";
     payload = { revision: contentFingerprint, filePaths };
     title =

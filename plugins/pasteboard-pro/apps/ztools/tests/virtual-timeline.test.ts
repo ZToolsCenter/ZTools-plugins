@@ -1,7 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { timelineFocusOffset, timelineRange } from "../src/virtual-timeline";
+import {
+  estimateTimelineCardSize,
+  estimateTimelineViewport,
+  timelineFocusOffset,
+  timelineRange,
+} from "../src/virtual-timeline";
 
 describe("virtual timeline", () => {
+  it("estimates initial card sizes accurately across uiVersion, orientation, and density", () => {
+    expect(estimateTimelineCardSize("modern", false, false)).toBe(264);
+    expect(estimateTimelineCardSize("modern", false, true)).toBe(200);
+    expect(estimateTimelineCardSize("classic", false, false)).toBe(220);
+    expect(estimateTimelineCardSize("classic", false, true)).toBe(148);
+    expect(estimateTimelineCardSize("modern", true, false)).toBe(270);
+    expect(estimateTimelineCardSize("modern", true, true)).toBe(180);
+    expect(estimateTimelineCardSize("classic", true, false)).toBe(142);
+    expect(estimateTimelineCardSize("classic", true, true)).toBe(108);
+  });
+
+  it("estimates initial viewport from window dimensions deducting timeline chrome with safe clamps", () => {
+    expect(estimateTimelineViewport(false, { innerWidth: 1440, innerHeight: 360 })).toBe(1394);
+    expect(estimateTimelineViewport(true, { innerWidth: 420, innerHeight: 900 })).toBe(730);
+    expect(estimateTimelineViewport(true, { innerWidth: 420, innerHeight: 200 })).toBe(120);
+    expect(estimateTimelineViewport(true, { innerWidth: 420, innerHeight: 80 })).toBe(80);
+    expect(estimateTimelineViewport(false, { innerWidth: 0, innerHeight: 0 })).toBe(800);
+    expect(estimateTimelineViewport(true, undefined)).toBe(800);
+  });
+
   it("bounds rendering at the start, middle, and end of 10,000 records", () => {
     for (const stride of [252, 154, 116]) {
       for (const offset of [0, 5000 * stride, 10000 * stride]) {

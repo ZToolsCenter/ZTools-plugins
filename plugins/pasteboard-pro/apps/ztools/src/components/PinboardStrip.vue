@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, inject, nextTick, onBeforeUnmount, ref, watch, type ComponentPublicInstance } from "vue";
+import { computed, inject, nextTick, ref, toRef, watch } from "vue";
 
 import type { Pinboard } from "@pasteboard-pro/core";
 import type { DockEdge } from "@pasteboard-pro/design-tokens";
@@ -7,14 +7,12 @@ import type { ShelfUiVersion } from "../../preload/window-preferences";
 
 import { primaryModifierLabel, resolveShortcutPlatform } from "../platform-shortcuts";
 import type { SmartPinboard } from "../smart-pinboards";
-import { useImeSubmitGuard } from "../use-ime-submit-guard";
 import { usePinboardReorder, type PinboardReorderRequest } from "../use-pinboard-reorder";
+import { usePinboardStripControls } from "../use-pinboard-strip-controls";
 import { shelfUiVersionKey } from "../shelf-presentation";
-import { placePopover, type PopupPlacement } from "./popup-position";
 import PinboardChip from "./PinboardChip.vue";
 import PinboardManageMenu from "./PinboardManageMenu.vue";
 import PinboardNameDialog from "./PinboardNameDialog.vue";
-import type { PopupRect } from "./popup-position";
 import "../styles/popover-theme.css";
 
 const props = withDefaults(
@@ -42,37 +40,63 @@ const quickPasteShortcutLabel = computed(() => {
 });
 
 const uiVersion = inject(shelfUiVersionKey, ref<ShelfUiVersion>("modern"));
-const nameDialogOpen = ref(false);
-const nameDialogMode = ref<"create" | "rename">("create");
-const nameDialogPinboardId = ref<string>();
-const nameDialogInitialName = ref("");
-const nameDialogReturnFocus = ref<HTMLElement>();
 const pinboardNav = ref<HTMLElement>();
 const addButton = ref<HTMLButtonElement>();
-const inlineNameInput = ref<HTMLInputElement>();
-const managementTrigger = ref<HTMLElement>();
-const managementAnchor = ref<PopupRect>();
-const managementAlign = ref<"start" | "end">("end");
-const managedPinboard = ref<Pinboard>();
-const imeSubmitGuard = useImeSubmitGuard();
 const pinboardIds = computed(() => props.pinboards.map((pinboard) => pinboard.id));
 const {
   active: reorderState,
   offsets: reorderOffsets,
   start: beginPointerReorder,
+  cancel: cancelPinboardReorder,
+  resetClickSuppression,
 } = usePinboardReorder(
   pinboardNav,
   pinboardIds,
   (value) => emit("reorder", value),
 );
-const classicCreateOpen = computed(() =>
-  uiVersion.value === "classic" && nameDialogOpen.value && nameDialogMode.value === "create",
-);
-const classicRenameId = computed(() =>
-  uiVersion.value === "classic" && nameDialogOpen.value && nameDialogMode.value === "rename"
-    ? nameDialogPinboardId.value
-    : undefined,
-);
+
+const {
+  nameDialogOpen,
+  nameDialogMode,
+  nameDialogInitialName,
+  managementAnchor,
+  managementAlign,
+  managedPinboard,
+  customExpanded,
+  imeSubmitGuard,
+  classicCreateOpen,
+  classicRenameId,
+  isCustomPinboardActive,
+  activeCustomPinboard,
+  setInlineNameInput,
+  beginCreate,
+  beginRename,
+  beginRenameFromMenu,
+  openManagementMenu,
+  closeManagementMenu,
+  handleColorUpdate,
+  closeNameDialog,
+  commitName,
+  submitInlineName,
+  deleteFromMenu,
+  toggleCustomExpanded,
+  onPinboardMouseEnter,
+  onPinboardMouseLeave,
+} = usePinboardStripControls({
+  uiVersion,
+  pinboards: toRef(props, "pinboards"),
+  activeId: toRef(props, "activeId"),
+  addButton,
+  reorderState,
+  cancelReorder: cancelPinboardReorder,
+  resetClickSuppression,
+  callbacks: {
+    create: (name) => emit("create", name),
+    rename: (id, name) => emit("rename", id, name),
+    updateColor: (value) => emit("updateColor", value),
+    delete: (id) => emit("delete", id),
+  },
+});
 
 // Moving keyed DOM nodes can blur the focused management button after the
 // asynchronous order reload. Restore only focus that the patch itself lost.
@@ -85,119 +109,6 @@ watch(() => props.pinboards.map((pinboard) => pinboard.id).join("\0"), async () 
   }
 });
 
-function beginCreate(): void {
-  closeManagementMenu(false);
-  nameDialogMode.value = "create";
-  nameDialogPinboardId.value = undefined;
-  nameDialogInitialName.value = "";
-  nameDialogReturnFocus.value = addButton.value ?? activeElement();
-  nameDialogOpen.value = true;
-  focusInlineNameInput();
-}
-
-function beginRename(pinboard: Pinboard, trigger?: EventTarget | null): void {
-  closeManagementMenu(false);
-  nameDialogMode.value = "rename";
-  nameDialogPinboardId.value = pinboard.id;
-  nameDialogInitialName.value = pinboard.name;
-  nameDialogReturnFocus.value = trigger instanceof HTMLElement
-    ? trigger
-    : managementTrigger.value ?? activeElement();
-  nameDialogOpen.value = true;
-  focusInlineNameInput();
-}
-
-function focusInlineNameInput(): void {
-  if (uiVersion.value !== "classic") return;
-  void nextTick(() => {
-    inlineNameInput.value?.focus({ preventScroll: true });
-    if (nameDialogMode.value === "rename") inlineNameInput.value?.select();
-  });
-}
-
-function setInlineNameInput(element: Element | ComponentPublicInstance | null): void {
-  inlineNameInput.value = element instanceof HTMLInputElement ? element : undefined;
-}
-
-function beginRenameFromMenu(pinboard: Pinboard): void {
-  const trigger = managementTrigger.value;
-  beginRename(pinboard, trigger);
-}
-
-function activeElement(): HTMLElement | undefined {
-  return document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-}
-
-function closeManagementMenu(restoreFocus = false): void {
-  managedPinboard.value = undefined;
-  managementAnchor.value = undefined;
-  const trigger = managementTrigger.value;
-  managementTrigger.value = undefined;
-  if (restoreFocus && trigger?.isConnected) {
-    void nextTick(() => trigger.focus({ preventScroll: true }));
-  }
-}
-
-watch(reorderState, (active, previous) => {
-  if (active !== undefined && previous === undefined) closeManagementMenu(false);
-}, { flush: "sync" });
-
-function openManagementMenu(event: MouseEvent, pinboard: Pinboard): void {
-  const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : undefined;
-  const fromContextMenu = event.type === "contextmenu";
-  if (!fromContextMenu && managedPinboard.value?.id === pinboard.id) {
-    closeManagementMenu(true);
-    return;
-  }
-  closeManagementMenu(false);
-  managementTrigger.value = trigger?.matches("button")
-    ? trigger
-    : trigger?.querySelector<HTMLElement>(".manage-button") ?? undefined;
-  managementAlign.value = fromContextMenu ? "start" : "end";
-  managementAnchor.value = fromContextMenu
-    ? { left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY }
-    : trigger?.getBoundingClientRect();
-  managedPinboard.value = pinboard;
-}
-
-function handleColorUpdate(color: string): void {
-  if (managedPinboard.value) {
-    emit("updateColor", { id: managedPinboard.value.id, color });
-    closeManagementMenu(true);
-  }
-}
-
-function closeNameDialog(): void {
-  nameDialogOpen.value = false;
-  const trigger = nameDialogReturnFocus.value;
-  nameDialogReturnFocus.value = undefined;
-  nameDialogPinboardId.value = undefined;
-  void nextTick(() => {
-    if (trigger?.isConnected) trigger.focus({ preventScroll: true });
-  });
-}
-
-function commitName(name: string): void {
-  if (!nameDialogOpen.value) return;
-  const normalizedName = name.trim();
-  if (normalizedName.length === 0) {
-    closeNameDialog();
-    return;
-  }
-  if (nameDialogMode.value === "create") {
-    emit("create", normalizedName);
-  } else if (nameDialogPinboardId.value !== undefined) {
-    emit("rename", nameDialogPinboardId.value, normalizedName);
-  }
-  closeNameDialog();
-}
-
-function submitInlineName(): void {
-  if (!nameDialogOpen.value) return;
-  if (imeSubmitGuard.shouldSuppressSubmit()) return;
-  commitName(nameDialogInitialName.value);
-}
-
 function startPinboardReorder(event: PointerEvent, id: string): void {
   const handle = event.currentTarget;
   if (handle instanceof HTMLElement) beginPointerReorder(event, id, handle);
@@ -206,25 +117,6 @@ function startPinboardReorder(event: PointerEvent, id: string): void {
 function dropItem(event: DragEvent, pinboardId: string | undefined): void {
   const itemId = event.dataTransfer?.getData("application/x-pasteboard-pro-item");
   if (itemId) emit("assign", pinboardId, itemId);
-}
-
-
-function deleteFromMenu(id: string): void {
-  closeManagementMenu(false);
-  emit("delete", id);
-  void nextTick(() => addButton.value?.focus({ preventScroll: true }));
-}
-
-const customExpanded = ref(false);
-const isCustomPinboardActive = computed(() =>
-  props.pinboards.some((pinboard) => pinboard.id === props.activeId),
-);
-const activeCustomPinboard = computed(() =>
-  props.pinboards.find((pinboard) => pinboard.id === props.activeId),
-);
-
-function toggleCustomExpanded(): void {
-  customExpanded.value = !customExpanded.value;
 }
 
 function selectPinboardChip(id: string): void {
@@ -243,30 +135,7 @@ function dropItemOnDot(event: DragEvent): void {
   }
 }
 
-let hoverTimer: number | undefined;
-
-function onPinboardMouseEnter(): void {
-  if (hoverTimer !== undefined) {
-    clearTimeout(hoverTimer);
-    hoverTimer = undefined;
-  }
-  customExpanded.value = true;
-}
-
-function onPinboardMouseLeave(): void {
-  if (hoverTimer !== undefined) clearTimeout(hoverTimer);
-  hoverTimer = window.setTimeout(() => {
-    if (managedPinboard.value || nameDialogOpen.value || reorderState.value) return;
-    customExpanded.value = false;
-  }, 240);
-}
-
 defineExpose({ beginCreate });
-
-onBeforeUnmount(() => {
-  if (hoverTimer !== undefined) clearTimeout(hoverTimer);
-  closeManagementMenu(false);
-});
 </script>
 
 <template>
@@ -329,7 +198,7 @@ onBeforeUnmount(() => {
               aria-label="重命名分组"
               @click.stop
               @keydown="imeSubmitGuard.noteKeydown"
-              @keydown.esc.stop.prevent="closeNameDialog"
+              @keydown.esc.stop.prevent="closeNameDialog()"
               @blur="submitInlineName"
             />
           </form>
@@ -348,7 +217,7 @@ onBeforeUnmount(() => {
           aria-label="新建分组"
           placeholder="分组名称"
           @keydown="imeSubmitGuard.noteKeydown"
-          @keydown.esc.stop.prevent="closeNameDialog"
+          @keydown.esc.stop.prevent="closeNameDialog()"
           @blur="submitInlineName"
         />
       </form>
@@ -476,7 +345,7 @@ onBeforeUnmount(() => {
     :open="nameDialogOpen && uiVersion === 'modern'"
     :mode="nameDialogMode"
     :initial-name="nameDialogInitialName"
-    @close="closeNameDialog"
+    @close="closeNameDialog()"
     @submit="commitName"
   />
 </template>

@@ -1,227 +1,202 @@
+import {
+  documentRevision,
+  getOptionalDocument,
+  isDatabaseStatus,
+} from "./clipboard-document-database";
 import type { ZToolsDocumentDatabase } from "./clipboard-store";
-import type {
-  EncryptedSyncObject,
-  PendingEncryptedSyncObject,
-  SyncQueue,
-  WebDavSyncResult,
-} from "./sync";
+import {
+  isValidSyncBaseUrl,
+  normalizeSyncBaseUrl,
+  type SyncCredentialTarget,
+} from "./credential-account";
+import {
+  DEFAULT_SYNC_INTERVAL_MINUTES,
+  defaultSyncSettings,
+  emptySyncDocument,
+  extractConfigVersion,
+  matchesConfigVersion,
+  parsedSyncDocument,
+  resolveCredentialTarget,
+  SYNC_STATE_DOCUMENT_ID,
+  syncConfigIdentityMatches,
+  switchedVaultTarget,
+  validCredentialAccounts,
+  VAULT_KEY_ACCOUNT,
+  WEBDAV_CREDENTIAL_ACCOUNT,
+  type EncryptedSyncObject,
+  type PendingEncryptedSyncObject,
+  type PutSyncSettingsOptions,
+  type ScopedPendingObjectsResult,
+  type StoredSyncDocument,
+  type SyncQueue,
+  type SyncSettings,
+  type SyncSettingsSnapshot,
+  type SyncStatus,
+  type SyncStatusUpdateResult,
+} from "./sync-queue-store";
 
-export type SyncStatus = Readonly<{
-  state:
-    | "disabled"
-    | "idle"
-    | "syncing"
-    | WebDavSyncResult["state"]
-    | "wrong_password"
-    | "corrupted"
-    | "schema_too_new";
-  pendingObjects: number;
-  lastSyncedAt?: string;
-}>;
-
-export type SyncSettings = Readonly<{
-  enabled: boolean;
-  baseUrl: string;
-  username: string;
-  intervalMinutes: number;
-  webdavCredentialAccount: string;
-  vaultKeyAccount: string;
-  vaultSaltHex?: string;
-  status: SyncStatus;
-}>;
-
-export const DEFAULT_SYNC_INTERVAL_MINUTES = 60;
-export const WEBDAV_CREDENTIAL_ACCOUNT = "webdav";
-export const VAULT_KEY_ACCOUNT = "vault-key";
-
-export const defaultSyncSettings: SyncSettings = {
-  enabled: false,
-  baseUrl: "",
-  username: "",
-  intervalMinutes: DEFAULT_SYNC_INTERVAL_MINUTES,
-  webdavCredentialAccount: WEBDAV_CREDENTIAL_ACCOUNT,
-  vaultKeyAccount: VAULT_KEY_ACCOUNT,
-  status: { state: "disabled", pendingObjects: 0 },
+export {
+  DEFAULT_SYNC_INTERVAL_MINUTES,
+  defaultSyncSettings,
+  normalizeSyncBaseUrl,
+  VAULT_KEY_ACCOUNT,
+  WEBDAV_CREDENTIAL_ACCOUNT,
+  type PutSyncSettingsOptions,
+  type SyncCredentialTarget,
+  type SyncSettings,
+  type SyncSettingsSnapshot,
+  type SyncStatus,
+  type SyncStatusUpdateResult,
 };
 
-type StoredSyncDocument = Readonly<{
-  _id: string;
-  _rev?: string;
-  type: "pasteboard-pro-sync-state";
-  settings: SyncSettings;
-  queue: PendingEncryptedSyncObject[];
-  retryRequired: boolean;
-}>;
+/** Raised when a sync configuration save loses a compare-and-swap version race. */
+export class SyncConfigConflictError extends Error {
+  readonly expectedConfigVersion: number;
+  readonly actualConfigVersion: number;
 
-const DOCUMENT_ID = "pasteboard-pro:settings:sync";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
-function databaseStatus(error: unknown, status: number): boolean {
-  return isRecord(error) && (error.status === status || error.statusCode === status);
-}
-
-function validBaseUrl(value: string): boolean {
-  if (value.length === 0) return true;
-  try {
-    const url = new URL(value);
-    return (
-      url.protocol === "https:" &&
-      url.username.length === 0 &&
-      url.password.length === 0 &&
-      url.search.length === 0 &&
-      url.hash.length === 0
+  constructor(expectedConfigVersion: number, actualConfigVersion: number) {
+    super(
+      `Sync configuration changed concurrently (expected version ${expectedConfigVersion}, actual ${actualConfigVersion})`,
     );
-  } catch {
-    return false;
+    this.name = "SyncConfigConflictError";
+    this.expectedConfigVersion = expectedConfigVersion;
+    this.actualConfigVersion = actualConfigVersion;
   }
-}
-
-function parsedSettings(value: unknown): SyncSettings | undefined {
-  if (!isRecord(value) || !isRecord(value.status)) return undefined;
-  const status = value.status;
-  const states = new Set([
-    "disabled",
-    "idle",
-    "syncing",
-    "success",
-    "offline",
-    "auth_required",
-    "partial",
-    "conflict",
-    "wrong_password",
-    "corrupted",
-    "schema_too_new",
-  ]);
-  if (
-    typeof value.enabled !== "boolean" ||
-    typeof value.baseUrl !== "string" ||
-    !validBaseUrl(value.baseUrl) ||
-    typeof value.username !== "string" ||
-    value.webdavCredentialAccount !== WEBDAV_CREDENTIAL_ACCOUNT ||
-    value.vaultKeyAccount !== VAULT_KEY_ACCOUNT ||
-    typeof status.state !== "string" ||
-    !states.has(status.state) ||
-    !Number.isSafeInteger(status.pendingObjects) ||
-    Number(status.pendingObjects) < 0
-  ) {
-    return undefined;
-  }
-  const rawInterval = (value as Record<string, unknown>).intervalMinutes;
-  const intervalMinutes =
-    typeof rawInterval === "number" &&
-    Number.isSafeInteger(rawInterval) &&
-    rawInterval >= 1
-      ? rawInterval
-      : DEFAULT_SYNC_INTERVAL_MINUTES;
-
-  return {
-    enabled: value.enabled,
-    baseUrl: value.baseUrl,
-    username: value.username,
-    intervalMinutes,
-    webdavCredentialAccount: value.webdavCredentialAccount,
-    vaultKeyAccount: value.vaultKeyAccount,
-    ...(typeof value.vaultSaltHex === "string" ? { vaultSaltHex: value.vaultSaltHex } : {}),
-    status: {
-      state: status.state as SyncStatus["state"],
-      pendingObjects: Number(status.pendingObjects),
-      ...(typeof status.lastSyncedAt === "string"
-        ? { lastSyncedAt: status.lastSyncedAt }
-        : {}),
-    },
-  };
-}
-
-function parsedQueue(value: unknown): PendingEncryptedSyncObject[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((entry) =>
-    isRecord(entry) &&
-    typeof entry.id === "string" &&
-    typeof entry.path === "string" &&
-    typeof entry.bodyBase64 === "string" &&
-    typeof entry.queuedAt === "string"
-      ? [
-          {
-            id: entry.id,
-            path: entry.path,
-            bodyBase64: entry.bodyBase64,
-            queuedAt: entry.queuedAt,
-          },
-        ]
-      : [],
-  );
-}
-
-function parsedDocument(value: unknown): StoredSyncDocument | undefined {
-  if (!isRecord(value) || value.type !== "pasteboard-pro-sync-state") return undefined;
-  const settings = parsedSettings(value.settings);
-  if (settings === undefined) return undefined;
-  return {
-    _id: DOCUMENT_ID,
-    ...(typeof value._rev === "string" ? { _rev: value._rev } : {}),
-    type: "pasteboard-pro-sync-state",
-    settings,
-    queue: parsedQueue(value.queue),
-    retryRequired: value.retryRequired === true,
-  };
-}
-
-function emptyDocument(): StoredSyncDocument {
-  return {
-    _id: DOCUMENT_ID,
-    type: "pasteboard-pro-sync-state",
-    settings: structuredClone(defaultSyncSettings),
-    queue: [],
-    retryRequired: false,
-  };
 }
 
 export class ZToolsSyncStore implements SyncQueue {
   constructor(private readonly database: ZToolsDocumentDatabase) {}
 
   private async read(): Promise<StoredSyncDocument> {
-    try {
-      return parsedDocument(await this.database.get(DOCUMENT_ID)) ?? emptyDocument();
-    } catch (error) {
-      if (databaseStatus(error, 404)) return emptyDocument();
-      throw error;
-    }
+    const document = await getOptionalDocument(
+      this.database,
+      SYNC_STATE_DOCUMENT_ID,
+    );
+    return (
+      parsedSyncDocument(document) ??
+      emptySyncDocument(documentRevision(document), extractConfigVersion(document))
+    );
   }
 
   private async update(
-    transform: (current: StoredSyncDocument) => StoredSyncDocument,
-  ): Promise<void> {
+    transform: (current: StoredSyncDocument) => StoredSyncDocument | undefined,
+  ): Promise<StoredSyncDocument> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
       const current = await this.read();
       const next = transform(current);
+      if (next === undefined) {
+        return current;
+      }
       try {
-        await this.database.put(structuredClone(next) as unknown as Record<string, unknown>);
-        return;
+        await this.database.put(
+          structuredClone(next) as unknown as Record<string, unknown>,
+        );
+        return next;
       } catch (error) {
-        if (!databaseStatus(error, 409) || attempt === 2) throw error;
+        if (!isDatabaseStatus(error, 409) || attempt === 2) throw error;
       }
     }
+    throw new Error("Unreachable sync store conflict retry state");
   }
 
   async getSettings(): Promise<SyncSettings> {
     return structuredClone((await this.read()).settings);
   }
 
-  async putSettings(settings: SyncSettings): Promise<void> {
-    if (settings.enabled && !validBaseUrl(settings.baseUrl)) {
-      throw new TypeError("Enabled sync requires a credential-free HTTPS WebDAV URL");
-    }
-    await this.update((current) => ({
-      ...current,
-      settings: structuredClone(settings),
-    }));
+  async getSettingsSnapshot(): Promise<SyncSettingsSnapshot> {
+    const current = await this.read();
+    const target = current.webdavCredentialTarget ?? undefined;
+    return {
+      configVersion: current.configVersion,
+      settings: structuredClone(current.settings),
+      ...(target === undefined
+        ? {}
+        : { webdavCredentialTarget: structuredClone(target) }),
+    };
   }
 
-  async enqueueObjects(objects: readonly EncryptedSyncObject[]): Promise<void> {
+  /**
+   * Lightweight check verifying whether the persisted sync document is still
+   * at `expectedConfigVersion` without parsing or cloning the pending queue.
+   * @example await store.isConfigVersionCurrent(snapshot.configVersion)
+   */
+  async isConfigVersionCurrent(expectedConfigVersion: number): Promise<boolean> {
+    const document = await getOptionalDocument(
+      this.database,
+      SYNC_STATE_DOCUMENT_ID,
+    );
+    return extractConfigVersion(document) === expectedConfigVersion;
+  }
+
+  async putSettings(
+    settings: SyncSettings,
+    expectedConfigVersion?: number,
+    options?: PutSyncSettingsOptions,
+  ): Promise<void> {
+    if (!isValidSyncBaseUrl(settings.baseUrl, settings.enabled)) {
+      throw new TypeError(
+        settings.enabled
+          ? "Enabled sync requires a non-empty credential-free HTTPS WebDAV URL"
+          : "WebDAV URL must be empty or a credential-free HTTPS URL",
+      );
+    }
+    if (!validCredentialAccounts(settings.webdavCredentialAccount, settings.vaultKeyAccount)) {
+      throw new TypeError("Sync settings contain invalid credential account identifiers");
+    }
     await this.update((current) => {
+      if (!matchesConfigVersion(current, expectedConfigVersion)) {
+        throw new SyncConfigConflictError(
+          expectedConfigVersion!,
+          current.configVersion,
+        );
+      }
+      const resetQueue = switchedVaultTarget(current.settings, settings);
+      return {
+        ...current,
+        configVersion: current.configVersion + 1,
+        settings: structuredClone(settings),
+        webdavCredentialTarget: resolveCredentialTarget(current, settings, options),
+        ...(resetQueue ? { queue: [], retryRequired: false } : {}),
+      };
+    });
+  }
+
+  async updateRuntimeStatus(
+    expectedConfigVersion: number,
+    expectedConfig: SyncSettings,
+    status: SyncStatus,
+  ): Promise<SyncStatusUpdateResult> {
+    let applied = false;
+    const saved = await this.update((current) => {
+      if (
+        current.configVersion !== expectedConfigVersion ||
+        !syncConfigIdentityMatches(current.settings, expectedConfig)
+      ) {
+        applied = false;
+        return undefined;
+      }
+      applied = true;
+      return {
+        ...current,
+        settings: {
+          ...current.settings,
+          status: structuredClone(status),
+        },
+      };
+    });
+    return {
+      applied,
+      settings: structuredClone(saved.settings),
+    };
+  }
+
+  async enqueueObjects(
+    objects: readonly EncryptedSyncObject[],
+    expectedConfigVersion?: number,
+  ): Promise<void> {
+    if (objects.length === 0) return;
+    await this.update((current) => {
+      if (!matchesConfigVersion(current, expectedConfigVersion)) return undefined;
       const queue = new Map(current.queue.map((object) => [object.path, object]));
       for (const object of objects) {
         queue.set(object.path, {
@@ -235,23 +210,53 @@ export class ZToolsSyncStore implements SyncQueue {
     });
   }
 
-  async listObjects(): Promise<PendingEncryptedSyncObject[]> {
-    return structuredClone((await this.read()).queue);
+  async getPendingObjects(
+    expectedConfigVersion?: number,
+  ): Promise<ScopedPendingObjectsResult> {
+    const current = await this.read();
+    if (!matchesConfigVersion(current, expectedConfigVersion)) {
+      return { current: false, objects: [] };
+    }
+    return { current: true, objects: structuredClone(current.queue) };
   }
 
-  async removeObjects(paths: readonly string[]): Promise<void> {
+  async listObjects(
+    expectedConfigVersion?: number,
+  ): Promise<PendingEncryptedSyncObject[]> {
+    return (await this.getPendingObjects(expectedConfigVersion)).objects;
+  }
+
+  async removeObjects(
+    paths: readonly string[],
+    expectedConfigVersion?: number,
+  ): Promise<void> {
+    if (paths.length === 0) return;
     const removed = new Set(paths);
-    await this.update((current) => ({
-      ...current,
-      queue: current.queue.filter((object) => !removed.has(object.path)),
-    }));
+    await this.update((current) => {
+      if (!matchesConfigVersion(current, expectedConfigVersion)) return undefined;
+      const remaining = current.queue.filter((object) => !removed.has(object.path));
+      return remaining.length === current.queue.length
+        ? undefined
+        : { ...current, queue: remaining };
+    });
   }
 
-  async setRetryRequired(required: boolean): Promise<void> {
-    await this.update((current) => ({ ...current, retryRequired: required }));
+  async setRetryRequired(
+    required: boolean,
+    expectedConfigVersion?: number,
+  ): Promise<void> {
+    await this.update((current) => {
+      if (!matchesConfigVersion(current, expectedConfigVersion)) return undefined;
+      return current.retryRequired === required
+        ? undefined
+        : { ...current, retryRequired: required };
+    });
   }
 
-  async isRetryRequired(): Promise<boolean> {
-    return (await this.read()).retryRequired;
+  async isRetryRequired(expectedConfigVersion?: number): Promise<boolean> {
+    const current = await this.read();
+    return matchesConfigVersion(current, expectedConfigVersion)
+      ? current.retryRequired
+      : false;
   }
 }

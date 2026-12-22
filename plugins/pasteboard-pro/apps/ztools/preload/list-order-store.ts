@@ -3,6 +3,7 @@ import type { ZToolsDocumentDatabase } from "./clipboard-store";
 export type ListOrders = Readonly<Record<string, readonly string[]>>;
 
 const LIST_ORDER_ID = "pasteboard-pro:settings:list-orders";
+const PINBOARD_SCOPE_PREFIX = "pinboard:";
 const MAX_ORDERED_ITEMS = 100_000;
 const MAX_SCOPES = 258;
 
@@ -23,7 +24,9 @@ function normalizedScope(value: string): string {
     scope === "all" ||
     scope === "smart:text" ||
     scope === "smart:image" ||
-    (scope.startsWith("pinboard:") && scope.length > 9 && scope.length <= 1_024)
+    (scope.startsWith(PINBOARD_SCOPE_PREFIX) &&
+      scope.length > PINBOARD_SCOPE_PREFIX.length &&
+      scope.length <= 1_024)
   ) {
     return scope;
   }
@@ -48,44 +51,80 @@ function normalizedItemIds(values: readonly string[]): string[] {
   return ids;
 }
 
-function ordersFromDocument(value: unknown): Record<string, string[]> {
-  if (!isRecord(value) || !isRecord(value.orders)) return {};
-  const entries: Array<readonly [string, string[]]> = [];
-  for (const [scope, ids] of Object.entries(value.orders).slice(0, MAX_SCOPES)) {
+function parsedOrdersFromDocument(value: unknown): Map<string, string[]> {
+  if (!isRecord(value) || !isRecord(value.orders)) return new Map();
+  const valid = new Map<string, string[]>();
+  for (const [scope, ids] of Object.entries(value.orders)) {
     if (!Array.isArray(ids)) continue;
     try {
-      entries.push([normalizedScope(scope), normalizedItemIds(ids as string[])]);
+      valid.set(normalizedScope(scope), normalizedItemIds(ids as string[]));
     } catch {
       // Ignore malformed legacy or externally edited entries without losing valid scopes.
     }
   }
-  return Object.fromEntries(entries);
+  return valid;
+}
+
+function boundedOrders(valid: ReadonlyMap<string, string[]>): Record<string, string[]> {
+  if (valid.size <= MAX_SCOPES) {
+    return Object.fromEntries(valid);
+  }
+  const bounded = new Map<string, string[]>();
+  const allOrder = valid.get("all");
+  if (allOrder !== undefined) {
+    bounded.set("all", allOrder);
+  }
+  for (const [scope, ids] of valid) {
+    if (bounded.size >= MAX_SCOPES) break;
+    bounded.set(scope, ids);
+  }
+  return Object.fromEntries(bounded);
+}
+
+function ordersFromDocument(value: unknown): Record<string, string[]> {
+  return boundedOrders(parsedOrdersFromDocument(value));
+}
+
+function documentRevision(value: unknown): string | undefined {
+  return isRecord(value) && typeof value._rev === "string"
+    ? value._rev
+    : undefined;
 }
 
 export class ZToolsListOrderStore {
   constructor(private readonly database: ZToolsDocumentDatabase) {}
 
-  async get(): Promise<Record<string, string[]>> {
+  private async readOptionalDocument(): Promise<unknown | undefined> {
     try {
-      return ordersFromDocument(await this.database.get(LIST_ORDER_ID));
+      return await this.database.get(LIST_ORDER_ID);
     } catch (error) {
-      if (isDatabaseStatus(error, 404)) return {};
+      if (isDatabaseStatus(error, 404)) return undefined;
       throw error;
     }
   }
 
+  private async persistOrders(
+    revision: string | undefined,
+    orders: Record<string, string[]>,
+  ): Promise<void> {
+    await this.database.put({
+      _id: LIST_ORDER_ID,
+      ...(revision === undefined ? {} : { _rev: revision }),
+      type: "pasteboard-pro-list-orders",
+      orders,
+    });
+  }
+
+  async get(): Promise<Record<string, string[]>> {
+    const current = await this.readOptionalDocument();
+    return current === undefined ? {} : ordersFromDocument(current);
+  }
+
   async promoteAllScope(itemId: string): Promise<Record<string, string[]> | undefined> {
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      let current: unknown;
-      try {
-        current = await this.database.get(LIST_ORDER_ID);
-      } catch (error) {
-        if (isDatabaseStatus(error, 404)) return undefined;
-        throw error;
-      }
-      const revision = isRecord(current) && typeof current._rev === "string"
-        ? current._rev
-        : undefined;
+      const current = await this.readOptionalDocument();
+      if (current === undefined) return undefined;
+      const revision = documentRevision(current);
       const orders = ordersFromDocument(current);
       const currentAll = orders.all;
       if (currentAll === undefined || currentAll.length === 0 || currentAll[0] === itemId) {
@@ -95,12 +134,7 @@ export class ZToolsListOrderStore {
       if (index === -1) return undefined;
       orders.all = [itemId, ...currentAll.slice(0, index), ...currentAll.slice(index + 1)];
       try {
-        await this.database.put({
-          _id: LIST_ORDER_ID,
-          ...(revision === undefined ? {} : { _rev: revision }),
-          type: "pasteboard-pro-list-orders",
-          orders,
-        });
+        await this.persistOrders(revision, orders);
         return structuredClone(orders);
       } catch (error) {
         if (!isDatabaseStatus(error, 409) || attempt === 2) throw error;
@@ -113,27 +147,71 @@ export class ZToolsListOrderStore {
     const scope = normalizedScope(scopeInput);
     const itemIds = normalizedItemIds(itemIdsInput);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      let current: unknown;
-      try {
-        current = await this.database.get(LIST_ORDER_ID);
-      } catch (error) {
-        if (!isDatabaseStatus(error, 404)) throw error;
-      }
-      const revision = isRecord(current) && typeof current._rev === "string"
-        ? current._rev
-        : undefined;
+      const current = await this.readOptionalDocument();
+      const revision = documentRevision(current);
       const orders = ordersFromDocument(current);
       if (!(scope in orders) && Object.keys(orders).length >= MAX_SCOPES) {
         throw new RangeError(`List order is limited to ${MAX_SCOPES} scopes`);
       }
       orders[scope] = itemIds;
       try {
-        await this.database.put({
-          _id: LIST_ORDER_ID,
-          ...(revision === undefined ? {} : { _rev: revision }),
-          type: "pasteboard-pro-list-orders",
-          orders,
-        });
+        await this.persistOrders(revision, orders);
+        return structuredClone(orders);
+      } catch (error) {
+        if (!isDatabaseStatus(error, 409) || attempt === 2) throw error;
+      }
+    }
+    return {};
+  }
+
+  /** Remove a non-`all` scope from persisted list orders, keeping `all` intact.
+   * @example await store.removeScope("pinboard:board-1")
+   */
+  async removeScope(scopeInput: string): Promise<Record<string, string[]>> {
+    const scope = normalizedScope(scopeInput);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const current = await this.readOptionalDocument();
+      if (current === undefined) return {};
+      const revision = documentRevision(current);
+      const orders = ordersFromDocument(current);
+      if (scope === "all" || !(scope in orders)) {
+        return structuredClone(orders);
+      }
+      delete orders[scope];
+      try {
+        await this.persistOrders(revision, orders);
+        return structuredClone(orders);
+      } catch (error) {
+        if (!isDatabaseStatus(error, 409) || attempt === 2) throw error;
+      }
+    }
+    return {};
+  }
+
+  /** Prune stale `pinboard:*` scopes absent from `validPinboardIds` while preserving `all` and smart scopes.
+   * @example await store.pruneScopes(new Set(["board-1"]))
+   */
+  async pruneScopes(validPinboardIds: ReadonlySet<string>): Promise<Record<string, string[]>> {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const current = await this.readOptionalDocument();
+      if (current === undefined) return {};
+      const revision = documentRevision(current);
+      const parsed = parsedOrdersFromDocument(current);
+      let removed = false;
+      for (const scope of [...parsed.keys()]) {
+        if (!scope.startsWith(PINBOARD_SCOPE_PREFIX)) continue;
+        const pinboardId = scope.slice(PINBOARD_SCOPE_PREFIX.length);
+        if (!validPinboardIds.has(pinboardId)) {
+          parsed.delete(scope);
+          removed = true;
+        }
+      }
+      const orders = boundedOrders(parsed);
+      if (!removed) {
+        return structuredClone(orders);
+      }
+      try {
+        await this.persistOrders(revision, orders);
         return structuredClone(orders);
       } catch (error) {
         if (!isDatabaseStatus(error, 409) || attempt === 2) throw error;

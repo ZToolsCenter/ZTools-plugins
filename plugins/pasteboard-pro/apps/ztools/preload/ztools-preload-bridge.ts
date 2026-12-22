@@ -2,40 +2,30 @@ import { readFile, rm, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { reorderItemGroupIds, listOrderScope } from "../src/list-order";
-import { rememberRecord } from "./record-index";
-import {
-  importScreenCapture,
-  type ScreenshotNativeImageApi,
-} from "./screenshot-import";
+import { rememberRecord, takeRecordChanges } from "./record-index";
+import { importScreenCapture, type ScreenshotNativeImageApi } from "./screenshot-import";
 import { openQuickLook } from "./quick-look";
 import { rotateImageFile } from "./image-rotation";
 import { fetchUrlMetadata } from "./url-metadata-service";
-import {
-  copyCanonicalRecord,
-  pasteCanonicalRecord,
-} from "./paste-item";
+import { copyCanonicalRecord, pasteCanonicalRecord } from "./paste-item";
 import { isCapturePaused, performDirectPaste } from "./privacy";
 import { loadThemeBackgroundImage } from "./theme-background";
 import { saveSyncConfiguration } from "./sync-config";
 import type { NativeImageApi } from "./thumbnail";
+import { requestShelfHide } from "./shelf-hide-rpc";
+import {
+  EXPAND_SHELF_CHANNEL, OPEN_PANEL_CHANNEL,
+  PASTE_STACK_CHANGED_CHANNEL, PRIVACY_SETTINGS_CHANGED_CHANNEL, REQUEST_HISTORY_MIRROR_CHANNEL,
+} from "./window-channels";
+import type { AuxiliaryPanel, PanelRequest } from "./window";
 import type {
-  AuxiliaryPanel,
-  PanelRequest,
-} from "./window";
-import type {
-  ElectronClipboard,
-  PasteboardProBridge,
-  PasteboardProCapabilities,
-  ZToolsHost,
+  ElectronClipboard, PasteboardProBridge, PasteboardProCapabilities, ZToolsHost,
 } from "./ztools-preload-contracts";
 import type { ZToolsHostCompatibility } from "./host-compatibility";
-import type { SupportedPreloadServices } from "./ztools-preload-services";
+import { createPinboardAndOcrBridgeMethods } from "./ztools-pinboard-bridge";
+import { PasteStackMonitorError } from "./paste-stack-monitor-protocol";
+import { createPasteStackSync, type SupportedPreloadServices } from "./ztools-preload-services";
 import type { ZToolsHistoryCoordinator } from "./ztools-history-coordinator";
-
-const PANEL_REQUEST_CHANNEL = "pasteboard-pro:open-panel";
-const EXPAND_SHELF_CHANNEL = "pasteboard-pro:expand-shelf";
-const PASTE_STACK_CHANGED_CHANNEL = "pasteboard-pro:paste-stack-changed";
-const REQUEST_HISTORY_MIRROR_CHANNEL = "pasteboard-pro:request-history-mirror";
 
 export function createZToolsPreloadBridge(input: Readonly<{
   ztools: ZToolsHost;
@@ -66,7 +56,6 @@ export function createZToolsPreloadBridge(input: Readonly<{
     sourceAppIcons,
     historySearch,
     historyRpc,
-    ocrClient,
     canonicalClipboardHost,
     pasteStackRuntime,
   } = services;
@@ -83,13 +72,58 @@ export function createZToolsPreloadBridge(input: Readonly<{
     clearClipboardHistory: clearHistoryWithOwner,
   } = coordinator;
 
+  /** Compare at the write boundary, not just when renderer work begins.
+   * @example if (stalePaste(expectedShowSeq)) return { status: "cancelled" }
+   */
+  function stalePaste(expectedShowSeq?: number): boolean {
+    if (expectedShowSeq === undefined) return false;
+    const current = services.getCurrentShelfShowSeq?.();
+    return current !== undefined && current !== expectedShowSeq;
+  }
+
+  const {
+    senderId: pasteStackSenderId, nextWriteSeq, getLatestWriteSeq: currentPasteStackSaveSeq,
+  } = services.pasteStackSync ?? createPasteStackSync();
+  let pasteStackSaveQueue = Promise.resolve();
+
+  /** Unsequenced callers remain compatible with older hosts.
+   * @example if (!isShelfSessionCurrent(expectedShowSeq)) return undefined
+   */
+  function isShelfSessionCurrent(expectedShowSeq?: number): boolean {
+    return !stalePaste(expectedShowSeq);
+  }
+
+  function broadcastRecordedChanges(): void {
+    const changes = services.database === undefined ? [] : takeRecordChanges(services.database);
+    broadcastHistoryChanged(changes.length > 0 ? changes : undefined);
+  }
+
+  function broadcastPendingRecordChanges(): void {
+    const changes = services.database === undefined ? [] : takeRecordChanges(services.database);
+    if (changes.length > 0) {
+      broadcastHistoryChanged(changes);
+    }
+  }
+
+  const pinboardAndOcrMethods = createPinboardAndOcrBridgeMethods({
+    services,
+    coordinator,
+    broadcastRecordedChanges,
+    broadcastPendingRecordChanges,
+  });
+
   async function promoteToTop(itemId: string): Promise<void> {
     const [promoted, promotedOrder] = await Promise.all([
       store.promoteRecord(itemId),
       listOrderStore.promoteAllScope(itemId),
     ]);
     if (promoted !== undefined || promotedOrder !== undefined) {
-      broadcastHistoryChanged();
+      const changes = services.database === undefined ? [] : takeRecordChanges(services.database);
+      if (changes.length > 0) {
+        broadcastHistoryChanged(changes);
+      } else if (promotedOrder !== undefined) {
+        broadcastHistoryChanged(undefined);
+      }
     }
   }
 
@@ -164,21 +198,41 @@ export function createZToolsPreloadBridge(input: Readonly<{
     getPrivacySettings: () => privacyStore.get(),
     async savePrivacySettings(settings) {
       await privacyStore.put(settings);
-      applyShelfContentProtection(settings.screenShareProtection);
-      return privacyStore.get();
+      const saved = await privacyStore.get();
+      services.primaryConfigCache?.setPrivacy(saved);
+      applyShelfContentProtection(saved.screenShareProtection);
+      if (isPrimaryWindow) {
+        shelfWindows?.notifyPrivacySettingsChanged?.();
+      } else {
+        ztools.sendToParent?.(PRIVACY_SETTINGS_CHANGED_CHANNEL);
+      }
+      return saved;
     },
     async setCapturePause(pause) {
       const current = await privacyStore.get();
       const updated = { ...current, pause };
       await privacyStore.put(updated);
+      services.primaryConfigCache?.setPrivacy(updated);
+      applyShelfContentProtection(updated.screenShareProtection);
+      if (isPrimaryWindow) {
+        shelfWindows?.notifyPrivacySettingsChanged?.();
+      } else {
+        ztools.sendToParent?.(PRIVACY_SETTINGS_CHANGED_CHANNEL);
+      }
       return updated;
     },
     pasteHostItem: (hostItemId) => performDirectPaste({ type: "host", hostItemId }, ztools.clipboard),
-    pasteContent: (content) => performDirectPaste({ type: "content", content }, canonicalClipboardHost),
-    async pasteItem(itemId, plainText = false) {
+    async pasteContent(content, expectedShowSeq) {
+      if (stalePaste(expectedShowSeq)) return { status: "cancelled" };
+      return performDirectPaste({ type: "content", content }, canonicalClipboardHost, () => !stalePaste(expectedShowSeq));
+    },
+    async pasteItem(itemId, plainText = false, expectedShowSeq) {
+      if (stalePaste(expectedShowSeq)) return { status: "cancelled" };
       const record = await store.findRecordByItemId(itemId);
+      if (stalePaste(expectedShowSeq)) return { status: "cancelled" };
       if (record === undefined) throw new RangeError("Clipboard item no longer exists");
-      const result = await pasteCanonicalRecord(record, canonicalClipboardHost, plainText);
+      const result = await pasteCanonicalRecord(record, canonicalClipboardHost, plainText, () => !stalePaste(expectedShowSeq));
+      if (result.status === "cancelled" || stalePaste(expectedShowSeq)) return { status: "cancelled" };
       await promoteToTop(itemId);
       return result;
     },
@@ -195,78 +249,35 @@ export function createZToolsPreloadBridge(input: Readonly<{
       ) throw new RangeError("Pinboard does not exist");
       const record = await store.createTextItem(text, title, pinboardId);
       void scheduleVaultSync().catch(reportSynchronizationError);
-      broadcastHistoryChanged();
+      broadcastRecordedChanges();
       return record.item;
     },
     async updateTextItem(itemId, text, title) {
       const record = await store.updateTextItem(itemId, text, title);
       void scheduleVaultSync().catch(reportSynchronizationError);
-      broadcastHistoryChanged();
+      broadcastRecordedChanges();
       return record.item;
     },
     async updateItemTitle(itemId, title) {
       const record = await store.updateItemTitle(itemId, title);
       void scheduleVaultSync().catch(reportSynchronizationError);
-      broadcastHistoryChanged();
+      broadcastRecordedChanges();
       return record.item;
     },
     async updateItemUrlMetadata(itemId, metadata) {
       const record = await store.updateItemUrlMetadata(itemId, metadata);
       void scheduleVaultSync().catch(reportSynchronizationError);
-      broadcastHistoryChanged();
+      broadcastRecordedChanges();
       return record.item;
     },
     fetchUrlMetadata: (url) => fetchUrlMetadata(url),
-    listPinboards: () => pinboardStore.list(),
-    async createPinboard(name, color) {
-      const result = await pinboardStore.create(name, color);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    },
-    async renamePinboard(id, name) {
-      const result = await pinboardStore.rename(id, name);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    },
-    async updatePinboardColor(id, color) {
-      const result = await pinboardStore.updateColor(id, color);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    },
-    async movePinboard(id, beforeId, afterId) {
-      const result = await pinboardStore.moveBetween(id, beforeId, afterId);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    },
-    async deletePinboard(id) {
-      const records = (await store.listRecords()).filter((record) => record.item.pinboardId === id);
-      if (records.length > 0) {
-        await store.assignToPinboard(records.map((record) => record.item.id), undefined);
-      }
-      try {
-        await pinboardStore.delete(id);
-      } catch (error) {
-        if (records.length > 0) {
-          try {
-            await store.restoreRecords(records);
-          } catch (rollbackError) {
-            throw new AggregateError([error, rollbackError], "删除分组失败，且无法完整恢复原分组内容");
-          }
-        }
-        throw error;
-      }
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return { id, unassignedItems: records.length };
-    },
-    async assignItemsToPinboard(itemIds, pinboardId) {
-      if (
-        pinboardId !== undefined &&
-        !(await pinboardStore.list()).some((pinboard) => pinboard.id === pinboardId)
-      ) throw new RangeError("Pinboard does not exist");
-      const result = await store.assignToPinboard(itemIds, pinboardId);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      return result;
-    },
+    listPinboards: pinboardAndOcrMethods.listPinboards,
+    createPinboard: pinboardAndOcrMethods.createPinboard,
+    renamePinboard: pinboardAndOcrMethods.renamePinboard,
+    updatePinboardColor: pinboardAndOcrMethods.updatePinboardColor,
+    movePinboard: pinboardAndOcrMethods.movePinboard,
+    deletePinboard: pinboardAndOcrMethods.deletePinboard,
+    assignItemsToPinboard: pinboardAndOcrMethods.assignItemsToPinboard,
     async getItemPreview(itemId) {
       const record = await store.findRecordByItemId(itemId);
       const imagePath = record?.origin.imagePath;
@@ -289,18 +300,7 @@ export function createZToolsPreloadBridge(input: Readonly<{
     getItemThumbnails: (itemIds) => thumbnailService.get(itemIds),
     prepareNativeFileDrag: (itemId) => nativeFileDragService.prepare(itemId),
     startNativeFileDrag: (itemId) => nativeFileDragService.start(itemId),
-    async recognizeItem(itemId) {
-      const record = await store.findRecordByItemId(itemId);
-      const imagePath = record?.origin.imagePath;
-      if (record === undefined || imagePath === undefined) {
-        throw new RangeError("该记录没有可识别的本地图片");
-      }
-      const text = await ocrClient.recognize(imagePath);
-      await store.updateOcrText(itemId, text);
-      void scheduleVaultSync().catch(reportSynchronizationError);
-      broadcastHistoryChanged();
-      return text;
-    },
+    recognizeItem: pinboardAndOcrMethods.recognizeItem,
     async rotateImage(itemId, quarterTurns) {
       const record = await store.findRecordByItemId(itemId);
       const imagePath = record?.origin.imagePath;
@@ -323,7 +323,7 @@ export function createZToolsPreloadBridge(input: Readonly<{
           mediaType: "image/png",
         });
         void scheduleVaultSync().catch(reportSynchronizationError);
-        broadcastHistoryChanged();
+        broadcastRecordedChanges();
         return updated.item;
       } finally {
         await rm(destinationPath, { force: true });
@@ -346,10 +346,12 @@ export function createZToolsPreloadBridge(input: Readonly<{
     getWindowPreferences: () => windowPreferencesStore.get(),
     async saveWindowPreferences(settings) {
       await windowPreferencesStore.put(settings);
-      requestShelfEdge(settings.dockEdge);
+      const saved = await windowPreferencesStore.get();
+      services.primaryConfigCache?.setWindowPreferences(saved);
+      requestShelfEdge(saved.dockEdge);
       broadcastWindowPreferencesChanged();
       void scheduleVaultSync().catch(reportSynchronizationError);
-      return windowPreferencesStore.get();
+      return saved;
     },
     async selectThemeBackgroundImage() {
       if (ztools.showOpenDialog === undefined) {
@@ -367,23 +369,66 @@ export function createZToolsPreloadBridge(input: Readonly<{
     getListOrders: () => listOrderStore.get(),
     saveListOrder: (scope, itemIds) => listOrderStore.put(scope, itemIds),
     getPasteStack: () => pasteStackStore.get(),
-    async savePasteStack(state) {
-      const saved = await pasteStackStore.put(state);
-      if (isPrimaryWindow) {
-        await pasteStackRuntime?.replace(saved, false);
-      } else {
-        ztools.sendToParent?.(PASTE_STACK_CHANGED_CHANNEL, saved);
-      }
-      return saved;
+    getPasteStackMonitorStatus: () => pasteStackRuntime?.getMonitorStatus() ?? { state: "idle" },
+    /** Serialize storage writes, verify monitor readiness for non-empty queues, and publish only live snapshots.
+     * @example await bridge.savePasteStack(snapshot, session.showSeq)
+     */
+    savePasteStack(state, expectedShowSeq) {
+      const mySeq = nextWriteSeq();
+      const shouldContinue = () => mySeq === currentPasteStackSaveSeq() && isShelfSessionCurrent(expectedShowSeq);
+      const pending = pasteStackSaveQueue.then(async () => {
+        if (!shouldContinue()) return undefined;
+        const saved = await pasteStackStore.put(state, { shouldContinue });
+        if (saved === undefined || !shouldContinue()) return undefined;
+
+        if (isPrimaryWindow) {
+          const runtimeState = await pasteStackRuntime?.replace(saved, false);
+          return runtimeState ?? saved;
+        }
+        const shouldWaitForAck =
+          saved.itemIds.length > 0 &&
+          ztools.sendToParent !== undefined &&
+          platformCapabilities?.supportsGlobalPasteQueue !== false &&
+          typeof services.pasteStackSync?.waitForPrimaryAck === "function";
+        const ackPromise = shouldWaitForAck
+          ? services.pasteStackSync.waitForPrimaryAck(mySeq, { shouldContinue })
+          : undefined;
+        ztools.sendToParent?.(PASTE_STACK_CHANGED_CHANNEL, {
+          state: saved, writeSeq: mySeq, senderId: pasteStackSenderId,
+        });
+        if (ackPromise === undefined) return saved;
+        const ack = await ackPromise;
+        if (!shouldContinue() || ack.status === "cancelled") return undefined;
+        if (ack.status === "error") {
+          throw new PasteStackMonitorError(ack.reason, ack.message);
+        }
+        return ack.state;
+      });
+      pasteStackSaveQueue = pending.then(() => undefined, () => undefined);
+      return pending;
     },
     setShelfExpanded(expanded: boolean, extraHeight = 320) {
-      const extra = expanded ? Math.max(0, extraHeight) : 0;
+      const safeExtra =
+        typeof extraHeight === "number" && Number.isFinite(extraHeight) && extraHeight >= 0
+          ? extraHeight
+          : 0;
+      const extra = expanded ? safeExtra : 0;
       if (isPrimaryWindow) {
         shelfWindows.setExpandedHeight(extra);
       } else if (ztools.sendToParent !== undefined) {
         ztools.sendToParent(EXPAND_SHELF_CHANNEL, extra);
       }
     },
+    ...(isPrimaryWindow || typeof ztools.sendToParent === "function" ? {
+      async hideShelfWindow(options) {
+        if (!isPrimaryWindow) return requestShelfHide(ztools, options);
+        const didHide = shelfWindows.hide(options?.showSeq, options?.requestId);
+        if (didHide && options?.restorePreviousWindow) {
+          ztools.hideMainWindow?.(true);
+        }
+        return didHide;
+      },
+    } : {}),
     openPanel(panel, params) {
       const request: PanelRequest = { panel, ...(params === undefined ? {} : { params }) };
       if (isPrimaryWindow) {
@@ -391,7 +436,7 @@ export function createZToolsPreloadBridge(input: Readonly<{
         return;
       }
       if (ztools.sendToParent !== undefined) {
-        ztools.sendToParent(PANEL_REQUEST_CHANNEL, request);
+        ztools.sendToParent(OPEN_PANEL_CHANNEL, request);
         return;
       }
       panelWindows.open(activeDisplay(), request);

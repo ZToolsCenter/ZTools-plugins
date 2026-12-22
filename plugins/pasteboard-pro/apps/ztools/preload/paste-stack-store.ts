@@ -5,6 +5,13 @@ import type {
 
 import type { ZToolsDocumentDatabase } from "./clipboard-store";
 
+/** Identifies a write within a single preload window. */
+export type PasteStackChangeOrigin = Readonly<{ senderId: string; writeSeq: number }>;
+/** Stack snapshot echoed by the primary with its original write identity. */
+export type PasteStackChangedEnvelope = PasteStackChangeOrigin & Readonly<{ state: PasteStackState }>;
+/** Runtime-only changes and older hosts publish unwrapped snapshots. */
+export type PasteStackChangedPayload = PasteStackState | PasteStackChangedEnvelope;
+
 export const defaultPasteStackState: PasteStackState = {
   direction: "forward",
   itemIds: [],
@@ -22,6 +29,16 @@ function isDatabaseStatus(error: unknown, status: number): boolean {
 
 function isDirection(value: unknown): value is PasteStackDirection {
   return value === "forward" || value === "reverse";
+}
+
+/** Distinguish a sequenced echo from an unwrapped stack event.
+ * @example if (isPasteStackChangedEnvelope(detail)) return detail.state
+ */
+export function isPasteStackChangedEnvelope(value: unknown): value is PasteStackChangedEnvelope {
+  return isRecord(value) && typeof value.senderId === "string" && value.senderId.length > 0 &&
+    typeof value.writeSeq === "number" && Number.isSafeInteger(value.writeSeq) && value.writeSeq > 0 &&
+    isRecord(value.state) && isDirection(value.state.direction) && Array.isArray(value.state.itemIds) &&
+    value.state.itemIds.every((id) => typeof id === "string");
 }
 
 export function normalizePasteStackState(value: unknown): PasteStackState {
@@ -62,7 +79,12 @@ export class ZToolsPasteStackStore {
     }
   }
 
-  async put(state: PasteStackState): Promise<PasteStackState> {
+  /** Recheck ownership after every revision read, including conflict retries.
+   * @example await store.put(snapshot, { shouldContinue: isCurrent })
+   */
+  put(state: PasteStackState): Promise<PasteStackState>;
+  put(state: PasteStackState, options: Readonly<{ shouldContinue?: () => boolean }>): Promise<PasteStackState | undefined>;
+  async put(state: PasteStackState, options?: Readonly<{ shouldContinue?: () => boolean }>): Promise<PasteStackState | undefined> {
     const normalized = normalizePasteStackState(state);
     for (let attempt = 0; attempt < 3; attempt += 1) {
       let current: unknown;
@@ -71,11 +93,13 @@ export class ZToolsPasteStackStore {
       } catch (error) {
         if (!isDatabaseStatus(error, 404)) throw error;
       }
+      if (options?.shouldContinue !== undefined && !options.shouldContinue()) return undefined;
       const revision =
         isRecord(current) && typeof current._rev === "string"
           ? current._rev
           : undefined;
       try {
+        if (options?.shouldContinue !== undefined && !options.shouldContinue()) return undefined;
         await this.database.put({
           _id: PASTE_STACK_DOCUMENT_ID,
           ...(revision === undefined ? {} : { _rev: revision }),

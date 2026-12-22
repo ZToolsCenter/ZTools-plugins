@@ -4,6 +4,7 @@ import { createSelectionPasteController, type SelectionPasteDependencies } from 
 
 function setup(overrides: Partial<SelectionPasteDependencies> = {}) {
   const dependencies: SelectionPasteDependencies = {
+    captureSession: () => ({ generation: 0, showSeq: 1, isCurrent: () => true }),
     resolveItem: async id => historyFixture.find(item => item.id === id),
     pasteSingle: vi.fn(async () => undefined),
     pasteContent: vi.fn(async () => ({ status: "pasted" })),
@@ -62,10 +63,59 @@ describe("selection paste orchestration", () => {
     expect(d.closeShelf).not.toHaveBeenCalled();
   });
 
+  it.each(["lookup", "ack", "rejection"])("does not paste on a stale or rejected %s", async (stage) => {
+    const other = { ...text, id: "other" };
+    let active = true;
+    const hide = vi.fn(async () => {
+      if (stage === "ack") active = false;
+      return stage !== "rejection";
+    });
+    const { controller, dependencies } = setup({
+      captureSession: () => ({ generation: 1, showSeq: 1, isCurrent: () => active }),
+      resolveItem: async (id) => {
+        if (stage === "lookup") active = false;
+        return id === text.id ? text : other;
+      },
+      hideBeforePasteContent: hide,
+    });
+    await controller.paste([text.id, other.id]);
+    expect(hide).toHaveBeenCalledTimes(stage === "lookup" ? 0 : 1);
+    expect(dependencies.pasteContent).not.toHaveBeenCalled();
+    expect(dependencies.closeShelf).not.toHaveBeenCalled();
+  });
+
   it("keeps plain-text mode from looping over binary mixed selections", async () => {
     const { dependencies: d, controller } = setup();
     await controller.paste([text.id, image.id], true);
     expect(d.showNotice).toHaveBeenCalledWith(expect.objectContaining({ kind: "mixed" }));
     expect(d.pasteSingle).not.toHaveBeenCalled();
+  });
+
+  it("hides warm shelf before combined pasteContent and avoids showing post-hide error notices", async () => {
+    const other = { ...text, id: "second-text" };
+    const order: string[] = [];
+    const { dependencies: d, controller } = setup({
+      resolveItem: async id => id === text.id ? text : other,
+      hideBeforePasteContent: vi.fn(async () => {
+        order.push("hide");
+        return true;
+      }),
+      pasteContent: vi.fn(async () => {
+        order.push("pasteContent");
+        return { status: "pasted" };
+      }),
+    });
+    await controller.paste([text.id, other.id]);
+    expect(order).toEqual(["hide", "pasteContent"]);
+    expect(d.closeShelf).not.toHaveBeenCalled();
+
+    const failing = setup({
+      resolveItem: async id => id === text.id ? text : other,
+      hideBeforePasteContent: vi.fn(async () => true),
+      pasteContent: vi.fn(async () => undefined),
+    });
+    await failing.controller.paste([text.id, other.id]);
+    expect(failing.dependencies.showNotice).not.toHaveBeenCalled();
+    expect(failing.dependencies.reportStatus).toHaveBeenCalledWith("粘贴服务暂不可用，请重试。");
   });
 });

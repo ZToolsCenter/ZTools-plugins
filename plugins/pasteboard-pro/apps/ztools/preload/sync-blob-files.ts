@@ -24,6 +24,10 @@ import {
   SyncBlobPathChangedError,
   SyncBlobReadLimitError,
 } from "./sync-blob-read";
+import {
+  blobExtensionForMediaType,
+  MANAGED_BLOB_FILE_PATTERN,
+} from "./media-type-extensions";
 
 export {
   MAX_SYNC_BLOB_BYTES,
@@ -31,9 +35,6 @@ export {
   SyncBlobPathChangedError,
   SyncBlobReadLimitError,
 } from "./sync-blob-read";
-
-const MANAGED_BLOB_FILE_PATTERN =
-  /^([0-9a-f]{64})\.(png|jpg|webp|tiff|pdf|rtf|rtfd|bin)$/u;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -44,17 +45,7 @@ function missingFile(error: unknown): boolean {
 }
 
 function blobExtension(mediaType: string): string {
-  return (
-    {
-      "image/png": "png",
-      "image/jpeg": "jpg",
-      "image/webp": "webp",
-      "image/tiff": "tiff",
-      "application/pdf": "pdf",
-      "text/rtf": "rtf",
-      "text/rtfd": "rtfd",
-    } as Readonly<Record<string, string>>
-  )[mediaType] ?? "bin";
+  return blobExtensionForMediaType(mediaType);
 }
 
 function assertRegularTarget(status: Awaited<ReturnType<typeof lstat>>): void {

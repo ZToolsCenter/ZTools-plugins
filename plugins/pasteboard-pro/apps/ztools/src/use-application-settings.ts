@@ -15,10 +15,14 @@ export function useApplicationSettings(
   paused: Ref<boolean>,
   updatePasteStack: (action: PasteStackAction) => Promise<void>,
 ) {
-  const { panelMode } = context;
+  const { panelMode, initialUiVersion } = context;
   const syncSettings = ref<SyncSettings>(structuredClone(defaultSyncSettings));
   const privacySettings = ref<PrivacySettings>(structuredClone(defaultPrivacySettings));
-  const windowPreferences = ref<WindowPreferences>(structuredClone(defaultWindowPreferences));
+  const initialWindowPreferences: WindowPreferences = {
+    ...structuredClone(defaultWindowPreferences),
+    ...(initialUiVersion === undefined ? {} : { uiVersion: initialUiVersion }),
+  };
+  const windowPreferences = ref<WindowPreferences>(initialWindowPreferences);
   const colorScheme = window.matchMedia("(prefers-color-scheme: dark)");
   const prefersDark = ref(colorScheme.matches);
   const { themeStyle } = useApplicationPresentation(windowPreferences, prefersDark);

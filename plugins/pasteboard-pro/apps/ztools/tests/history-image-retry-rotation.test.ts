@@ -198,11 +198,15 @@ describe("persistent history-image retry rotation", () => {
     }));
     expect(wrapped).not.toHaveBeenCalled();
     expect(await noOlderStore.getImageRetryBoundary()).toBeUndefined();
-    await expectPending(mirrorHostHistory(hostFor(noOlderItems), noOlderStore, {
+    await expect(mirrorHostHistory(hostFor(noOlderItems), noOlderStore, {
       deviceId, prepareRecord: wrapped,
-    }));
-    expect(await noOlderStore.imageRetries.readSummary()).toMatchObject({ total: 2, failed: 1, pending: 1 });
-    expect(await noOlderStore.getCursor()).toEqual(initialCursor);
+    })).resolves.toMatchObject({ imported: 15, skipped: 0, pages: 1 });
+    expect(await noOlderStore.imageRetries.readSummary()).toMatchObject({ total: 2, failed: 2, pending: 0 });
+    expect(await noOlderStore.imageRetries.readDetailedSummary()).toMatchObject({
+      sourceUnavailable: 2,
+      actionableTotal: 0,
+    });
+    expect(await noOlderStore.getCursor()).toEqual({ id: "gone-0", timestamp: 1_000 });
   });
 
   it("rechecks current privacy before retry work and does not charge denied images", async () => {

@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, ref } from "vue";
+import { nextTick, onBeforeUnmount, ref, watch } from "vue";
 import BackgroundImageEditor from "./BackgroundImageEditor.vue";
 import type { ImageEditState } from "../theme-image-edit";
 import {
+  backgroundImageFingerprint,
   clearRawBackgroundImage,
   getRawBackgroundImage,
   saveRawBackgroundImage,
@@ -20,12 +21,32 @@ const chooseButton = ref<HTMLButtonElement | null>(null);
 const editButton = ref<HTMLButtonElement | null>(null);
 const editingImage = ref<string>();
 const editingState = ref<ImageEditState | undefined>();
+const draftRawImage = ref<string>();
 const sessionRawImage = ref<string>();
 const sessionEditState = ref<ImageEditState | undefined>();
+const sessionBackgroundFingerprint = ref<string>();
 const reading = ref(false);
 const error = ref("");
 let reader: FileReader | undefined;
 let readGeneration = 0;
+
+watch(
+  () => props.modelValue,
+  (nextValue) => {
+    if (!nextValue) {
+      sessionRawImage.value = undefined;
+      sessionEditState.value = undefined;
+      sessionBackgroundFingerprint.value = undefined;
+      return;
+    }
+    const nextFingerprint = backgroundImageFingerprint(nextValue);
+    if (sessionBackgroundFingerprint.value !== nextFingerprint) {
+      sessionRawImage.value = undefined;
+      sessionEditState.value = undefined;
+      sessionBackgroundFingerprint.value = undefined;
+    }
+  },
+);
 
 function choose(): void {
   if (props.disabled || reading.value) return;
@@ -43,11 +64,33 @@ function startEdit(image: string, state?: ImageEditState): void {
 }
 
 async function editExisting(): Promise<void> {
-  if (!props.modelValue) return;
-  const cached = await getRawBackgroundImage();
-  const source = sessionRawImage.value || cached?.rawImageDataUrl || props.modelValue;
-  const state = sessionEditState.value || cached?.editState;
-  startEdit(source, state);
+  const currentModelValue = props.modelValue;
+  if (!currentModelValue) return;
+  const generation = ++readGeneration;
+  const currentFingerprint = backgroundImageFingerprint(currentModelValue);
+  if (
+    sessionBackgroundFingerprint.value === currentFingerprint &&
+    sessionRawImage.value !== undefined
+  ) {
+    draftRawImage.value = undefined;
+    startEdit(sessionRawImage.value, sessionEditState.value);
+    return;
+  }
+
+  const cached = await getRawBackgroundImage(currentModelValue);
+  if (generation !== readGeneration || props.modelValue !== currentModelValue) {
+    return;
+  }
+  if (cached !== undefined && cached.backgroundFingerprint === currentFingerprint) {
+    sessionRawImage.value = cached.rawImageDataUrl;
+    sessionEditState.value = cached.editState;
+    sessionBackgroundFingerprint.value = currentFingerprint;
+    draftRawImage.value = undefined;
+    startEdit(cached.rawImageDataUrl, cached.editState);
+    return;
+  }
+  draftRawImage.value = undefined;
+  startEdit(currentModelValue, undefined);
 }
 
 async function selected(event: Event): Promise<void> {
@@ -76,9 +119,7 @@ async function selected(event: Event): Promise<void> {
       nextReader.readAsDataURL(file);
     });
     if (generation === readGeneration) {
-      sessionRawImage.value = result;
-      sessionEditState.value = undefined;
-      void saveRawBackgroundImage(result);
+      draftRawImage.value = result;
       startEdit(result, undefined);
     }
   } catch (cause) {
@@ -94,6 +135,7 @@ async function selected(event: Event): Promise<void> {
 }
 
 async function closeEditor(): Promise<void> {
+  draftRawImage.value = undefined;
   editingImage.value = undefined;
   editingState.value = undefined;
   emit("update:editing", false);
@@ -102,21 +144,27 @@ async function closeEditor(): Promise<void> {
 }
 
 function applyImage(dataUrl: string, editState: ImageEditState): void {
-  sessionEditState.value = editState;
-  emit("update:modelValue", dataUrl);
-  const rawToSave = sessionRawImage.value || editingImage.value;
-  if (rawToSave) {
+  const rawToSave = draftRawImage.value ?? editingImage.value;
+  draftRawImage.value = undefined;
+  if (rawToSave !== undefined && rawToSave.length > 0 && dataUrl.length > 0) {
     sessionRawImage.value = rawToSave;
-    void saveRawBackgroundImage(rawToSave, editState);
+    sessionEditState.value = editState;
+    sessionBackgroundFingerprint.value = backgroundImageFingerprint(dataUrl);
+    void saveRawBackgroundImage(rawToSave, editState, dataUrl);
   }
+  emit("update:modelValue", dataUrl);
   emit("chosen");
   void closeEditor();
 }
 
 function remove(): void {
+  ++readGeneration;
+  draftRawImage.value = undefined;
   sessionRawImage.value = undefined;
   sessionEditState.value = undefined;
-  void clearRawBackgroundImage();
+  sessionBackgroundFingerprint.value = undefined;
+  const previousValue = props.modelValue;
+  void clearRawBackgroundImage(previousValue.length > 0 ? previousValue : undefined);
   emit("update:modelValue", "");
   emit("remove");
 }

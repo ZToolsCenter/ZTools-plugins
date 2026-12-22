@@ -157,4 +157,85 @@ describe("OCR protocol", () => {
       ]);
     }
   });
+
+  it.each([
+    "/tmp/sample.gif",
+    "/tmp/sample.heic",
+    "/tmp/sample.heif",
+    "/tmp/sample.tif",
+    "/tmp/sample.tiff",
+    "/tmp/sample.bmp",
+    "/tmp/sample.webp",
+    "/tmp/sample.jpg",
+    "/tmp/sample.jpeg",
+    "/tmp/sample.png",
+  ])("accepts supported image extension %s in Vision and Tesseract OCR", async (imagePath) => {
+    expect(validateOcrRequest({ requestId: "req-ext", imagePath })).toEqual({
+      requestId: "req-ext",
+      imagePath,
+    });
+    const process = new FakeProcess();
+    const client = createTesseractOcrClient({
+      platform: "linux",
+      stat: async () => ({ isFile: () => true }),
+      spawn: () => {
+        queueMicrotask(() => {
+          process.stdout.emit("data", Buffer.from("recognized\n"));
+          process.emit("close", 0);
+        });
+        return process;
+      },
+    });
+    await expect(client.recognize(imagePath)).resolves.toBe("recognized");
+  });
+
+  it("remains backwards-compatible with legacy managed .bin blobs while rejecting arbitrary .bin paths", async () => {
+    const digest = "ab".repeat(32);
+    const legacyManagedBin = `/plugin/blobs/ab/${digest}.bin`;
+    expect(validateOcrRequest({ requestId: "req-legacy", imagePath: legacyManagedBin })).toEqual({
+      requestId: "req-legacy",
+      imagePath: legacyManagedBin,
+    });
+
+    const visionProcess = new FakeProcess();
+    const visionClient = createOcrClient({
+      helperPath: "/Applications/PasteboardPro/pasteboard-vision",
+      stat: async () => ({ isFile: () => true }),
+      requestId: () => "req-legacy",
+      spawn: () => {
+        queueMicrotask(() => {
+          visionProcess.stdout.emit(
+            "data",
+            Buffer.from('{"requestId":"req-legacy","ok":true,"text":"legacy gif text"}\n'),
+          );
+          visionProcess.emit("close", 0);
+        });
+        return visionProcess;
+      },
+    });
+    await expect(visionClient.recognize(legacyManagedBin)).resolves.toBe("legacy gif text");
+
+    const tesseractProcess = new FakeProcess();
+    const tesseractClient = createTesseractOcrClient({
+      platform: "linux",
+      stat: async () => ({ isFile: () => true }),
+      spawn: () => {
+        queueMicrotask(() => {
+          tesseractProcess.stdout.emit("data", Buffer.from("legacy heic text\n"));
+          tesseractProcess.emit("close", 0);
+        });
+        return tesseractProcess;
+      },
+    });
+    await expect(tesseractClient.recognize(legacyManagedBin)).resolves.toBe("legacy heic text");
+
+    // Non-managed or mismatched-prefix .bin paths remain rejected
+    expect(() =>
+      validateOcrRequest({ requestId: "req-bad", imagePath: "/tmp/arbitrary.bin" }),
+    ).toThrow(/image/i);
+    expect(() =>
+      validateOcrRequest({ requestId: "req-bad", imagePath: `/plugin/blobs/cd/${digest}.bin` }),
+    ).toThrow(/image/i);
+    await expect(tesseractClient.recognize("/tmp/arbitrary.bin")).rejects.toThrow(/image/i);
+  });
 });

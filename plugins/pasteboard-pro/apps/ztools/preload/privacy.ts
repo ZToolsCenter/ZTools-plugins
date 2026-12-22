@@ -48,9 +48,11 @@ export type ClipboardWriteContent =
   | Readonly<{ type: "image"; content: string }>
   | Readonly<{ type: "file"; content: string | readonly string[] }>;
 
+/** Cancellation is terminal, unlike a failed write that can be retried. */
 export type ClipboardWriteResult =
   | boolean
-  | Readonly<{ success: boolean }>;
+  | Readonly<{ success: boolean }>
+  | "cancelled";
 
 export function clipboardWriteSucceeded(result: ClipboardWriteResult): boolean {
   return (
@@ -63,15 +65,19 @@ export type DirectPasteTarget =
   | Readonly<{ type: "host"; hostItemId: string }>
   | Readonly<{ type: "content"; content: ClipboardWriteContent }>;
 
+/** Content adapters may check shelf ownership before delayed paste effects. */
 export interface ClipboardPasteHost {
   write(id: string, shouldPaste: boolean): Promise<ClipboardWriteResult>;
   writeContent(
     input: ClipboardWriteContent,
     shouldPaste: boolean,
+    options?: Readonly<{ shouldContinue?: () => boolean }>,
   ): Promise<ClipboardWriteResult>;
 }
 
+// Cancellation leaves the new shelf session in control of the clipboard.
 export type DirectPasteResult =
+  | Readonly<{ status: "cancelled" }>
   | Readonly<{ status: "pasted" }>
   | Readonly<{
       status: "accessibility_required";
@@ -129,18 +135,18 @@ function wildcardMatches(pattern: string, input: string): boolean {
 
   while (inputIndex < inputCharacters.length) {
     const character = patternCharacters[patternIndex];
+    if (character === "*") {
+      starIndex = patternIndex;
+      starInputIndex = inputIndex;
+      patternIndex += 1;
+      continue;
+    }
     if (
       character === "?" ||
       (character !== undefined && character === inputCharacters[inputIndex])
     ) {
       patternIndex += 1;
       inputIndex += 1;
-      continue;
-    }
-    if (character === "*") {
-      starIndex = patternIndex;
-      starInputIndex = inputIndex;
-      patternIndex += 1;
       continue;
     }
     if (starIndex >= 0) {
@@ -186,6 +192,24 @@ function compileRule(rule: ClipboardContentRule): Readonly<{ test(value: string)
   }
 }
 
+/** Check whether text matches secret detection or configured content exclusion rules.
+ * @example matchesExcludedContent("Bearer secret-token-value-1234567890", settings)
+ */
+export function matchesExcludedContent(
+  text: string,
+  rulesOrSettings: ClipboardPrivacyRules | PrivacySettings,
+): boolean {
+  const rules = "rules" in rulesOrSettings ? rulesOrSettings.rules : rulesOrSettings;
+  if (
+    rules.blockLikelySecrets &&
+    SECRET_PATTERNS.some((pattern) => pattern.test(text))
+  ) {
+    return true;
+  }
+
+  return rules.contentRules.some((rule) => compileRule(rule).test(text));
+}
+
 export function shouldPersistClipboard(
   input: ClipboardPrivacyInput,
   rules: ClipboardPrivacyRules,
@@ -207,15 +231,7 @@ export function shouldPersistClipboard(
     return true;
   }
 
-  const text = input.text;
-  if (
-    rules.blockLikelySecrets &&
-    SECRET_PATTERNS.some((pattern) => pattern.test(text))
-  ) {
-    return false;
-  }
-
-  return !rules.contentRules.some((rule) => compileRule(rule).test(text));
+  return !matchesExcludedContent(input.text, rules);
 }
 
 export function isCapturePaused(
@@ -397,31 +413,36 @@ export class ZToolsPrivacySettingsStore {
   }
 }
 
+/** Recheck ownership before retrying a failed paste as a clipboard-only copy.
+ * @example await performDirectPaste(target, host, session.isCurrent)
+ */
 export async function performDirectPaste(
   target: DirectPasteTarget,
   host: ClipboardPasteHost,
+  isCurrent?: () => boolean,
 ): Promise<DirectPasteResult> {
-  const write = async (
-    currentTarget: DirectPasteTarget,
-    shouldPaste: boolean,
-  ): Promise<boolean> => {
-    const result =
-      currentTarget.type === "host"
-        ? await host.write(currentTarget.hostItemId, shouldPaste)
-        : await host.writeContent(currentTarget.content, shouldPaste);
-    return clipboardWriteSucceeded(result);
-  };
+  /** Only delayed content pastes need a continuation guard.
+   * @example const result = await write(true)
+   */
+  function write(shouldPaste: boolean): Promise<ClipboardWriteResult> {
+    if (target.type === "host") return host.write(target.hostItemId, shouldPaste);
+    if (shouldPaste && isCurrent !== undefined) {
+      return host.writeContent(target.content, shouldPaste, { shouldContinue: isCurrent });
+    }
+    return host.writeContent(target.content, shouldPaste);
+  }
 
   let directPasteError: unknown = new Error("ZTools 未能写入所选剪贴板内容");
   try {
-    if (await write(target, true)) {
-      return { status: "pasted" };
-    }
+    const result = await write(true);
+    if (result === "cancelled") return { status: "cancelled" };
+    if (clipboardWriteSucceeded(result)) return { status: "pasted" };
   } catch (error) {
     directPasteError = error;
   }
 
-  if (!(await write(target, false))) {
+  if (isCurrent?.() === false) return { status: "cancelled" };
+  if (!clipboardWriteSucceeded(await write(false))) {
     throw new Error("ZTools 未能复制所选剪贴板内容", {
       cause: directPasteError,
     });

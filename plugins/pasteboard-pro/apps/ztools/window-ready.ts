@@ -1,14 +1,19 @@
 const READY_EVENT = "pasteboard-pro:window-ready";
-const READY_ATTRIBUTE = "data-pasteboard-ready";
 
-// The host callback only guarantees DOM readiness. Wait for Vue's initial data
-// and theme to be committed, including when they finish before this script runs.
+// Initial renderer outcome, independent of native focus and visibility.
+export type WindowReadyStatus = "ok" | "error";
+
+// The listener may be installed before or after Vue commits its initial UI.
 export const waitForWindowReadyScript = `new Promise((resolve) => {
-  if (document.documentElement.hasAttribute('${READY_ATTRIBUTE}')) resolve(true);
-  else window.addEventListener('${READY_EVENT}', () => resolve(true), { once: true });
+  const ready = () => resolve(document.documentElement.dataset.pasteboardReady === 'error' ? 'error' : 'ok');
+  if (document.documentElement.dataset.pasteboardReady !== undefined) ready();
+  else window.addEventListener('${READY_EVENT}', ready, { once: true });
 })`;
 
-export function markWindowReady(): void {
-  document.documentElement.setAttribute(READY_ATTRIBUTE, "true");
+/** Signal that the content or error card can be displayed.
+ * @example markWindowReady("error")
+ */
+export function markWindowReady(status: WindowReadyStatus = "ok"): void {
+  document.documentElement.dataset.pasteboardReady = status;
   window.dispatchEvent(new Event(READY_EVENT));
 }

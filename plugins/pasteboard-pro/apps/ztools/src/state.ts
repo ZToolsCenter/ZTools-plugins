@@ -19,6 +19,7 @@ import {
   hasPrimaryShortcutModifier,
   type ShortcutPlatform,
 } from "./platform-shortcuts";
+import { hasTruncatedPreviewFlag, markPreviewTruncated } from "./drag-content";
 
 export type PasteboardKeyboardEvent = Readonly<{
   key: string;
@@ -193,7 +194,16 @@ export class PasteboardState {
 
   replaceResolvedItems(items: readonly unknown[]): void {
     this.resolvedItems = true;
-    this.items = items.map(item => PasteItemSchema.parse(item));
+    this.items = items.map((item) => {
+      const parsed = PasteItemSchema.parse(item);
+      if (hasTruncatedPreviewFlag(item)) {
+        markPreviewTruncated(parsed);
+      }
+      return parsed;
+    });
+    if (this.items.length === 0) {
+      this.selection = { selected: [] };
+    }
   }
 
   replaceItems(items: readonly unknown[]): void {

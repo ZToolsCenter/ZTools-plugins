@@ -1,6 +1,14 @@
 import { execFile as nodeExecFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
 
 import type { ZToolsDocumentDatabase } from "./clipboard-store";
+import {
+  isCredentialAccountForBase,
+  parseCredentialAccountVersion,
+  validateCredentialAccount,
+} from "./credential-account";
+
+export { isCredentialAccountForBase };
 
 export const PASTEBOARD_KEYCHAIN_SERVICE = "com.pasteboardpro.ztools.sync";
 
@@ -62,19 +70,31 @@ function defaultExecFile(...args: Parameters<KeychainExecFile>): unknown {
   );
 }
 
-function validateAccount(account: string): string {
-  const normalized = account.trim();
-  if (normalized.length === 0 || normalized.length > 128 || normalized.includes("\0")) {
-    throw new TypeError("Keychain account must be a non-empty safe identifier");
-  }
-  return normalized;
-}
-
 function validateSecret(secret: string): void {
   const bytes = Buffer.byteLength(secret, "utf8");
   if (bytes === 0 || bytes > MAX_SECRET_BYTES || secret.includes("\0")) {
     throw new RangeError("Keychain secret must contain 1 to 16384 UTF-8 bytes");
   }
+}
+
+/**
+ * Creates a fresh versioned Keychain account identifier distinct from any
+ * previously persisted account for the same base credential slot.
+ * @example createVersionedCredentialAccount("webdav", "webdav:v1-a1b2c3d4", 1)
+ */
+export function createVersionedCredentialAccount(
+  baseAccount: string,
+  previousAccount?: string,
+  minimumVersion = 0,
+): string {
+  const normalizedBase = validateCredentialAccount(baseAccount);
+  const previousVersion = parseCredentialAccountVersion(
+    previousAccount,
+    normalizedBase,
+  );
+  const nextVersion = Math.max(previousVersion, minimumVersion) + 1;
+  const nonce = randomBytes(4).toString("hex");
+  return validateCredentialAccount(`${normalizedBase}:v${nextVersion}-${nonce}`);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -120,7 +140,7 @@ export function createPortableSecretStore(
   const { database, safeStorage } = options;
   return {
     async save(accountValue, secret) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       validateSecret(secret);
       assertPortableEncryption(safeStorage);
       const id = documentId(account);
@@ -135,7 +155,7 @@ export function createPortableSecretStore(
       });
     },
     async load(accountValue) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       assertPortableEncryption(safeStorage);
       const document = await getSecretDocument(database, documentId(account));
       if (
@@ -155,10 +175,17 @@ export function createPortableSecretStore(
       }
     },
     async delete(accountValue) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       const document = await getSecretDocument(database, documentId(account));
       if (document === undefined || database.remove === undefined) return;
-      await database.remove(document);
+      try {
+        await database.remove(document);
+      } catch (error) {
+        if (isRecord(error) && (error.status === 404 || error.statusCode === 404)) {
+          return;
+        }
+        throw error;
+      }
     },
   };
 }
@@ -208,7 +235,7 @@ export function createKeychainSecretStore(
 
   return {
     async save(accountValue, secret) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       validateSecret(secret);
       await run(
         "save",
@@ -227,7 +254,7 @@ export function createKeychainSecretStore(
       );
     },
     async load(accountValue) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       return await run(
         "load",
         account,
@@ -236,7 +263,7 @@ export function createKeychainSecretStore(
       );
     },
     async delete(accountValue) {
-      const account = validateAccount(accountValue);
+      const account = validateCredentialAccount(accountValue);
       await run(
         "delete",
         account,

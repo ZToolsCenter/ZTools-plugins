@@ -319,7 +319,7 @@ describe("persistent per-device history clear boundary", () => {
     }
   });
 
-  it("persists and reopens the 100000-identity limit and fails closed on overflow", async () => {
+  it("shards cumulative clears past 100000 identities cleanly without capacity failure", async () => {
     const { fixture, store } = await createStore();
     const through = { id: "capacity-entry", timestamp: 1_790_000_100_000 };
     const capacityBoundary = fullCapacityBoundary(through);
@@ -348,10 +348,44 @@ describe("persistent per-device history clear boundary", () => {
     expect(capacityBoundary.clearedIdentities).not.toContain(
       overflowBoundary.clearedIdentities[0],
     );
-    await expect(store.advanceHistoryClearBoundary(overflowBoundary)).rejects.toThrow(
-      "History clear boundary capacity exceeded",
+    await expect(store.advanceHistoryClearBoundary(overflowBoundary)).resolves.toBeUndefined();
+
+    await fixture.reopen();
+    const reopenedAfterOverflow = new ZToolsCanonicalClipboardStore(
+      createCheckedZToolsDocumentDatabase(fixture.raw),
+      { deviceId },
     );
-    expect(fixture.putCalls).toHaveLength(1);
-    await expect(reopened.getHistoryClearBoundary()).resolves.toEqual(capacityBoundary);
+    const combined = await reopenedAfterOverflow.getHistoryClearBoundary();
+    expect(combined?.through).toEqual(through);
+    expect(combined?.clearedIdentities).toHaveLength(MAX_HISTORY_CLEAR_IDENTITIES + 1);
+    expect(combined?.clearedIdentities).toContain(overflowBoundary.clearedIdentities[0]);
+    expect(combined?.clearedIdentities).toContain(historyClearIdentity(through));
+
+    const primaryDoc = fixture.readDocument(boundaryDocumentId(deviceId));
+    const shardIds = primaryDoc?.shardIds as string[] | undefined;
+    expect(Array.isArray(shardIds) && shardIds.length === 1).toBe(true);
+    expect((primaryDoc?.clearedIdentities as string[]).length).toBeLessThanOrEqual(
+      MAX_HISTORY_CLEAR_IDENTITIES,
+    );
+    const shardDoc = fixture.readDocument(shardIds![0]!);
+    expect(shardDoc).toMatchObject({
+      _id: shardIds![0],
+      type: "pasteboard-pro-history-clear-boundary-shard",
+      schemaVersion: 1,
+    });
+    expect((shardDoc?.clearedIdentities as string[]).length).toBeLessThanOrEqual(
+      MAX_HISTORY_CLEAR_IDENTITIES,
+    );
+    expect(JSON.stringify(shardDoc)).not.toMatch(/imagePath|content|appBundleId|sourceApp|exception|secret/u);
+
+    // Tampered shard fails closed on read
+    fixture.seedDocument({
+      ...shardDoc!,
+      clearedIdentities: [overflowBoundary.clearedIdentities[0]!],
+    });
+    await expect(readHistoryClearBoundary(
+      createCheckedZToolsDocumentDatabase(fixture.raw),
+      deviceId,
+    )).rejects.toThrow("History clear boundary is invalid");
   }, 30_000);
 });

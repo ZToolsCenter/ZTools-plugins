@@ -318,3 +318,24 @@ export async function removeDocument(
     throw checkedError(error);
   }
 }
+
+/**
+ * Removes a document by ID only if it currently exists, preventing callers from
+ * passing undefined into checked or native remove adapters when absent docs
+ * resolve to null/undefined.
+ */
+export async function removeOptionalDocument(
+  database: ZToolsDocumentDatabase,
+  id: string,
+): Promise<boolean> {
+  if (database.remove === undefined) return false;
+  const existing = await getOptionalDocument(database, id);
+  if (existing === undefined) return false;
+  try {
+    await database.remove(existing);
+    return true;
+  } catch (error) {
+    if (isDatabaseStatus(error, 404)) return false;
+    throw error;
+  }
+}

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { MultiPasteMode, ShelfDockEdge } from "../../preload/window-preferences";
+import { CURRENT_APP_VERSION } from "../whats-new";
 
 const props = defineProps<{
   dockEdge: ShelfDockEdge;
@@ -81,7 +82,7 @@ const multiPasteOptions: readonly (readonly [MultiPasteMode, string])[] = [
     <button type="button" @click="emit('openHotkeySettings')">设置 ZTools 快捷键</button>
   </div>
   <div class="shortcut-settings">
-    <span><strong>版本新特性</strong><small>探索当前版本 (v1.3.0) 带来的全新功能与体验提升。</small></span>
+    <span><strong>版本新特性</strong><small>探索当前版本 (v{{ CURRENT_APP_VERSION }}) 带来的全新功能与体验提升。</small></span>
     <button type="button" @click="emit('showWhatsNew')">查看新特性</button>
   </div>
   <p v-if="hotkeySettingsMessage" class="settings-result" role="status">{{ hotkeySettingsMessage }}</p>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 import type { PasteItem, PasteStackDirection } from "@pasteboard-pro/core";
 import type { DockEdge } from "@pasteboard-pro/design-tokens";
@@ -125,7 +125,19 @@ function runMenuAction(action: "createText" | "captureScreen" | "openPrivacySett
   }
 }
 
-onBeforeUnmount(closeMoreMenu);
+function onShelfHidden(): void {
+  closeMoreMenu();
+  filterOpen.value = false;
+}
+
+onMounted(() => {
+  window.addEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
+  closeMoreMenu();
+});
 </script>
 
 <template>
