@@ -220,34 +220,58 @@ async function trend(input, opts) {
   }
 }
 
-/** 个股详情（快照）：涨跌/开高低/量额/换手/量比/市盈率/市净率/流通市值 */
+/** 个股详情（快照）：行情指标与买卖五档（价格/手）。 */
 async function detail(input, opts) {
   const secid = toSecid(input);
   if (!secid) throw new Error('代码无效: ' + input);
   const qs = 'api/qt/stock/get?secid=' + secid +
-    '&fields=f43,f44,f45,f46,f47,f48,f50,f57,f58,f60,f86,f116,f117,f127,f128,f162,f167,f168,f169,f170,f171,f177,f183,f184' +
+    '&fields=f11,f12,f13,f14,f15,f16,f17,f18,f19,f20,f31,f32,f33,f34,f35,f36,f37,f38,f39,f40,f43,f44,f45,f46,f47,f48,f50,f51,f52,f57,f58,f60,f71,f86,f116,f117,f127,f128,f162,f167,f168,f169,f170,f171,f177,f183,f184' +
     '&fltt=2&invt=2&np=1&ut=' + UT;
-  const json = await cached('d:' + secid, 3000, () => emJson(qs, opts));
-  const d = (json && json.data) || {};
-  return {
-    code: digits(d.f57 || fromSecid(secid).code),
-    secid,
-    name: d.f58 || '',
-    price: num(d.f43),
-    high: num(d.f44),
-    low: num(d.f45),
-    open: num(d.f46),
-    prevClose: num(d.f60),
-    volume: num(d.f47),        // 手
-    amount: num(d.f48),        // 元
-    volumeRatio: num(d.f50),   // 量比
-    turnover: num(d.f168),     // 换手率 %
-    pe: num(d.f162),
-    pb: num(d.f167),
-    marketCap: num(d.f116),    // 总市值
-    floatCap: num(d.f117),     // 流通市值
-    industry: d.f127 || ''
-  };
+  return cached('d:' + secid, 3000, async () => {
+    let json;
+    try { json = await emJson(qs, opts); } catch (e) { /* 腾讯盘口兜底 */ }
+    const d = (json && json.data) || {};
+    const snapshot = {
+      code: digits(d.f57 || fromSecid(secid).code),
+      secid,
+      name: d.f58 || '',
+      price: num(d.f43),
+      high: num(d.f44),
+      low: num(d.f45),
+      open: num(d.f46),
+      prevClose: num(d.f60),
+      volume: num(d.f47),        // 手
+      amount: num(d.f48),        // 元
+      volumeRatio: num(d.f50),   // 量比
+      turnover: num(d.f168),     // 换手率 %
+      avg: num(d.f71),
+      amplitude: num(d.f171),
+      limitUp: num(d.f51),
+      limitDown: num(d.f52),
+      quoteTime: num(d.f86) ? new Date(Number(d.f86) * 1000).toISOString() : null,
+      bids: Array.from({ length: 5 }, (_, i) => ({ price: num(d['f' + (32 + i * 2)]), volume: num(d['f' + (31 + i * 2)]) })),
+      asks: Array.from({ length: 5 }, (_, i) => ({ price: num(d['f' + (20 - i * 2)]), volume: num(d['f' + (19 - i * 2)]) })),
+      pe: num(d.f162),
+      pb: num(d.f167),
+      marketCap: num(d.f116),    // 总市值
+      floatCap: num(d.f117),     // 流通市值
+      industry: d.f127 || ''
+    };
+    // 部分东财快照不提供五档，复用腾讯行情通道补齐；失败时保留已有指标。
+    if (!snapshot.bids.some((row) => row.price > 0) && !snapshot.asks.some((row) => row.price > 0)) {
+      try {
+        const q = (await quotesTencent([secid], opts))[0];
+        if (q) {
+          for (const key of Object.keys(q)) {
+            if ((snapshot[key] == null || snapshot[key] === '') && q[key] != null) snapshot[key] = q[key];
+          }
+          snapshot.bids = q.bids;
+          snapshot.asks = q.asks;
+        }
+      } catch (e) { /* 无盘口时前端显示 -- */ }
+    }
+    return snapshot;
+  });
 }
 
 function parseSmartbox(txt) {
@@ -365,7 +389,16 @@ async function quotesTencent(items, opts) {
       high: num(p[33]),
       low: num(p[34]),
       volume: num(p[36]),
-      amount: num(p[37]),
+      amount: num(p[37]) == null ? null : num(p[37]) * 10000, // 腾讯成交额单位为万元
+      turnover: num(p[38]),
+      amplitude: num(p[43]),
+      limitUp: num(p[47]),
+      limitDown: num(p[48]),
+      volumeRatio: num(p[49]),
+      avg: num(p[51]),
+      quoteTime: /^\d{14}$/.test(p[30] || '') ? p[30].replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6+08:00') : null,
+      bids: Array.from({ length: 5 }, (_, i) => ({ price: num(p[9 + i * 2]), volume: num(p[10 + i * 2]) })),
+      asks: Array.from({ length: 5 }, (_, i) => ({ price: num(p[19 + i * 2]), volume: num(p[20 + i * 2]) })),
       source: 'tencent'
     });
   }

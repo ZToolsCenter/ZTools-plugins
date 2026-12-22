@@ -1,0 +1,22 @@
+.stock .ops button.watchlistNoteBtn.hasNote {
+  color: #b9e0ff;
+  background: rgba(79, 172, 254, 0.18);
+  border-color: rgba(79, 172, 254, 0.5);
+}
+
+.watchlistNoteInput {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  color: var(--ink);
+  font: inherit;
+  line-height: 1.5;
+}
+.watchlistNoteInput:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}

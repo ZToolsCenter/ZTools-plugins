@@ -18,11 +18,64 @@
 .kChartBox { width: 100%; height: 360px; }
 .kEmpty { width: 100%; height: 360px; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
 .kFoot { display: flex; justify-content: flex-end; margin-top: 10px; }
+.kQuoteHead, .kQuoteIdentity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.kQuoteHead { justify-content: space-between; }
+#kChartTitle { color: #4facfe; margin: 0; font-size: 16px; }
+#kChartSub { font-size: 11.5px; color: #93a4bd; }
+.kChartFrame { position: relative; flex-shrink: 0; }
+#kChartModal .kQuoteCard { max-height: calc(100vh - 32px); overflow-y: auto; }
+#kChartModal.kIntraday .kQuoteCard {
+  max-width: 500px; width: 100%; padding: 18px;
+  background: #25292f; border-color: #44484f; color: #d7d9dd;
+  --muted: #90969f; --up: #e87979; --down: #50b681;
+}
+.kIntraday #kChartTitle { color: #f0f1f3; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.kIntraday .kChartIcon, .kIntraday #kChartSub { display: none; }
+.kQuoteTime { flex-shrink: 0; color: #90969f; font: 600 13px Consolas, monospace; }
+.kPositionSummary { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 6px; font-size: 15px; color: #c9ccd1; }
+.kPositionSummary b { font-weight: 500; font-variant-numeric: tabular-nums; }
+.kIntraday .kTabs { margin: 12px 0 10px; gap: 14px; }
+.kIntraday .kTab { padding: 0 0 5px; border: 0; border-radius: 0; background: transparent; font-size: 11px; font-weight: 500; }
+.kIntraday .kTab.active { color: #e3e5e8; border-bottom: 2px solid #90969f; }
+.kIntraday .kChartFrame { background: #343940; border: 1px solid #454a51; border-radius: 10px; overflow: hidden; }
+.kIntraday .kChartBox { height: 190px; }
+.kIntraday .kEmpty { height: 190px; padding: 14px; text-align: center; }
+.kTrendBounds { position: absolute; inset: 8px 10px 30px; pointer-events: none; font: 600 12px Consolas, monospace; }
+.kTrendBounds span { position: absolute; }
+.kTrendBounds .upper { top: 0; color: #e87979; }
+.kTrendBounds .lower { bottom: 0; color: #50b681; }
+.kTrendBounds .price { left: 0; }
+.kTrendBounds .percent { right: 0; }
+.kTrendTimes { position: absolute; bottom: 8px; left: 10px; right: 10px; display: flex; justify-content: space-between; color: #949ba5; font: 11px Consolas, monospace; pointer-events: none; }
+.kTrendTimes span:nth-child(2) { position: absolute; left: 50%; transform: translateX(-50%); white-space: nowrap; }
+.kQuoteStats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px 12px; margin-top: 10px; padding: 10px 0 12px; border-top: 1px solid #454950; font-size: 14px; }
+.kQuoteStat { display: flex; gap: 7px; white-space: nowrap; }
+.kQuoteStat b { font-family: Consolas, monospace; font-weight: 500; font-variant-numeric: tabular-nums; }
+.kOrderBook { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 30px; padding-top: 10px; border-top: 1px solid #454950; }
+.kOrderTitle { color: #969ca5; font-size: 13px; font-weight: 400; margin-bottom: 5px; }
+.kOrderRow { display: grid; grid-template-columns: 28px 1fr 1fr; gap: 6px; line-height: 22px; font: 600 13px/22px Consolas, "Microsoft YaHei", monospace; }
+.kOrderRow span:not(:first-child) { text-align: right; }
+.kOrderBuy { color: #e87979; }
+.kOrderSell { color: #50b681; }
+.kQuoteNotice { grid-column: 1 / -1; color: #90969f; font-size: 11px; }
+.kIntraday .kFoot { margin-top: 12px; }
+.kIntraday .kFoot button { color: #b9bdc5; border-color: #4a4f57; background: transparent; }
+@media (max-width: 440px) {
+  #kChartModal.kIntraday .kQuoteCard { padding: 14px 12px; }
+  .kIntraday #kChartTitle { font-size: 15px; }
+  .kQuoteTime { font-size: 11px; }
+  .kPositionSummary { font-size: 13px; gap: 6px 12px; }
+  .kQuoteStats { font-size: 12px; column-gap: 6px; }
+  .kQuoteStat { gap: 4px; }
+  .kOrderBook { column-gap: 18px; }
+}
 
 /* ---------------- 已清仓视图（镜像 .posTableHeader / .posTableRow，保证与持仓页观感一致） ---------------- */
-.closedTableHeader {
+.closedTableHeader, .closedRow {
   display: grid;
-  grid-template-columns: minmax(150px, 1.4fr) 130px minmax(170px, 1fr) 110px;
+  grid-template-columns: minmax(90px, 1.4fr) minmax(70px, 0.8fr) minmax(78px, 0.6fr) minmax(96px, 1fr) 94px;
+}
+.closedTableHeader {
   align-items: center;
   gap: 4px;
   padding: 7px 10px;
@@ -36,12 +89,11 @@
 }
 .closedTableHeader .thCol { display: flex; align-items: center; gap: 3px; white-space: nowrap; }
 .closedTableHeader .thCol.thDate,
+.closedTableHeader .thCol.thPrice,
 .closedTableHeader .thCol.thPl { justify-content: flex-end; text-align: right; }
 .closedTableHeader .thCol.thOps { justify-content: center; }
 .closedList { display: flex; flex-direction: column; gap: 4px; }
 .closedRow {
-  display: grid;
-  grid-template-columns: minmax(150px, 1.4fr) 130px minmax(170px, 1fr) 110px;
   align-items: center;
   gap: 4px;
   padding: 6px 10px;
@@ -54,11 +106,14 @@
 .closedRow:hover { background: var(--card-hover); border-color: rgba(79, 172, 254, 0.4); }
 .closedRow .crName { display: flex; align-items: baseline; gap: 8px; font-weight: 600; overflow: hidden; white-space: nowrap; min-width: 0; }
 .closedRow .crDate { color: var(--muted); font-size: 11.5px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.closedRow .crPl { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.closedRow .crPrice { display: flex; flex-direction: column; gap: 1px; font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.closedRow .crChange { font-size: 11px; font-weight: 600; }
+.closedRow .crPl { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
 .closedRow .crPl span { font-size: 11px; font-weight: 600; margin-left: 3px; }
 .closedRow .crPl.up { color: var(--up); }
 .closedRow .crPl.down { color: var(--down); }
-.closedRow .crOps { display: flex; justify-content: center; }
+.closedRow .crOps { display: flex; gap: 4px; justify-content: center; }
+.closedRow .crOps button { white-space: nowrap; }
 /* 自选行操作按钮多了📈，窄窗口下允许换行不挤破 */
 .stock .ops { flex-wrap: wrap; justify-content: flex-end; }
 
@@ -211,6 +266,11 @@ section[hidden] { display: none !important; }
   gap: 10px;
   padding: 10px 16px 4px;
   flex: 0 0 auto;
+}
+.positionsOverview { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.positionsOverview .ovRow { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .positionsOverview { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .ovCard {
   background: var(--card);

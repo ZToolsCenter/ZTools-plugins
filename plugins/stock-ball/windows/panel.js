@@ -3,6 +3,7 @@
   'use strict';
   var S = window.services || {};
   var $ = function (id) { return document.getElementById(id); };
+  var noteEditor = window.createWatchlistNoteEditor(S.watchlist, renderList, esc);
 
   var settings = {};
   var watchlist = [];
@@ -11,8 +12,11 @@
   var lastUpdate = 0;
   var failCount = 0;
   var refreshTimer = null;
+  var positionCloseTimer = null;
   var activeTab = 'positions'; // positions | watchlist | settings
   var searchTimer = null;
+  var searchSequence = 0;
+  var txSearchSequence = 0;
   var txSearchTimer = null;
   var txType = 1; // 1: 买入, 2: 卖出
   var currentDtCode = null;
@@ -191,6 +195,19 @@
   }
 
   /* ---------------- 持仓股票渲染 ---------------- */
+  function renderLocalPositions() {
+    try {
+      if (S.positions && typeof S.positions.getLocal === 'function') {
+        var summary = S.positions.getLocal();
+        if (summary) {
+          renderPositions(summary);
+          return true;
+        }
+      }
+    } catch (e) { /* 后续行情刷新会重试 */ }
+    return false;
+  }
+
   function renderPositions(posSummary) {
     var summary = posSummary || { count: 0, totalMarketValue: 0, totalCost: 0, totalProfitLoss: 0, totalProfitLossRate: 0, todayProfitLoss: 0, positions: [] };
     var positions = summary.positions || [];
@@ -213,14 +230,39 @@
     elTodayPl.textContent = (tdPl > 0 ? '+' : '') + tdPl.toFixed(2);
     elTodayPl.className = 'ovValue ' + cls(tdPl);
 
-    $('posCountBadge').textContent = String(summary.count || 0);
+    var todayTPl = summary.todayTProfitLoss || 0;
+    var elTodayTPl = $('ovTodayTPl');
+    if (elTodayTPl) {
+      elTodayTPl.textContent = (todayTPl > 0 ? '+' : '') + todayTPl.toFixed(2);
+      elTodayTPl.className = 'ovValue ' + cls(todayTPl);
+    }
+    var tDetails = $('ovTodayTDetails');
+    if (tDetails) {
+      var tRows = positions.filter(function (p) {
+        return p.today_buy_quantity > 0 && p.today_sell_quantity > 0;
+      }).map(function (p) {
+        var amount = p.today_t_profit_loss || 0;
+        return '<div class="ovTDetailRow"><span>' + esc(p.stock_name || p.stock_code) +
+          ' <small>' + esc(p.stock_code) + '</small></span>' +
+          '<b class="' + cls(amount) + '">' + (amount > 0 ? '+' : '') + amount.toFixed(2) + ' 元</b></div>';
+      });
+      setHtml(tDetails, tRows.length ? '<div class="ovTDetailsNote">已扣除税费</div>' + tRows.join('') : '今日暂无做 T 记录');
+    }
+
+    var untilClose = (summary.pendingCloseUntil || 0) - Date.now();
+    clearTimeout(positionCloseTimer);
+    if (untilClose > 0) positionCloseTimer = setTimeout(renderLocalPositions, untilClose);
+
+    var visiblePositions = positions.filter(function (p) {
+      return p.quantity > 0 || (untilClose > 0 && p.quantity === 0 && p.today_sell_quantity > 0);
+    });
+    $('posCountBadge').textContent = String(visiblePositions.length);
 
     var wrap = $('posList');
     var empty = $('posEmpty');
-    var activePositions = positions.filter(function (p) { return p.quantity > 0; });
-    empty.hidden = activePositions.length > 0;
+    empty.hidden = visiblePositions.length > 0;
 
-    var posHtml = activePositions.map(function (p) {
+    var posHtml = visiblePositions.map(function (p) {
       var plCls = cls(p.profit_loss);
       var todayCls = cls(p.today_profit_loss);
       var chgCls = cls(p.change_percent);
@@ -228,7 +270,7 @@
         '<div class="posHead">' +
           '<div class="posTitle">' +
             esc(p.stock_name) +
-            '<span class="posCode">' + esc(p.stock_code) + '</span>' +
+            '<span class="posCode">' + esc(p.stock_code) + (p.quantity === 0 ? ' · 今日已清仓' : '') + '</span>' +
           '</div>' +
           '<div class="posRight">' +
             '<span class="posPrice ' + chgCls + '">' + fmtPrice(p.current_price) + '</span>' +
@@ -239,7 +281,7 @@
           '<div class="pgItem"><span class="pgLabel">持仓股数</span><span class="pgVal">' + p.quantity.toLocaleString() + '</span></div>' +
           '<div class="pgItem"><span class="pgLabel">持仓市值</span><span class="pgVal">¥' + (p.market_value || 0).toFixed(2) + '</span></div>' +
           '<div class="pgItem"><span class="pgLabel">成本均价</span><span class="pgVal">¥' + fmtPrice(p.cost_price) + '</span></div>' +
-          '<div class="pgItem"><span class="pgLabel">浮动盈亏</span><span class="pgVal ' + plCls + '">' + (p.profit_loss > 0 ? '+' : '') + p.profit_loss.toFixed(2) + '</span></div>' +
+          '<div class="pgItem"><span class="pgLabel">' + (p.quantity === 0 ? '累计盈亏' : '浮动盈亏') + '</span><span class="pgVal ' + plCls + '">' + (p.profit_loss > 0 ? '+' : '') + p.profit_loss.toFixed(2) + '</span></div>' +
           '<div class="pgItem"><span class="pgLabel">盈亏比例</span><span class="pgVal ' + plCls + '">' + (p.profit_loss_rate > 0 ? '+' : '') + p.profit_loss_rate.toFixed(2) + '%</span></div>' +
           '<div class="pgItem"><span class="pgLabel">今日盈亏</span><span class="pgVal ' + todayCls + '">' + (p.today_profit_loss > 0 ? '+' : '') + p.today_profit_loss.toFixed(2) + '</span></div>' +
         '</div>' +
@@ -247,7 +289,7 @@
           '<span class="muted" style="font-size:11px;">总投入: ¥' + (p.total_cost || 0).toFixed(2) + '</span>' +
           '<div class="posActions">' +
             '<button class="btnSm buy" data-act="buy">+ 买入</button>' +
-            '<button class="btnSm sell" data-act="sell">- 卖出</button>' +
+            '<button class="btnSm sell" data-act="sell"' + (p.quantity === 0 ? ' disabled' : '') + '>- 卖出</button>' +
             '<button class="btnSm" data-act="detail">流水</button>' +
           '</div>' +
         '</div>' +
@@ -537,6 +579,7 @@
           '<div class="ops">' +
             '<button data-op="buy" title="直接买入" style="color:#ff7b76;font-weight:bold;">买</button>' +
             '<button data-op="grp" title="移动到分组" style="color:#8ab4f8;">组</button>' +
+            noteEditor.button(w) +
             '<button data-op="del" title="删除">✕</button>' +
           '</div>' +
         '</div>';
@@ -604,9 +647,13 @@
             openGroupModal('move', code, null);
             return;
           }
+          if (op === 'note') {
+            noteEditor.open(code);
+            return;
+          }
           if (op === 'del') {
             var itemName = (watchlist.find(function (x) { return x.code === code; }) || {}).name || code;
-            showConfirm('确定要删除「' + itemName + '（' + code + '）」吗？（它的预警提醒也会一并取消）', function () {
+            showConfirm('确定将「' + itemName + '（' + code + '）」从自选股中删除吗？（仍有持仓时保留股价提醒，否则一并取消）', function () {
               S.watchlist.remove(code);
               renderGroupTabs();
               renderList();
@@ -616,7 +663,8 @@
           return;
         }
       });
-      el.querySelector('.line').addEventListener('dblclick', function () {
+      el.querySelector('.line').addEventListener('dblclick', function (ev) {
+        if (ev.target.closest('[data-op="note"]')) return;
         var mkt = /^[659]/.test(code) ? 'sh' : 'sz';
         S.host && S.host.openUrl('https://quote.eastmoney.com/' + mkt + code + '.html');
       });
@@ -894,6 +942,7 @@
       }
     }
     closeTxModal();
+    renderLocalPositions();
     refresh().catch(function () {});
   }
 
@@ -943,6 +992,7 @@
           showConfirm('确定删除此条交易记录吗？删除后持仓成本和盈亏将会重新计算。', function () {
             if (S.transactions && S.transactions.delete) S.transactions.delete(id);
             openDtModal(code, name);
+            renderLocalPositions();
             refresh().catch(function () {});
           });
         });
@@ -961,28 +1011,47 @@
   function onInput(e) {
     var kw = e.target.value.trim();
     clearTimeout(searchTimer);
-    if (!kw) { $('suggest').hidden = true; $('suggest').innerHTML = ''; return; }
+    var sequence = ++searchSequence;
+    var box = $('suggest');
+    if (!kw) {
+      box.hidden = true;
+      box.textContent = '';
+      return;
+    }
+    box.innerHTML = '<div class="none" role="status">正在查询股票…</div>';
+    box.hidden = false;
     searchTimer = setTimeout(function () {
+      if (box.hidden) return;
       safeCall(function () { return S.search(kw); }).then(function (rows) {
-        renderSuggest($('suggest'), rows, function (r) {
+        if (sequence !== searchSequence || box.hidden) return;
+        renderSuggest(box, rows, function (r) {
           var targetGrp = activeGroup === 'all' ? '默认' : activeGroup;
           S.watchlist.add({ code: r.code, secid: r.secid, name: r.name, group: targetGrp });
           $('kw').value = '';
-          $('suggest').hidden = true;
+          searchSequence++;
+          box.hidden = true;
           renderGroupTabs();
+          renderList();
           refresh().catch(function () {});
         });
-      }).catch(function () {});
+      }).catch(function () {
+        if (sequence !== searchSequence || box.hidden) return;
+        box.innerHTML = '<div class="none" role="status">查询失败，请重试</div>';
+      });
     }, 220);
   }
 
   function onTxCodeInput(e) {
     var kw = e.target.value.trim();
     clearTimeout(txSearchTimer);
-    if (!kw || kw.length < 2) { $('txSuggest').hidden = true; $('txSuggest').innerHTML = ''; return; }
+    var sequence = ++txSearchSequence;
+    $('txSuggest').hidden = true;
+    if (!kw || kw.length < 2) { $('txSuggest').innerHTML = ''; return; }
     txSearchTimer = setTimeout(function () {
       safeCall(function () { return S.search(kw); }).then(function (rows) {
+        if (sequence !== txSearchSequence) return;
         renderSuggest($('txSuggest'), rows, function (r) {
+          txSearchSequence++;
           $('txCode').value = r.code;
           $('txName').value = r.name;
           $('txSuggest').hidden = true;
@@ -1181,6 +1250,7 @@
 
   window.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') {
+      if (noteEditor.close()) return;
       if ($('confirmModal') && !$('confirmModal').hidden) { closeConfirm(); return; }
       if ($('groupModal') && !$('groupModal').hidden) { closeGroupModal(); return; }
       if (!$('txModal').hidden) { closeTxModal(); return; }
@@ -1211,16 +1281,7 @@
     renderGroupTabs();
 
     // 立即提取本地持仓并渲染
-    try {
-      if (S.positions && typeof S.positions.getLocal === 'function') {
-        var localPos = S.positions.getLocal();
-        if (localPos) renderPositions(localPos);
-      } else {
-        renderPositions({ count: 0, positions: [] });
-      }
-    } catch (e) {
-      renderPositions({ count: 0, positions: [] });
-    }
+    if (!renderLocalPositions()) renderPositions();
 
     // 立即提取本地自选股缓存并渲染
     try {

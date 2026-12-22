@@ -71,6 +71,10 @@ function getLocalDateStr(ts) {
   return `${y}-${m}-${day}`;
 }
 
+function getTodayCloseTime(now) {
+  return new Date(now).setHours(15, 0, 0, 0);
+}
+
 /** 代码 → 东财 secid 的市场段：6/5/9 开头沪市；920 开头是北交所新代码段（东财同样归 0 段） */
 function guessSecid(code) {
   const c = String(code || '');
@@ -333,31 +337,32 @@ function createStore(injectedDb, options) {
     return val;
   }
 
+  function cleanWatchlist(list) {
+    return list.filter((item) => item && (item.code || item.secid)).map((item) => {
+      const code = String(item.code || item.secid).replace(/[^\d]/g, '').slice(0, 6);
+      const secid = item.secid && /^[01]\./.test(String(item.secid)) ? String(item.secid) : guessSecid(code);
+      const note = typeof item.note === 'string' ? item.note.trim().slice(0, 300) : '';
+      return { code, secid, name: item.name || code, group: String(item.group || '默认').trim() || '默认', note };
+    });
+  }
+
   function getWatchlist() {
     const raw = get(K.watchlist, null);
-    if (raw === null || raw === undefined) {
-      set(K.watchlist, DEFAULT_WATCHLIST.slice());
-      return DEFAULT_WATCHLIST.slice();
-    }
-    if (!Array.isArray(raw)) return [];
-    return raw
-      .filter((x) => x && (x.code || x.secid))
-      .map((x) => {
-        const code = String(x.code || x.secid).replace(/[^\d]/g, '').slice(0, 6);
-        const secid = x.secid && /^[01]\./.test(String(x.secid)) ? String(x.secid) : guessSecid(code);
-        return { code, secid, name: x.name || code, group: String(x.group || '默认').trim() || '默认' };
-      });
+    if (raw === null || raw === undefined) return setWatchlist(DEFAULT_WATCHLIST);
+    return Array.isArray(raw) ? cleanWatchlist(raw) : [];
   }
 
   function setWatchlist(list) {
-    const cleaned = (list || [])
-      .filter((x) => x && (x.code || x.secid))
-      .map((x) => {
-        const code = String(x.code || x.secid).replace(/[^\d]/g, '').slice(0, 6);
-        const secid = x.secid && /^[01]\./.test(String(x.secid)) ? String(x.secid) : guessSecid(code);
-        return { code, secid, name: x.name || code, group: String(x.group || '默认').trim() || '默认' };
-      });
-    return set(K.watchlist, cleaned);
+    return set(K.watchlist, cleanWatchlist(list || []));
+  }
+
+  function setWatchlistNote(code, note) {
+    const list = getWatchlist();
+    const item = list.find((entry) => entry.code === String(code));
+    if (!item) return false;
+    item.note = note;
+    setWatchlist(list);
+    return true;
   }
 
   function getWatchlistGroups() {
@@ -573,10 +578,9 @@ function createStore(injectedDb, options) {
     };
   }
 
-  /* 可卖股数 = 当前持仓 - 今天买入（T+1：今天买入的下一个交易日才能卖），下限 0 */
-  function getSellable(code) {
+  function getPositionQuantities(code) {
     const c = String(code || '').replace(/[^\d]/g, '');
-    if (!c) return 0;
+    if (!c) return { qty: 0, todayBuy: 0 };
     const all = get(K.transactions, []) || [];
     const todayStr = getLocalDateStr(new Date());
     let qty = 0;
@@ -591,6 +595,16 @@ function createStore(injectedDb, options) {
         qty -= tQty;
       }
     }
+    return { qty, todayBuy };
+  }
+
+  function hasHolding(code) {
+    return getPositionQuantities(code).qty > 0;
+  }
+
+  /* 可卖股数 = 当前持仓 - 今天买入（T+1：今天买入的下一个交易日才能卖），下限 0 */
+  function getSellable(code) {
+    const { qty, todayBuy } = getPositionQuantities(code);
     return Math.max(0, qty - todayBuy);
   }
 
@@ -688,8 +702,8 @@ function createStore(injectedDb, options) {
   /* 持仓「交易流水内核」：把 O(全部流水) 的逐笔扫描（日期解析、买卖累计）按
      (流水版本 + 当天日期) 缓存。取代码、建持仓、汇总、已清仓 全部复用这一份 ——
      流水没变时，每轮刷新的重复计算归零（复现：一轮里被算了三遍，流水越多越卡）。 */
-  function getPositionsCore() {
-    const todayStr = getLocalDateStr(new Date());
+  function getPositionsCore(now = new Date()) {
+    const todayStr = getLocalDateStr(now);
     if (posCoreMemo && posCoreMemo.v === txVersion && posCoreMemo.today === todayStr) {
       return posCoreMemo.core;
     }
@@ -708,6 +722,11 @@ function createStore(injectedDb, options) {
       let todayBuyAmt = 0;
       let todaySellQty = 0;
       let todaySellAmt = 0;
+      let todayBuyGross = 0;
+      let todaySellGross = 0;
+      let todayBuyFees = 0;
+      let todaySellFees = 0;
+      let lastTodayTrade = null;
       let name = code;
 
       for (const t of list) {
@@ -716,23 +735,52 @@ function createStore(injectedDb, options) {
         const tPrice = Number(t.total_price != null ? t.total_price : (t.price * t.quantity)) || 0;
         const tQty = Number(t.quantity) || 0;
 
-        if (Number(t.type) === 1) { // Buy
+        const isBuy = Number(t.type) === 1;
+        if (isBuy) {
           qty += tQty;
           totalBuy += tPrice;
-          if (isToday) {
-            todayBuyQty += tQty;
-            todayBuyAmt += tPrice;
-          }
-        } else { // Sell
+        } else {
           qty -= tQty;
           totalSell += tPrice;
-          if (isToday) {
-            todaySellQty += tQty;
-            todaySellAmt += tPrice;
+        }
+        if (!isToday) continue;
+
+        if (tQty > 0) {
+          const time = new Date(t.created_at).getTime();
+          if (!lastTodayTrade || time >= lastTodayTrade.time) {
+            lastTodayTrade = { time, isBuy, qty: tQty, amount: tPrice };
           }
         }
+        const gross = (Number(t.price) || 0) * tQty;
+        const fees = Number(t.commission || 0) + Number(t.transfer_fee || 0) + Number(t.stamp_tax || 0);
+        if (isBuy) {
+          todayBuyQty += tQty;
+          todayBuyAmt += tPrice;
+          todayBuyGross += gross;
+          todayBuyFees += fees;
+        } else {
+          todaySellQty += tQty;
+          todaySellAmt += tPrice;
+          todaySellGross += gross;
+          todaySellFees += fees;
+        }
       }
-      core.push({ code, name, qty, totalBuy, totalSell, todayBuyQty, todayBuyAmt, todaySellQty, todaySellAmt });
+
+      // 与交易流水的做 T 口径一致：只计入同股当日买卖的重合股数，税费按股摊入。
+      const tQty = Math.min(todayBuyQty, todaySellQty);
+      let todayTProfitLoss = 0;
+      if (tQty > 0) {
+        const buyAvg = todayBuyGross / todayBuyQty + todayBuyFees / todayBuyQty;
+        const sellAvg = todaySellGross / todaySellQty - todaySellFees / todaySellQty;
+        todayTProfitLoss = Number(((sellAvg - buyAvg) * tQty).toFixed(2));
+      }
+      // 零仓位时还原最后一笔卖出前的持仓成本，供收盘前保留的行展示。
+      let costBeforeClose = 0;
+      if (qty === 0 && lastTodayTrade && !lastTodayTrade.isBuy) {
+        const costBeforeSale = totalBuy - (totalSell - lastTodayTrade.amount);
+        costBeforeClose = Math.max(0, costBeforeSale / lastTodayTrade.qty);
+      }
+      core.push({ code, name, qty, totalBuy, totalSell, todayBuyQty, todayBuyAmt, todaySellQty, todaySellAmt, todayTProfitLoss, costBeforeClose });
     }
     posCoreMemo = { v: txVersion, today: todayStr, core };
     return core;
@@ -745,13 +793,13 @@ function createStore(injectedDb, options) {
       .map((c) => c.code);
   }
 
-  function getAllPositions(latestQuotesMap) {
+  function getAllPositions(latestQuotesMap, now) {
     const positions = [];
     // 已传入本轮行情时不再同步读一遍整个行情文件。
     const qMap = latestQuotesMap || getLatestQuotes() || {};
 
     // 交易流水侧全部来自内核缓存；本函数只剩按行情组装行（O(持仓数)，不再碰流水）
-    for (const c of getPositionsCore()) {
+    for (const c of getPositionsCore(now)) {
       const code = c.code;
       const name = c.name;
       const qty = c.qty;
@@ -776,8 +824,10 @@ function createStore(injectedDb, options) {
 
         const marketValue = qty > 0 ? (curPrice * qty) : 0;
         const totalCostVal = qty > 0 ? (costPrice * qty) : 0;
-        const profitLoss = qty > 0 ? (marketValue - netCost) : 0;
-        const profitLossRate = totalCostVal > 0 ? (profitLoss / totalCostVal) * 100 : (netCost > 0 ? (profitLoss / netCost) * 100 : 0);
+        // 零仓位的保留行显示已实现盈亏，收益率按累计买入实付计算（与已清仓相同）。
+        const profitLoss = qty >= 0 ? marketValue - netCost : 0;
+        const rateBase = qty === 0 ? totalBuy : (totalCostVal || netCost);
+        const profitLossRate = rateBase > 0 ? (profitLoss / rateBase) * 100 : 0;
 
         // 券商标准当日盈亏公式：
         // 当日盈亏 = (当前持有市值 + 当日卖出成交额) - (昨日持有市值 + 当日买入成交额)
@@ -790,7 +840,7 @@ function createStore(injectedDb, options) {
           stock_code: code,
           stock_name: name,
           quantity: qty,
-          cost_price: Number(costPrice.toFixed(3)),
+          cost_price: Number((qty === 0 ? c.costBeforeClose : costPrice).toFixed(3)),
           current_price: Number(curPrice.toFixed(3)),
           current_change: Number(curChg.toFixed(3)),
           change_percent: Number(chgPct.toFixed(2)),
@@ -799,6 +849,7 @@ function createStore(injectedDb, options) {
           profit_loss: Number(profitLoss.toFixed(2)),
           profit_loss_rate: Number(profitLossRate.toFixed(2)),
           today_profit_loss: Number(todayProfitLoss.toFixed(2)),
+          today_t_profit_loss: c.todayTProfitLoss,
           today_buy_quantity: todayBuyQty,
           today_buy_amount: todayBuyAmt,
           today_sell_quantity: todaySellQty,
@@ -809,14 +860,18 @@ function createStore(injectedDb, options) {
     return positions;
   }
 
-  function getPositionsSummary(latestQuotesMap) {
-    const positions = getAllPositions(latestQuotesMap);
+  function getPositionsSummary(latestQuotesMap, now = new Date()) {
+    const positions = getAllPositions(latestQuotesMap, now);
+    const closeAt = getTodayCloseTime(now);
+    const hasIntradayClosures = now < closeAt && positions.some((p) => p.quantity === 0 && p.today_sell_quantity > 0);
     let totalMarketValue = 0;
     let totalCost = 0;
     let totalProfitLoss = 0;
     let todayProfitLoss = 0;
+    let todayTProfitLoss = 0;
 
     for (const p of positions) {
+      todayTProfitLoss += p.today_t_profit_loss;
       if (p.quantity > 0) {
         totalMarketValue += p.market_value;
         totalCost += p.total_cost;
@@ -833,25 +888,35 @@ function createStore(injectedDb, options) {
       totalProfitLoss: Number(totalProfitLoss.toFixed(2)),
       totalProfitLossRate: Number(totalProfitLossRate.toFixed(2)),
       todayProfitLoss: Number(todayProfitLoss.toFixed(2)),
+      todayTProfitLoss: Number(todayTProfitLoss.toFixed(2)),
       count: positions.filter((p) => p.quantity > 0).length,
+      pendingCloseUntil: hasIntradayClosures ? closeAt : 0,
       positions
     };
   }
 
-  function getClosedPositions(latestQuotesMap) {
-    const hasQuotes = !!(latestQuotesMap && Object.keys(latestQuotesMap).length);
-    if (!hasQuotes) {
-      // 无行情参数的常用路径（preload getClosed / 已清仓页）按流水版本整表记忆化：
-      // 流水没变时刷新循环里零扫描零读库
-      if (closedMemo && closedMemo.v === txVersion) return closedMemo.list;
-      const list = computeClosedPositions(latestQuotesMap);
-      closedMemo = { v: txVersion, list };
-      return list;
+  function getClosedPositions(latestQuotesMap, now = new Date()) {
+    if (!closedMemo || closedMemo.v !== txVersion) {
+      closedMemo = { v: txVersion, list: computeClosedPositions() };
     }
-    return computeClosedPositions(latestQuotesMap);
+    // 缓存完整清仓记录，按当前时间过滤，收盘时无需重算历史流水。
+    let list = closedMemo.list;
+    if (now < getTodayCloseTime(now)) {
+      const today = getLocalDateStr(now);
+      list = list.filter((p) => p.closed_at !== today);
+    }
+    if (!list.length) return list;
+    const quotes = latestQuotesMap || getLatestQuotes();
+    return list.map((p) => {
+      const code = p.stock_code;
+      const bareCode = code.replace(/^(?:sh|sz|bj|[01]\.)/i, '');
+      const q = quotes[code] || quotes[bareCode] || quotes['sh' + bareCode] || quotes['sz' + bareCode];
+      if (!q || !Number.isFinite(q.price) || q.price <= 0) return p;
+      return Object.assign({}, p, { current_price: q.price, current_change: q.change, change_percent: q.pct });
+    });
   }
 
-  function computeClosedPositions(latestQuotesMap) {
+  function computeClosedPositions() {
     const txs = get(K.transactions, []) || [];
     const stockMap = {};
     for (const t of txs) {
@@ -868,7 +933,7 @@ function createStore(injectedDb, options) {
       let closedAt = '';
       for (const t of list) {
         if (t.stock_name) name = t.stock_name;
-        const tPrice = Number(t.total_price || (t.price * t.quantity)) || 0;
+        const tPrice = Number(t.total_price != null ? t.total_price : (t.price * t.quantity)) || 0;
         const tQty = Number(t.quantity) || 0;
         if (Number(t.type) === 1) {
           qty += tQty;
@@ -883,15 +948,14 @@ function createStore(injectedDb, options) {
       if (qty === 0 && list.length > 0) {
         const profitLoss = totalSell - totalBuy;
         const profitLossRate = totalBuy > 0 ? (profitLoss / totalBuy) * 100 : 0;
-        const q = (latestQuotesMap && (latestQuotesMap[code] || latestQuotesMap[code.replace(/[^\d]/g, '')])) || {};
         positions.push({
           stock_code: code,
           stock_name: name,
           quantity: 0,
           cost_price: 0,
-          current_price: q.price || 0,
-          current_change: q.change || 0,
-          change_percent: q.pct || 0,
+          current_price: null,
+          current_change: null,
+          change_percent: null,
           profit_loss: Number(profitLoss.toFixed(2)),
           profit_loss_rate: Number(profitLossRate.toFixed(2)),
           closed_at: closedAt
@@ -984,11 +1048,11 @@ function createStore(injectedDb, options) {
   }
 
   return {
-    db, get, set, getWatchlist, setWatchlist,
+    db, get, set, getWatchlist, setWatchlist, setWatchlistNote,
     getWatchlistGroups, setWatchlistGroups, addWatchlistGroup, removeWatchlistGroup, renameWatchlistGroup,
     getSettings, patchSettings,
     getBallPos, setBallPos, setHeartbeat, getHeartbeat, postCmd, readCmd,
-    getSellable, getHoldingCodes, getTransactions, addTransaction, deleteTransaction, calculateFees,
+    hasHolding, getSellable, getHoldingCodes, getTransactions, addTransaction, deleteTransaction, calculateFees,
     getAllPositions, getPositionsSummary, getClosedPositions,
     getLatestQuotes, setLatestQuotes,
     getLatestIndexes, setLatestIndexes, getQuoteStamp, setQuoteStamp,
