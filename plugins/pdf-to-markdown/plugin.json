@@ -1,0 +1,36 @@
+{
+  "name": "pdf-to-markdown",
+  "title": "PDF 转 Markdown",
+  "description": "基于本地 MinerU / PyMuPDF4LLM 将 PDF 论文与技术报告转为保留 LaTeX 公式和独立图片目录的 Markdown",
+  "author": "hengxt",
+  "version": "1.0.0",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "unpack": "scripts/**",
+  "pluginSetting": {
+    "single": true,
+    "backgroundRunning": true
+  },
+  "features": [
+    {
+      "code": "pdf2md",
+      "explain": "PDF 转 Markdown（MinerU 保公式 / PyMuPDF4LLM 极速）",
+      "icon": "logo.png",
+      "cmds": [
+        "pdf2md",
+        "pdf转md",
+        "pdf转markdown",
+        "mineru",
+        {
+          "type": "files",
+          "label": "PDF 转 Markdown",
+          "fileType": "file",
+          "match": "/\\.pdf$/i",
+          "minLength": 1,
+          "maxLength": 50
+        }
+      ]
+    }
+  ]
+}
