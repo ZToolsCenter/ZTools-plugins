@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.2 - 2026-12-12
+
+### 修复
+
+- 补齐根锁文件缺失的发布工具和可选平台依赖，恢复全新环境下的 `npm ci` 安装。
+- preload 补 `heic-decode` 依赖，Windows 上 HEIC 解码不再缺失。
+- `prepare-dist` 在 Windows 上为 `npm ci` 加 shell，发布产物的依赖安装不再失败。
+- manifest 补齐 `platform` 三平台声明。
+
 ## 0.1.1 - 2026-09-01
 
 ### 优化
