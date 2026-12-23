@@ -10,6 +10,7 @@ import type { ApplicationActions } from "./use-application-actions";
 
 import type { ShelfShownDetail } from "../preload/window";
 import { createRevealHistoryBarrier } from "./shelf-reveal-history";
+import { bindEmbeddedHostSearch } from "./ztools-floating";
 
 function isDockEdge(value: unknown): value is DockEdge {
   return (
@@ -40,7 +41,7 @@ export function useApplicationLifecycle(
     scrollTimelineToStart?: () => void;
   },
 ) {
-  const { isShelfMode, panelMode, params, requiresHostUpgrade, pointerReorderActive, shelfDrag, dismissShelf } = context;
+  const { isEmbeddedFloating, isShelfMode, panelMode, params, requiresHostUpgrade, pointerReorderActive, shelfDrag, dismissShelf } = context;
   const { state, visibleItems, previewItemId, listOrders, loadDevelopmentFixtures, loadHistory, loadPinboards, onHistoryChanged } = history;
   const { windowPreferences, colorScheme, prefersDark, settingsSaving, loadSettings } = settings;
   const { selectionPasteNotice, queueSaving, editor, onPasteStackChanged } = actions;
@@ -56,6 +57,7 @@ export function useApplicationLifecycle(
   let pasteStackEpoch = 0;
   let keydownRegistered = false;
   let shelfFocusListenersRegistered = false;
+  let unbindEmbeddedHostSearch: (() => void) | undefined;
   let unmounted = false;
   const initWatchers = new Set<WatchStopHandle>();
 
@@ -162,6 +164,7 @@ export function useApplicationLifecycle(
   }
 
   function onWindowBlur(): void {
+    if (isEmbeddedFloating) return;
     if (pointerReorderActive.value) return;
     if (isShelfMode && context.interaction.shelfHasFocused && !context.interaction.nativeDialogOpen && !queueSaving.value && !settingsSaving.value && !shelfDrag.deferBlur()) {
       void dismissShelf();
@@ -300,6 +303,12 @@ export function useApplicationLifecycle(
     window.addEventListener("pasteboard-pro:history-changed", handleHistoryChanged);
     window.addEventListener("pasteboard-pro:privacy-settings-changed", onPrivacySettingsChanged);
     window.addEventListener("pasteboard-pro:pinboards-changed", onPinboardsChanged);
+    if (isEmbeddedFloating) {
+      unbindEmbeddedHostSearch = bindEmbeddedHostSearch(
+        () => history.query.value,
+        history.updateQuery,
+      );
+    }
 
     const initialPrefsEpoch = preferencesEpoch;
     const loadPrefsTask = (async () => {
@@ -466,6 +475,8 @@ export function useApplicationLifecycle(
     for (const stop of initWatchers) stop();
     initWatchers.clear();
     cancelRevealTransitionUnlock();
+    unbindEmbeddedHostSearch?.();
+    unbindEmbeddedHostSearch = undefined;
     delete document.documentElement.dataset.pbShelfHidden;
     history.dispose();
     window.removeEventListener("keydown", onKeydown);

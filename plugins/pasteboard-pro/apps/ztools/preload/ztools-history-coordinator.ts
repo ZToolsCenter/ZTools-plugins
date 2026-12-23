@@ -1,3 +1,4 @@
+import type { DockEdge } from "@pasteboard-pro/design-tokens";
 import { randomUUID } from "node:crypto";
 import { clearClipboardHistory as clearStoredClipboardHistory } from "./clear-history";
 import {
@@ -30,6 +31,7 @@ import {
   executeCoordinatorHistoryMirror, initializeStartupVaultSync, registerPrimaryIpcListeners,
   runCoordinatorRetention, runCoordinatorVaultSyncPass,
 } from "./ztools-coordinator-helpers";
+import { createZToolsFloatingController } from "./ztools-floating";
 import type { ElectronClipboard, IpcRendererLike, ZToolsHost } from "./ztools-preload-contracts";
 import type { SupportedPreloadServices } from "./ztools-preload-services";
 
@@ -65,6 +67,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
   let lastRetentionRun = 0;
   let vaultSyncIntervalTimer: NodeJS.Timeout | undefined;
   const primaryConfigCache = services.primaryConfigCache;
+  const floating = createZToolsFloatingController({ ztools, window, shelfWindows });
 
   /**
    * Use a paired snapshot so a slow preferences read cannot mask a privacy change.
@@ -95,6 +98,15 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     settings: PrivacySettings,
     windowPreferences: WindowPreferences,
   ): void {
+    if (floating.handlePluginEnter({
+      edge: windowPreferences.dockEdge,
+      cancelStartupMirror,
+      cancelDeferredMirror,
+      requestHistoryMirror,
+    })) {
+      return;
+    }
+    ztools.setExpendHeight?.(0);
     const opened = shelfWindows.toggle(activeDisplay(), {
       edge: windowPreferences.dockEdge,
       uiVersion: windowPreferences.uiVersion,
@@ -130,10 +142,11 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     shelfWindows.setContentProtection(enabled);
   }
 
-  function repositionShelf(edge: "top" | "bottom" | "left" | "right"): Promise<void> {
+  function repositionShelf(edge: DockEdge): Promise<void> {
     pendingShelfActivations += 1;
     const next = shelfActivation.then(async () => {
       const { privacy, windowPreferences: preferences } = await readPrimaryConfig();
+      if (floating.handleEdgeSwitch(edge)) return;
       shelfWindows.open(activeDisplay(), {
         edge,
         uiVersion: preferences.uiVersion,
@@ -146,7 +159,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     return next;
   }
 
-  function requestShelfEdge(edge: "top" | "bottom" | "left" | "right"): void {
+  function requestShelfEdge(edge: DockEdge): void {
     if (isPrimaryWindow) {
       void repositionShelf(edge).catch(reportSynchronizationError);
       return;
@@ -420,7 +433,10 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
         void primaryConfigCache.warm().then(({ privacy, windowPreferences }) => {
           if (startupPrewarmCancelled) return;
           void historySearch.warm?.().catch(() => undefined);
-          if (!(shelfWindows.isLocallyVisible?.() ?? shelfWindows.isOpen?.())) {
+          if (
+            !floating.shouldSkipExternalPrewarm(windowPreferences.dockEdge) &&
+            !(shelfWindows.isLocallyVisible?.() ?? shelfWindows.isOpen?.())
+          ) {
             shelfWindows.prewarm?.(activeDisplay(), {
               edge: windowPreferences.dockEdge,
               uiVersion: windowPreferences.uiVersion,
@@ -449,6 +465,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
 
   return {
     install,
+    floating,
     isPrimaryWindow,
     activeDisplay,
     applyShelfContentProtection,

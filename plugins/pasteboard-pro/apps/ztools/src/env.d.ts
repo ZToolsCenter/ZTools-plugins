@@ -122,6 +122,8 @@ declare global {
       savePasteStack(state: PasteStackState, expectedShowSeq?: number): Promise<PasteStackState | undefined>;
       setShelfExpanded?(expanded: boolean, extraHeight?: number): void;
       hideShelfWindow?(options?: HideShelfWindowOptions): Promise<boolean>;
+      syncHostSearch?(text: string): void;
+      focusHostSearch?(): void;
       openPanel(
         panel: "privacy" | "sync" | "preview" | "editor" | "whatsnew",
         params?: Readonly<Record<string, string>>,

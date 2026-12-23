@@ -10,6 +10,7 @@ import { applyListOrder, listOrderScope } from "./list-order";
 import { filterSmartPinboardItems, isSmartPinboardId } from "./smart-pinboards";
 import type { PinboardReorderRequest } from "./use-pinboard-reorder";
 import type { ApplicationWindowContext } from "./application-window-context";
+import { syncQueryToHostSearch } from "./ztools-floating";
 
 export function useApplicationHistory(
   context: ApplicationWindowContext,
@@ -457,7 +458,11 @@ export function useApplicationHistory(
   return {
     state, pinboards, query, pagedHistory, historyTotal, hasMoreHistory, queryPending,
     activePinboardId, listOrders, previewItemId, visibleItems, reorderEnabled, previewItem, focusedItem,
-    updateQuery, selectItem, focusLatestItem, selectPinboard, reorderVisibleItems,
+    updateQuery: (value: string) => {
+      updateQuery(value);
+      syncQueryToHostSearch(value);
+    },
+    selectItem, focusLatestItem, selectPinboard, reorderVisibleItems,
     loadDevelopmentFixtures, loadHistory, refreshHistoryWithOrders, loadMoreHistory, loadPinboards, reportHistoryError,
     createPinboard, renamePinboard, updatePinboardColor, reorderPinboard, deletePinboard, assignPinboard,
     onHistoryChanged, resetShelfViewForReuse, invalidateHistoryFreshness,

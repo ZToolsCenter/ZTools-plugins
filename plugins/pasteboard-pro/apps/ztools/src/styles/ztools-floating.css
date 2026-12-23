@@ -1,0 +1,97 @@
+/* Independent stylesheet for ZTools main-window embedded floating mode */
+
+.option-grid--five {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+/* Keep the embedded shelf filling the 540px ZTools main window without popover push */
+:root[data-pb-ztools-floating="true"] .shelf--bottom,
+:root[data-pb-ztools-floating="true"] body.shelf-window--expanded-bottom .shelf,
+:root[data-pb-ztools-floating="true"] body.shelf-window--expanded-top .shelf {
+  height: 100vh !important;
+  max-height: 100vh !important;
+  min-height: 100vh !important;
+  flex: 1 1 auto !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* Hide redundant in-panel search input; preserve the standalone filter button */
+:root[data-pb-ztools-floating="true"] .search-bar {
+  display: inline-flex !important;
+  align-items: center !important;
+  flex: 0 0 auto !important;
+  width: auto !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  min-height: 34px !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-pb-ztools-floating="true"] .search-bar > svg,
+:root[data-pb-ztools-floating="true"] .search-bar > input,
+:root[data-pb-ztools-floating="true"] .search-bar > kbd {
+  display: none !important;
+}
+
+:root[data-pb-ztools-floating="true"] .search-bar__trailing {
+  display: inline-flex !important;
+  align-items: center !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+:root[data-pb-ztools-floating="true"] .search-bar__trailing button {
+  min-height: 34px !important;
+  min-width: 34px !important;
+  padding: 0 10px !important;
+  border: 1px solid var(--pb-line) !important;
+  border-radius: 11px !important;
+  background: color-mix(in srgb, var(--pb-surface, #252630) 72%, transparent) !important;
+}
+
+:root[data-pb-ztools-floating="true"] .search-bar__trailing button:hover {
+  border-color: color-mix(in srgb, var(--pb-violet) 55%, var(--pb-line)) !important;
+}
+
+/* Constrain filter popover inside the embedded floating window */
+:root[data-pb-ztools-floating="true"] .shelf-filter-popover {
+  max-height: calc(100vh - 74px) !important;
+  overflow-y: auto !important;
+}
+
+/* 3-column vertical scrolling card grid */
+:root[data-pb-ztools-floating="true"] .timeline--vertical {
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 10px 14px 12px !important;
+}
+
+:root[data-pb-ztools-floating="true"] .timeline--vertical .timeline__track {
+  --pb-card-height: 186px !important;
+  --pb-reorder-gap: 12px !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  padding: 2px 4px 14px !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+}
+
+:root[data-pb-ztools-floating="true"] .timeline--vertical.timeline--compact .timeline__track {
+  --pb-card-height: 136px !important;
+}
+
+:root[data-pb-ztools-floating="true"] .timeline--vertical .timeline__slot {
+  height: var(--pb-card-height) !important;
+}
+
+:root[data-pb-ztools-floating="true"] .timeline--vertical .timeline__slot > * {
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  max-width: none !important;
+}

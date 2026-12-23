@@ -97,18 +97,41 @@ describe("ZTools window preferences", () => {
     });
   });
 
+  it("persists floating dock preference alongside the four docked edges", async () => {
+    let document: Record<string, unknown> | undefined;
+    const store = new ZToolsWindowPreferencesStore({
+      async get() {
+        if (document === undefined) throw { status: 404 };
+        return structuredClone(document);
+      },
+      async put(next) {
+        document = { ...structuredClone(next), _rev: "1-test" };
+        return { ok: true };
+      },
+    });
+
+    await store.put({
+      ...defaultWindowPreferences,
+      dockEdge: "floating",
+    });
+    await expect(store.get()).resolves.toEqual({
+      ...defaultWindowPreferences,
+      dockEdge: "floating",
+    });
+  });
+
   it("rejects invalid persisted and requested edges safely", async () => {
     const store = new ZToolsWindowPreferencesStore({
       async get() {
-        return { settings: { dockEdge: "floating" } };
+        return { settings: { dockEdge: "center" } };
       },
       async put() { return { ok: true }; },
     });
 
     await expect(store.get()).resolves.toEqual(defaultWindowPreferences);
     await expect(
-      store.put({ dockEdge: "floating" } as never),
-    ).rejects.toThrow(/top, bottom, left, or right/i);
+      store.put({ dockEdge: "center" } as never),
+    ).rejects.toThrow(/top, bottom, left, right, or floating/i);
     await expect(
       store.put({ ...defaultWindowPreferences, uiVersion: "next" } as never),
     ).rejects.toThrow(/modern or classic/i);

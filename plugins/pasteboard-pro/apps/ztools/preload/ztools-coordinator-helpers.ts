@@ -1,3 +1,5 @@
+import type { DockEdge } from "@pasteboard-pro/design-tokens";
+import { isSupportedDockEdge } from "./ztools-floating";
 import { MirrorImageRetryPendingError } from "./clipboard-history-mirror";
 import { detachDatabaseCommitLock } from "./clipboard-write-coordinator";
 import {
@@ -81,13 +83,8 @@ export function privacyInput(
 
 export function isShelfDockEdge(
   value: unknown,
-): value is "top" | "bottom" | "left" | "right" {
-  return (
-    value === "top" ||
-    value === "bottom" ||
-    value === "left" ||
-    value === "right"
-  );
+): value is DockEdge {
+  return isSupportedDockEdge(value);
 }
 
 export function parsedPanelRequest(value: unknown): PanelRequest | undefined {
@@ -163,7 +160,7 @@ export function registerPrimaryIpcListeners(input: Readonly<{
   hideMainWindow: (restorePreviousWindow?: boolean) => void;
   activeDisplay: () => ShelfDisplay;
   handleClearRequest: (id: unknown) => void;
-  repositionShelf: (edge: "top" | "bottom" | "left" | "right") => Promise<void>;
+  repositionShelf: (edge: DockEdge) => Promise<void>;
   triggerFastHistoryMirror: () => void;
   requestHistoryMirror: () => void;
   configureVaultSyncInterval: (settings: SyncSettings) => void;

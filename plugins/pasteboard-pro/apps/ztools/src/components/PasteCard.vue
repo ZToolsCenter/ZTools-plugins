@@ -7,7 +7,6 @@ import {
   loadItemThumbnail,
   observeThumbnailVisibility,
 } from "../thumbnail-loader";
-import { containContextMenuKeydown } from "../context-menu-keyboard";
 import {
   isPreviewPossiblyTruncated,
   populateDragDataTransfer,
@@ -16,9 +15,9 @@ import {
 } from "../drag-content";
 import { hasPrimaryShortcutModifier, resolveShortcutPlatform } from "../platform-shortcuts";
 import "../styles/popover-theme.css";
-import { placePopover, type PopupPlacement } from "./popup-position";
 
 import { shelfUiVersionKey } from "../shelf-presentation";
+import CardContextMenu from "./CardContextMenu.vue";
 import ModernCardMeta from "./ModernCardMeta.vue";
 import ModernCardPreview from "./ModernCardPreview.vue";
 
@@ -64,9 +63,7 @@ const cardDragTitle = computed(() => {
     : undefined;
 });
 const contextMenuOpen = ref(false);
-const contextMenuPanel = ref<HTMLElement>();
-const contextMenuPlacement = ref<PopupPlacement>({ left: 8, top: 8 });
-let contextMenuAnchor = { x: 8, y: 8 };
+const contextMenuAnchor = ref({ x: 8, y: 8 });
 let stopObservingThumbnail: (() => void) | undefined;
 const reorderTransformStyle = computed<Record<string, string> | undefined>(() => {
   if (props.reorderShift === 0 || props.reorderHidden) return undefined;
@@ -81,55 +78,16 @@ const reorderTransformStyle = computed<Record<string, string> | undefined>(() =>
     : `translateX(calc(${distance}))`;
   return { "--pb-reorder-transform": transform };
 });
-function onShelfHidden(): void {
-  closeContextMenu(false);
-}
-
 function closeContextMenu(restoreFocus = false): void {
   if (!contextMenuOpen.value) return;
   contextMenuOpen.value = false;
-  document.removeEventListener("pointerdown", onContextMenuOutsidePointerDown, true);
-  window.removeEventListener("keydown", closeContextMenuOnEscape, true);
-  window.removeEventListener("resize", updateContextMenuPlacement);
-  window.removeEventListener("scroll", updateContextMenuPlacement, true);
-  window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
   if (restoreFocus) card.value?.focus({ preventScroll: true });
 }
 
-function updateContextMenuPlacement(): void {
-  const panel = contextMenuPanel.value;
-  if (panel === undefined) return;
-  contextMenuPlacement.value = placePopover(
-    {
-      left: contextMenuAnchor.x,
-      right: contextMenuAnchor.x,
-      top: contextMenuAnchor.y,
-      bottom: contextMenuAnchor.y,
-    },
-    { width: panel.offsetWidth, height: panel.offsetHeight },
-    { width: window.innerWidth, height: window.innerHeight },
-    { align: "start", margin: 8, gap: 4 },
-  );
-}
-
-async function openContextMenu(event: MouseEvent): Promise<void> {
+function openContextMenu(event: MouseEvent): void {
   if (!props.selected) emit("select", props.item.id, false, false);
-  contextMenuAnchor = { x: event.clientX, y: event.clientY };
+  contextMenuAnchor.value = { x: event.clientX, y: event.clientY };
   contextMenuOpen.value = true;
-  document.addEventListener("pointerdown", onContextMenuOutsidePointerDown, true);
-  window.addEventListener("keydown", closeContextMenuOnEscape, true);
-  window.addEventListener("resize", updateContextMenuPlacement);
-  window.addEventListener("scroll", updateContextMenuPlacement, true);
-  window.addEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);
-  await nextTick();
-  updateContextMenuPlacement();
-  contextMenuPanel.value?.querySelector<HTMLElement>("[role='menuitem']")
-    ?.focus({ preventScroll: true });
-}
-
-function onContextMenuOutsidePointerDown(event: PointerEvent): void {
-  if (event.target instanceof Node && contextMenuPanel.value?.contains(event.target)) return;
-  closeContextMenu();
 }
 
 function selectCard(event: MouseEvent): void {
@@ -151,17 +109,6 @@ function assignToPinboard(pinboardId: string | undefined): void {
 function requestCreatePinboard(): void {
   closeContextMenu();
   emit("createPinboard");
-}
-
-function closeContextMenuOnEscape(event: KeyboardEvent): void {
-  if (event.key !== "Escape") return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  closeContextMenu(true);
-}
-
-function handleContextMenuKeydown(event: KeyboardEvent): void {
-  containContextMenuKeydown(event, closeContextMenu);
 }
 
 function prefetchDragContent(): void {
@@ -429,47 +376,15 @@ onBeforeUnmount(() => {
       <span>{{ item.sourceApp?.name ?? "Unknown app" }}</span>
     </footer>
   </article>
-  <Teleport to="body">
-    <div
-      v-if="contextMenuOpen"
-      ref="contextMenuPanel"
-      class="pinboard-context-menu glass-surface popover-surface"
-      role="menu"
-      aria-label="添加到分组"
-      :style="{ left: `${contextMenuPlacement.left}px`, top: `${contextMenuPlacement.top}px` }"
-      @pointerdown.stop
-      @contextmenu.prevent
-      @keydown="handleContextMenuKeydown"
-    >
-      <strong class="popover-caption">添加到分组</strong>
-      <span v-if="pinboards.length === 0" class="pinboard-context-menu__empty">
-        暂无分组，
-        <button type="button" role="menuitem" @click="requestCreatePinboard">去创建</button>
-      </span>
-      <button
-        v-for="pinboard in pinboards"
-        :key="pinboard.id"
-        type="button"
-        role="menuitem"
-        class="popover-item"
-        :class="{ 'pinboard-context-menu__current': item.pinboardId === pinboard.id }"
-        @click="assignToPinboard(pinboard.id)"
-      >
-        <i :style="{ background: pinboard.color }" aria-hidden="true"></i>
-        <span>{{ pinboard.name }}</span>
-        <small v-if="item.pinboardId === pinboard.id">当前</small>
-      </button>
-      <button
-        v-if="item.pinboardId !== undefined"
-        type="button"
-        role="menuitem"
-        class="popover-item popover-danger pinboard-context-menu__remove"
-        @click="assignToPinboard(undefined)"
-      >
-        <span>移出分组</span>
-      </button>
-    </div>
-  </Teleport>
+  <CardContextMenu
+    :open="contextMenuOpen"
+    :anchor="contextMenuAnchor"
+    :item="item"
+    :pinboards="pinboards"
+    @close="closeContextMenu"
+    @assign-pinboard="assignToPinboard"
+    @create-pinboard="requestCreatePinboard"
+  />
 </template>
 
 <style scoped src="../styles/paste-card.css"></style>

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import type { Pinboard } from "@pasteboard-pro/core";
 import { placePopover, type PopupPlacement, type PopupRect } from "./popup-position";
+import { isEmbeddedFloatingActive } from "../ztools-floating";
 
 const props = defineProps<{
   pinboard: Pinboard | undefined;
@@ -96,7 +97,7 @@ function updatePlacement(): void {
     anchor,
     { width: bounds.width, height: bounds.height },
     { width: window.innerWidth, height: window.innerHeight },
-    { align: props.align ?? "end", preferAbove: true, gap: 5, margin: 8 },
+    { align: props.align ?? "end", preferAbove: !isEmbeddedFloatingActive(), gap: 5, margin: 8 },
   );
 }
 
