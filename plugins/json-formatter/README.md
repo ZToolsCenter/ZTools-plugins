@@ -10,7 +10,8 @@
 
 - 标准 JSON 与 JSON5（注释、尾逗号、未加引号 key）解析
 - 固定 2 空格缩进与递归 Key 排序
-- 可折叠树形视图、类型着色、节点路径/值复制与节点编辑
+- 可折叠树形视图、类型着色、右键节点菜单（展开/收起、全部展开/收起当前节点）、节点路径/值复制与节点编辑
+- 节点编辑区支持上下拖动调整高度，应用修改保持展开状态；复制提供按钮状态与顶部轻提示反馈
 - 树形、文本预览及节点值编辑区（包括根节点）直接显示字符串中的 JSON 引号；复制完整结果或根节点保留转义，复制子节点值按反转义后的内容输出
 - 清晰的解析错误行列提示
 - 原始数据支持查找、匹配计数、前后跳转、区分大小写、单个替换与全部替换；所有匹配项持续高亮，当前项以橙色边框突出显示，替换后自动重新格式化
@@ -30,8 +31,8 @@ npm run verify
 
 发布产物位于 `release/`：
 
-- `json-formatter-1.0.2.zpx`：ZTools 安装包
-- `json-formatter-1.0.2.zip`：兼容 ZIP 安装包
+- `json-formatter-1.0.3.zpx`：ZTools 安装包
+- `json-formatter-1.0.3.zip`：兼容 ZIP 安装包
 
 快捷键：`Ctrl + Enter` 立即格式化，`Ctrl + Shift + C` 复制结果，`Ctrl + Shift + V` 从剪贴板粘贴。
 
@@ -64,7 +65,7 @@ git status
 
 ```bash
 git add .
-git commit -m "chore: release v1.0.2"
+git commit -m "chore: release v1.0.3"
 ```
 
 ### 3. 创建发布 PR
