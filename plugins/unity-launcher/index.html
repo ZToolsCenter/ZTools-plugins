@@ -398,19 +398,6 @@
     box-shadow: 0 4px 8px rgba(239, 68, 68, 0.1);
   }
 
-  .btn.rmdir {
-    background: rgba(239, 68, 68, 0.08);
-    color: #ef4444;
-    border: 1px solid rgba(239, 68, 68, 0.25);
-  }
-
-  .btn.rmdir:hover {
-    background: rgba(239, 68, 68, 0.18);
-    color: #f87171;
-    transform: scale(1.05);
-    box-shadow: 0 4px 8px rgba(239, 68, 68, 0.15);
-  }
-
   .btn:active {
     transform: scale(0.95);
   }
@@ -744,6 +731,51 @@
   .modal-btn.confirm:hover {
     background: var(--primary-hover);
     transform: translateY(-1px);
+  }
+
+  .modal-btn.confirm.danger {
+    background: #dc2626;
+    box-shadow: none;
+  }
+
+  .modal-btn.confirm.danger:hover {
+    background: #b91c1c;
+  }
+
+  .project-removal-path {
+    margin: 8px 0 12px;
+    color: var(--text-muted);
+    font-size: 11px;
+    overflow-wrap: anywhere;
+    user-select: text;
+  }
+
+  .project-removal-option {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    margin-top: 16px;
+    padding: 12px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    color: var(--text-primary);
+    cursor: pointer;
+  }
+
+  .project-removal-option input {
+    margin-top: 4px;
+    accent-color: #dc2626;
+    flex-shrink: 0;
+  }
+
+  .project-removal-warning {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+  }
+
+  .project-removal-name-label {
+    display: block;
+    margin: 12px 0 6px;
   }
 
   .modal-btn.cancel {

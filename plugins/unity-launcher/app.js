@@ -160,7 +160,7 @@ const helpHtml = `
         <span>🗑️ 3. 彻底删除与安全机制</span>
       </div>
       <ul style="margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px;">
-        <li><b>二次名称校验</b>：删除项目文件需输入完整的项目名确认解封按钮，防止误触事故。</li>
+        <li><b>统一移除入口</b>：点击垃圾桶按钮，默认仅移除列表记录；勾选「彻底删除项目」后，需输入完整项目名确认删除本地文件。</li>
         <li><b>流光进度条</b>：异步递归清理庞大的 Assets 与 Library 硬盘缓存，过程流畅不卡顿。</li>
       </ul>
     </div>
@@ -679,11 +679,8 @@ function render() {
           <button class="btn exp" data-exp="${esc(p.id)}" title="在资源管理器中显示">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
           </button>
-          <button class="btn del" data-del="${esc(p.id)}" title="从列表中移除项目">
+          <button class="btn del" data-del="${esc(p.id)}" title="移除项目（可选择彻底删除本地文件）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
-          </button>
-          <button class="btn rmdir" data-rmdir="${esc(p.id)}" title="彻底删除本地项目文件夹（危险）">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path><line x1="9" y1="14" x2="15" y2="14"></line></svg>
           </button>
         </div>
       </div>`).join('');
@@ -778,6 +775,113 @@ function pickEditorForProject(project, editors) {
   return editors.length === 1 ? editors[0] : null;
 }
 
+function removeProjectRecord(projectId) {
+  const index = state.projects.findIndex(p => p.id === projectId);
+  if (index < 0) return;
+  state.projects.splice(index, 1);
+  save();
+  render();
+}
+
+async function deleteProjectAndRemove(proj) {
+  openModal({
+    title: `正在彻底删除项目「${proj.name}」`,
+    content: `
+      <div style="text-align: center;">
+        <p>正在删除项目文件，请稍候...</p>
+        <p class="project-removal-path">${esc(proj.path)}</p>
+        <div class="progress-container" role="status" aria-live="polite">
+          <div class="progress-track"><div class="progress-bar-fill progress-bar-animated"></div></div>
+          <div class="progress-status-text"><span>正在清理本地项目文件</span><span>删除中</span></div>
+        </div>
+      </div>`,
+    isHtml: true,
+    showFooter: false
+  });
+  try {
+    // Let the progress dialog paint before starting asynchronous deletion.
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const deleted = await services.deleteFolderAsync(proj.path);
+    document.getElementById('modalOverlay').classList.remove('active');
+    removeProjectRecord(proj.id);
+    if (ztools.showNotification) {
+      ztools.showNotification(deleted === false
+        ? `本地目录不存在，已移除项目「${proj.name}」的记录`
+        : `已彻底删除项目「${proj.name}」及其本地文件`);
+    }
+  } catch (err) {
+    console.error('删除项目失败:', err);
+    openModal({
+      title: '删除项目失败',
+      content: `本地文件未能全部删除，项目记录已保留。\n\n${err.message || String(err)}\n\n项目路径：${proj.path}`,
+      showCancel: false
+    });
+  }
+}
+
+function openProjectRemovalModal(proj) {
+  openModal({
+    title: '确认移除项目',
+    content: `
+      <p>确认移除项目「${esc(proj.name)}」吗？</p>
+      <p class="project-removal-path">${esc(proj.path)}</p>
+      <p>默认仅从列表移除记录，保留本地项目文件。</p>
+      <label class="project-removal-option" for="deleteProjectFiles">
+        <input type="checkbox" id="deleteProjectFiles" aria-controls="deleteProjectDetails" />
+        <span>彻底删除项目（同时删除本地文件）</span>
+      </label>
+      <div id="deleteProjectDetails" hidden>
+        <p class="warn project-removal-warning">将永久删除项目文件夹中的全部内容，此操作不可恢复。</p>
+        <p id="deleteProjectLockWarning" class="warn" hidden>检测到 Unity 项目锁文件，请先关闭使用此项目的 Unity，以免删除失败。</p>
+        <label class="project-removal-name-label" for="deleteProjectName">请输入项目名称「${esc(proj.name)}」以确认删除：</label>
+        <input class="form-input" id="deleteProjectName" type="text" autocomplete="off" disabled />
+      </div>`,
+    isHtml: true,
+    confirmLabel: '移除项目',
+    onConfirm: () => {
+      if (deleteFiles.checked) return deleteProjectAndRemove(proj);
+      removeProjectRecord(proj.id);
+    }
+  });
+  const deleteFiles = document.getElementById('deleteProjectFiles');
+  const details = document.getElementById('deleteProjectDetails');
+  const nameInput = document.getElementById('deleteProjectName');
+  const lockWarning = document.getElementById('deleteProjectLockWarning');
+  const confirmBtn = document.getElementById('modalConfirmBtn');
+  const canConfirm = () => !deleteFiles.checked || nameInput.value.trim() === proj.name;
+  const update = () => {
+    details.hidden = !deleteFiles.checked;
+    nameInput.disabled = !deleteFiles.checked;
+    confirmBtn.textContent = deleteFiles.checked ? '彻底删除项目' : '移除项目';
+    confirmBtn.classList.toggle('danger', deleteFiles.checked);
+    confirmBtn.disabled = !canConfirm();
+    confirmBtn.style.opacity = confirmBtn.disabled ? '0.5' : '1';
+    confirmBtn.style.cursor = confirmBtn.disabled ? 'not-allowed' : 'pointer';
+  };
+  deleteFiles.checked = false;
+  nameInput.value = '';
+  deleteFiles.onchange = () => {
+    nameInput.value = '';
+    lockWarning.hidden = true;
+    if (deleteFiles.checked) {
+      try {
+        lockWarning.hidden = !(services.isProjectLocked && services.isProjectLocked(proj.path));
+      } catch (err) {
+        console.warn('读取项目锁状态失败:', err);
+      }
+    }
+    update();
+    if (deleteFiles.checked) nameInput.focus();
+  };
+  nameInput.oninput = update;
+  const onConfirm = confirmBtn.onclick;
+  confirmBtn.onclick = () => {
+    if (confirmBtn.disabled || !canConfirm()) return;
+    return onConfirm();
+  };
+  update();
+}
+
 function bindContent(c) {
   c.querySelectorAll('[data-open]').forEach(b => b.onclick = () => {
     const p = projectById(b.dataset.open);
@@ -865,101 +969,7 @@ function bindContent(c) {
 
   c.querySelectorAll('[data-del]').forEach(b => b.onclick = () => {
     const proj = projectById(b.dataset.del);
-    if (!proj) return;
-    openModal({
-      title: '确认移除项目',
-      content: `确认从列表中移除项目「${proj.name}」吗？\n（此操作仅清理快捷启动记录，不会影响硬盘上的实际项目文件）`,
-      onConfirm: () => {
-        const i = state.projects.findIndex(x => x.id === proj.id);
-        if (i >= 0) state.projects.splice(i, 1);
-        save();
-        render();
-      }
-    });
-  });
-
-  c.querySelectorAll('[data-rmdir]').forEach(b => b.onclick = () => {
-    const proj = projectById(b.dataset.rmdir);
-    if (!proj) return;
-
-    // Unity 运行时会占用 Temp/UnityLockfile，此时删除必然失败，提前提示
-    let locked = false;
-    try {
-      locked = services.isProjectLocked ? services.isProjectLocked(proj.path) : false;
-    } catch (err) {
-      locked = false;
-    }
-
-    // 第一阶段：严重警告
-    openModal({
-      title: '⚠️ 极其危险的删除操作',
-      content: `您确定要彻底删除本地项目文件夹吗？\n\n项目名称: ${proj.name}\n项目路径: ${proj.path}\n\n警告: 此操作将在您的硬盘上彻底抹除该文件夹（包含 Assets、Library、工程代码等所有资源），数据将永久丢失且不可恢复！${locked ? '\n\n⚠️ 检测到 Unity 似乎正在打开该项目（存在 Temp/UnityLockfile）。请先关闭 Unity，否则删除会失败。' : ''}`,
-      onConfirm: () => {
-        // 第二阶段：二次防误触验证输入项目名称
-        setTimeout(() => {
-          openModal({
-            title: '确认删除：请输入项目名称',
-            content: `为防止误触，请在下方输入该项目的确切名称「${proj.name}」以确认删除行为：`,
-            showInput: {
-              expectedValue: proj.name,
-              placeholder: '在此输入项目名以解锁删除按钮...'
-            },
-            onConfirm: () => {
-              // 第三阶段：进入无缝进度条动画删除
-              setTimeout(() => {
-                const progressHtml = `
-                  <div style="padding: 10px 0; text-align: center;">
-                    <div style="font-weight: 600; color: #f43f5e; margin-bottom: 6px; font-size: 13px;">正在彻底清理本地硬盘文件，请稍候...</div>
-                    <div style="font-size: 11px; color: var(--text-secondary); margin-bottom: 14px; word-break: break-all; opacity: 0.8; font-family: monospace;">${esc(proj.path)}</div>
-                    <div class="progress-container">
-                      <div class="progress-track">
-                        <div class="progress-bar-fill progress-bar-animated"></div>
-                      </div>
-                      <div class="progress-status-text">
-                        <span>递归清理 Assets、Library 极多缓存文件...</span>
-                        <span style="color: #f97316; font-weight: 600;">删除中</span>
-                      </div>
-                    </div>
-                  </div>
-                `;
-
-                openModal({
-                  title: `正在彻底删除项目「${proj.name}」`,
-                  content: progressHtml,
-                  isHtml: true,
-                  showFooter: false
-                });
-
-                services.deleteFolderAsync(proj.path)
-                  .then(() => {
-                    const overlay = document.getElementById('modalOverlay');
-                    if (overlay) overlay.classList.remove('active');
-
-                    const i = state.projects.findIndex(x => x.id === proj.id);
-                    if (i >= 0) state.projects.splice(i, 1);
-                    save();
-                    render();
-                    if (ztools.showNotification) {
-                      ztools.showNotification(`已成功删除项目「${proj.name}」及其磁盘本地文件夹`);
-                    }
-                  })
-                  .catch((err) => {
-                    const overlay = document.getElementById('modalOverlay');
-                    if (overlay) overlay.classList.remove('active');
-
-                    console.error(err);
-                    if (ztools.showNotification) {
-                      ztools.showNotification(`本地删除失败: ${err.message}`);
-                    } else {
-                      alert(`本地删除失败: ${err.message}`);
-                    }
-                  });
-              }, 150);
-            }
-          });
-        }, 200);
-      }
-    });
+    if (proj) openProjectRemovalModal(proj);
   });
 
   c.querySelectorAll('[data-dele]').forEach(b => b.onclick = () => {
@@ -1083,7 +1093,7 @@ if (document.readyState === 'loading') {
   boot();
 }
 
-function openModal({ title, content, onConfirm, showCancel = true, showInput = null, isHtml = false, showFooter = true }) {
+function openModal({ title, content, onConfirm, showCancel = true, showInput = null, isHtml = false, showFooter = true, confirmLabel = '确定' }) {
   const overlay = document.getElementById('modalOverlay');
   const titleEl = document.getElementById('modalTitle');
   const textEl = document.getElementById('modalText');
@@ -1110,6 +1120,8 @@ function openModal({ title, content, onConfirm, showCancel = true, showInput = n
   
   // 克隆节点以重置之前绑定的事件监听器，避免多次弹窗的事件污染
   const newConfirm = confirmBtn.cloneNode(true);
+  newConfirm.textContent = confirmLabel;
+  newConfirm.classList.remove('danger');
   confirmBtn.parentNode.replaceChild(newConfirm, confirmBtn);
   
   const newCancel = cancelBtn.cloneNode(true);
@@ -1149,7 +1161,7 @@ function openModal({ title, content, onConfirm, showCancel = true, showInput = n
 
   newConfirm.onclick = () => {
     closeModal();
-    if (onConfirm) onConfirm();
+    if (onConfirm) return onConfirm();
   };
 
   newCancel.onclick = closeModal;
