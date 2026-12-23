@@ -4,6 +4,8 @@
   <meta charset="utf-8" />
   <title>自选股行情</title>
   <link rel="stylesheet" href="panel.css" />
+  <link rel="stylesheet" href="../lib/position-overview.css" />
+  <link rel="stylesheet" href="../lib/watchlist-note.css" />
 </head>
 <body>
   <div id="app">
@@ -27,7 +29,7 @@
 
     <!-- 持仓股票管理视图 -->
     <section id="viewPositions">
-      <div class="posOverview">
+      <div class="posOverview positionsOverview">
         <div class="ovCard">
           <span class="ovLabel">持仓总市值</span>
           <span id="ovTotalMv" class="ovValue">¥0.00</span>
@@ -42,6 +44,11 @@
         <div class="ovCard">
           <span class="ovLabel">今日盈亏</span>
           <span id="ovTodayPl" class="ovValue flat">--</span>
+        </div>
+        <div class="ovCard ovTCard" tabindex="0" aria-describedby="ovTodayTDetails">
+          <span class="ovLabel">今日做 T 盈亏</span>
+          <span id="ovTodayTPl" class="ovValue flat">0.00</span>
+          <div id="ovTodayTDetails" class="ovTDetails" role="tooltip">今日暂无做 T 记录</div>
         </div>
       </div>
 
@@ -259,6 +266,27 @@
       </div>
     </div>
 
+    <div id="watchlistNoteModal" class="modalMask" hidden>
+      <div class="modalBox modalBoxSmall" role="dialog" aria-modal="true" aria-labelledby="watchlistNoteTitle">
+        <div class="modalHeadClean">
+          <h3 id="watchlistNoteTitle" class="modalTitle">自选股备注</h3>
+          <button id="watchlistNoteClose" class="modalClose" type="button" aria-label="关闭">&times;</button>
+        </div>
+        <div class="modalBody">
+          <div class="formRow">
+            <label for="watchlistNoteInput">备注</label>
+            <textarea id="watchlistNoteInput" class="watchlistNoteInput" rows="4" maxlength="300" aria-describedby="watchlistNoteHint"></textarea>
+            <small id="watchlistNoteHint" class="muted">最多 300 字，留空保存可清除备注。</small>
+          </div>
+          <div id="watchlistNoteError" class="txError" role="alert" hidden></div>
+          <div class="modalActions">
+            <button id="watchlistNoteCancel" class="btn-cancel" type="button">取消</button>
+            <button id="watchlistNoteSave" class="btn-buy" type="button">保存</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- 自选股分组管理弹窗 -->
     <div id="groupModal" class="modalMask" hidden>
       <div class="modalBox modalBoxSmall">
@@ -302,6 +330,7 @@
       </div>
     </div>
   </div>
+  <script src="../lib/watchlist-note.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

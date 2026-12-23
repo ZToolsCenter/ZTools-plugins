@@ -566,6 +566,7 @@ const services = {
   watchlist: {
     get: () => store.getWatchlist(),
     set: (list) => store.setWatchlist(list),
+    setNote: (code, note) => store.setWatchlistNote(code, note),
     getGroups: () => store.getWatchlistGroups(),
     setGroups: (groups) => store.setWatchlistGroups(groups),
     addGroup: (name) => store.addWatchlistGroup(name),
@@ -598,11 +599,13 @@ const services = {
     },
     remove: (code) => {
       const c = String(code || '').replace(/[^\d]/g, '').slice(0, 6);
-      const res = store.setWatchlist(store.getWatchlist().filter((x) => x.code !== c));
-      // 从自选里删除股票 = 同时取消它的预警提醒：
-      // 否则这只股票（还在持仓里时）会被「持仓行情」那条评估路径继续提醒，
-      // 用户看到的就是「自选里删了却还提醒」。这也和内置 Web 页面的删除语义保持一致。
-      if (c && store.getAlerts().some((a) => a && a.stock_code === c)) {
+      const list = store.getWatchlist();
+      const remaining = list.filter((x) => x.code !== c);
+      if (!c || remaining.length === list.length) return list;
+
+      const res = store.setWatchlist(remaining);
+      // 持仓和自选共用同一条提醒。仍持有的股票继续由持仓行情触发提醒。
+      if (store.getAlerts().some((a) => a && a.stock_code === c) && !store.hasHolding(c)) {
         store.deleteAlert(c);
         toHost({ t: 'broadcast', c: { t: 'alerts' } });
         store.postCmd('alerts');
@@ -714,7 +717,38 @@ const services = {
       }
       return store.getPositionsSummary(quotesMap);
     },
-    getClosed: async () => store.getClosedPositions()
+    getClosed: () => store.getClosedPositions(),
+    refreshClosed: (opts) => coalesceFetch('closedQuotes', async () => {
+      const list = store.getClosedPositions();
+      if (!list.length || offSessionGate(opts, 'C')) return list;
+
+      const secids = Array.from(new Set(list.map((p) => market.toSecid(p.stock_code)).filter(Boolean)));
+      const codes = secids.map((secid) => market.fromSecid(secid).code);
+      const shared = !(opts && opts.force) && takeFreshSharedQuotes(codes);
+      if (shared && codes.every((code) => Number.isFinite(shared[code].price) && shared[code].price > 0)) return list;
+
+      const quotes = {};
+      const options = { proxy: proxyOf(opts) };
+      function collect(rows) {
+        for (const q of rows) {
+          if (q && q.code && Number.isFinite(q.price) && q.price > 0) quotes[q.code] = q;
+        }
+      }
+      // 分批查询，避免清仓历史较长时单个行情 URL 过长。
+      for (let offset = 0; offset < secids.length; offset += 80) {
+        const batch = secids.slice(offset, offset + 80);
+        try { collect(await market.quotes(batch, options)); } catch (e) { /* 腾讯兜底 */ }
+        const missing = batch.filter((secid) => !quotes[market.fromSecid(secid).code]);
+        if (missing.length) {
+          try { collect(await market.quotesTencent(missing, options)); } catch (e) { /* 保留上次有效行情 */ }
+        }
+      }
+      if (Object.keys(quotes).length) {
+        store.setLatestQuotes(quotes);
+        noteSessionFetched('C');
+      }
+      return store.getClosedPositions();
+    })
   },
 
   alerts: {
@@ -961,11 +995,22 @@ function normalizeBallOpacity(op) {
   return typeof op === 'number' && Number.isFinite(op) ? Math.min(1, Math.max(0, op)) : 0.95;
 }
 
+function ensureOpaqueWindow(win) {
+  safe(() => {
+    if (!alive(win) || typeof win.setOpacity !== 'function') return;
+    if (typeof win.getOpacity === 'function') {
+      const cur = win.getOpacity();
+      if (typeof cur === 'number' && cur >= 0.999) return;
+    }
+    win.setOpacity(1);
+  });
+}
+
 function applyBallOpacityToWindow(op) {
   const val = normalizeBallOpacity(op);
   if (alive(ballWin)) {
     // 原生窗口始终不透明，背景淡化交给球页面，避免文字也被一起淡化。
-    safe(() => { if (typeof ballWin.setOpacity === 'function') ballWin.setOpacity(1); });
+    ensureOpaqueWindow(ballWin);
     toWindow(wcId(ballWin), { t: 'ctl', c: { t: 'opacity', opacity: val } });
   }
 }
@@ -1168,10 +1213,32 @@ function toast(msg) {
   } catch (e) { /* ignore */ }
 }
 
+function clampBallPos(pos, size) {
+  const fallback = defaultBallPos(size);
+  if (!pos || !Number.isFinite(Number(pos.x)) || !Number.isFinite(Number(pos.y))) return fallback;
+  const rx = Math.round(Number(pos.x));
+  const ry = Math.round(Number(pos.y));
+  const wa = workAreaNear({ x: rx, y: ry, width: size, height: size });
+  const maxX = Math.max(wa.x, wa.x + wa.width - size);
+  const maxY = Math.max(wa.y, wa.y + wa.height - size);
+  return {
+    x: Math.min(Math.max(wa.x, rx), maxX),
+    y: Math.min(Math.max(wa.y, ry), maxY)
+  };
+}
+
 function openBall(force) {
   const s = store.getSettings();
   const size = ballWindowSize(s);
   if (alive(ballWin)) {
+    const cur = safe(() => ballWin.getBounds(), null);
+    if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) {
+      const clamped = clampBallPos(cur, cur.width || size);
+      if (clamped.x !== cur.x || clamped.y !== cur.y) {
+        applyBounds(ballWin, { x: clamped.x, y: clamped.y, width: cur.width || size, height: cur.height || size });
+        store.setBallPos(clamped);
+      }
+    }
     showBallInactive(ballWin);
     return ballWin;
   }
@@ -1188,23 +1255,40 @@ function openBall(force) {
 function showBallInactive(win) {
   safe(() => {
     if (!alive(win)) return;
+    if (typeof win.setAlwaysOnTop === 'function') {
+      try { win.setAlwaysOnTop(true, 'floating'); } catch (e) { win.setAlwaysOnTop(true); }
+    }
     if (typeof win.showInactive === 'function') win.showInactive();
     else if (typeof win.show === 'function') win.show();
+    if (typeof win.isVisible === 'function' && !win.isVisible() && typeof win.show === 'function') {
+      win.show();
+    }
+    if (typeof win.moveTop === 'function') win.moveTop();
   });
 }
 
 function createBall(size) {
-  const pos = store.getBallPos() || defaultBallPos(size);
+  const rawPos = store.getBallPos();
+  const pos = clampBallPos(rawPos, size);
+  if (rawPos && (pos.x !== rawPos.x || pos.y !== rawPos.y)) {
+    store.setBallPos(pos);
+  }
   let win = null;
+  let shown = false;
+  const reveal = () => {
+    if (!alive(win) || win !== ballWin) return;
+    shown = true;
+    lastBallBounds = { x: pos.x, y: pos.y, width: size, height: size };
+    store.setHeartbeat({ id: wcId(win), role: 'ball' });
+    ensureOpaqueWindow(win);
+    showBallInactive(win);
+  };
   try {
     win = Z.createBrowserWindow(localUrl('windows/ball.html'), childOptions({
       x: pos.x, y: pos.y, width: size, height: size, title: '股票悬浮球',
-      opacity: 1, show: false
+      show: false
     }), () => {
-      lastBallBounds = { x: pos.x, y: pos.y, width: size, height: size };
-      store.setHeartbeat({ id: wcId(win), role: 'ball' });
-      safe(() => { if (win && typeof win.setOpacity === 'function') win.setOpacity(1); });
-      showBallInactive(win);
+      reveal();
     });
   } catch (e) {
     log('创建悬浮球窗口失败', e);
@@ -1215,6 +1299,18 @@ function createBall(size) {
   lastBallBounds = { x: pos.x, y: pos.y, width: size, height: size };
   greet('ball', win);
   startWatcher();
+  // 兜底：部分宿主版本或主视图立即隐藏时 createBrowserWindow 回调可能不触发，
+  // 延迟检测窗口可见性，确保悬浮球不会停留在 show:false 隐藏态。
+  setTimeout(() => {
+    if (!alive(win) || win !== ballWin) return;
+    const visible = safe(() => (typeof win.isVisible === 'function' ? win.isVisible() : shown), shown);
+    if (!shown || !visible) reveal();
+  }, 180);
+  setTimeout(() => {
+    if (!alive(win) || win !== ballWin) return;
+    const visible = safe(() => (typeof win.isVisible === 'function' ? win.isVisible() : true), true);
+    if (!visible) showBallInactive(win);
+  }, 800);
   log('球窗口已创建', pos, size);
   return win;
 }
@@ -1341,7 +1437,9 @@ onHostMsg((msg, senderId) => {
         clearInterval(greetTimers.ball);
         const s = store.getSettings();
         if (alive(ballWin)) {
-          safe(() => { if (typeof ballWin.setOpacity === 'function') ballWin.setOpacity(1); });
+          ensureOpaqueWindow(ballWin);
+          const visible = safe(() => (typeof ballWin.isVisible === 'function' ? ballWin.isVisible() : true), true);
+          if (!visible) showBallInactive(ballWin);
           toWindow(senderId, { t: 'ctl', c: { t: 'settings', settings: s } });
         }
       }
