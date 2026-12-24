@@ -3,10 +3,12 @@
  *
  * 为什么需要：OCR 返回的是一行行视觉文本（换行位置由排版宽度决定，与语义段落
  * 无关），直接按行拿去翻译会被硬换行切断句子。聚合后同段落的多行合并为一整行、
- * 段落之间用单个换行分隔，翻译质量与复制体验都更接近原文。
+ * 段落之间保留原图的视觉分隔（有空行处用空行，其余用单换行），翻译质量与复制
+ * 体验都更接近原文。
  *
  * 聚合流程：
- *   OCR 行结果 → 按 x 重叠分栏（多栏排版各栏独立）→ 栏内按 top 排序
+ *   OCR 行结果 → 还原逻辑行（同一视觉行的碎片框先拼回一行，按行高间隙拆出多栏片段）
+ *   → 按 x 重叠分栏（多栏排版各栏独立）→ 栏内按 top 排序
  *   → 估计正常行高 / 正常行间距 → 逐行判断相邻关系
  *   → 综合多个几何特征给出三档裁决：强连接（合并）/ 弱连接（按上下文定）/
  *   强断开（分段）→ paragraph[]（多栏按左缘顺序拼接）
@@ -31,31 +33,49 @@ const INDENT_RATIO = 1
 /** 强连接：行首与段落左边距偏差在该倍数行高内视为左对齐。 */
 const ALIGN_TOL_RATIO = 0.25
 
+/** 首行缩进回退：续行相对缩进首行向左回到正文边距，允许的回退上限（倍数行高）。 */
+const OUTDENT_RATIO = 2.5
+
 /** 强连接：两行 x 区间重叠 ≥ 该比例 × 较窄行宽（同一栏内的水平证据）。 */
 const OVERLAP_RATIO = 0.5
 
 /** 分栏：两行 x 区间重叠 ≥ 该比例 × 较窄行宽视为同一栏（跨栏的行互不重叠）。 */
 const COLUMN_OVERLAP_RATIO = 0.5
 
-/** 强连接：垂直空隙不超过该倍数正常行距（行距紧凑）。 */
-const TIGHT_GAP_REF = 0.6
+/** 强连接：垂直空隙不超过该倍数正常行距（行距紧凑，允许正常估计噪声）。 */
+const TIGHT_GAP_REF = 1.25
 
 /** 大字号行（标题）：行高超过该倍数中位行高视为独立展示行，其后强制分段。 */
 const DISPLAY_LINE_RATIO = 1.6
 
-/** 句末行未占满：行宽小于该倍数中位行宽 → 段落末行特征。 */
-const SHORT_LINE_RATIO = 0.8
+/** 句末行未占满：行宽小于该倍数满行宽 → 段落末行特征。 */
+const SHORT_LINE_RATIO = 0.85
 
 /** 弱连接：与上一个已合并接缝的行距偏差在该倍数正常行距内 → 行距一致，倾向合并。 */
 const WEAK_GAP_TOL = 0.25
 
 /** 弱连接：左对齐且行距不超过该倍数正常行距 → 倾向合并。 */
-const WEAK_MERGE_GAP = 1.2
+const WEAK_MERGE_GAP = 1.25
+
+/** 行距容差下限：refGap 本身较小时至少允许该倍数行高的波动。 */
+const GAP_TOL_LINE = 0.15
+
+/** 句末行之后：额外空隙超过该倍数行高才视为段间距。 */
+const SENTENCE_GAP_LINE = 0.2
+
+/** 同一视觉行：文本框垂直中心与行中心的偏差上限（倍数行高）。 */
+const ROW_CENTER_TOL_RATIO = 0.5
+
+/** 同一视觉行内切分多栏片段：水平间隙超过该倍数行高视为跨栏。 */
+const ROW_SEGMENT_GAP_RATIO = 1.0
 
 // ── 文本特征 ─────────────────────────────────────────────────────────────
 
 /** CJK / 全角字符：判定同行拼接处是否需要补空格。 */
 const CJK = /[\u2e80-\u9fff\u3000-\u303f\u3040-\u30ff\uac00-\ud7af\uff00-\uffef]/
+
+/** 全角标点：紧邻中英文时都不应补空格（如「更新，npm」）。 */
+const CJK_PUNCT = /[\u3000-\u303f\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65\u2014\u2018-\u201f\u2026]/
 
 /** 句末标点：行尾出现时视为句子结束（强连接被否决；配合未占满行宽则强断开）。 */
 const SENTENCE_END = /[。！？!?；;…]$/
@@ -69,14 +89,20 @@ const LIST_MARKER = /^(?:[-•·◦▪‣]\s*|[（(]?\d{1,3}[.、)）](?![0-9])\
 /** 相邻两行的三档裁决。 */
 type PairVerdict = 'merge' | 'weak' | 'break'
 
-/** 栏内几何统计：阈值的归一化基准（行高 / 行宽取全篇中位数，行距按栏内相邻空隙估计）。 */
+/** 聚合后的段落块：blankBefore 表示与原图前一段之间存在空行 / 明显段间距。 */
+interface ParagraphBlock {
+  text: string
+  blankBefore: boolean
+}
+
+/** 栏内几何统计：阈值的归一化基准（行高 / 满行宽按全篇统计，行距按栏内相邻空隙估计）。 */
 interface GeomStats {
   /** 中位行高。 */
   lineHeight: number
   /** 正常行间距（相邻行空隙中位数，夹取到合理区间）。 */
   refGap: number
-  /** 中位行宽（短行判定基准）。 */
-  medianWidth: number
+  /** 满行宽（行宽高分位；多段短尾行较多时中位数会被拉低）。 */
+  fullWidth: number
 }
 
 /** 取中位数（入参需已升序）；空数组返回 0。（ocrTable 的表格聚类复用） */
@@ -84,6 +110,15 @@ export function median(sorted: number[]): number {
   if (!sorted.length) return 0
   const mid = sorted.length >> 1
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+/** 取分位数（入参需已升序，p ∈ [0,1]）；空数组返回 0。 */
+function percentile(sorted: number[], p: number): number {
+  if (!sorted.length) return 0
+  const pos = (sorted.length - 1) * p
+  const lo = Math.floor(pos)
+  const hi = Math.ceil(pos)
+  return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
 }
 
 /**
@@ -111,6 +146,16 @@ function xOverlapRatio(a: OcrLine, b: OcrLine): number {
 }
 
 /**
+ * 行首是否可视为与段落左缘对齐：同边距，或从缩进首行向左回退到正文边距
+ * （首行缩进段落的续行）。明显向右缩进不算对齐（新段落特征）。
+ */
+function isAlignedLeft(lineLeft: number, paraLeft: number, lineHeight: number): boolean {
+  const diff = lineLeft - paraLeft
+  if (Math.abs(diff) <= ALIGN_TOL_RATIO * lineHeight) return true
+  return diff < 0 && -diff <= OUTDENT_RATIO * lineHeight
+}
+
+/**
  * 行内拼接：CJK 之间直接相接，其余情况补一个空格（避免英文单词粘连）。
  * @param a 已累积的段落文本。
  * @param b 追加的一行文本（已 trim）。
@@ -120,7 +165,9 @@ export function joinInline(a: string, b: string): string {
   if (!b) return a
   const last = a[a.length - 1]
   const first = b[0]
-  return CJK.test(last) && CJK.test(first) ? a + b : a + ' ' + b
+  if (CJK.test(last) && CJK.test(first)) return a + b
+  if (CJK_PUNCT.test(last) || CJK_PUNCT.test(first)) return a + b
+  return a + ' ' + b
 }
 
 /**
@@ -160,15 +207,15 @@ function classifyPair(
   if (!prevIsList && next.left - paraLeft > INDENT_RATIO * lh) return 'break'
   // 3) 下一行以项目符号 / 序号开头 → 新列表项
   if (LIST_MARKER.test(nextText)) return 'break'
-  // 4) 上一行以句末标点结尾且未占满行宽（右侧留白）→ 段落在此结束
-  if (SENTENCE_END.test(prevText) && prevWidth < SHORT_LINE_RATIO * stats.medianWidth)
+  // 4) 句末标点 + 未占满行宽（右侧留白）→ 段落在此结束
+  if (SENTENCE_END.test(prevText) && prevWidth < SHORT_LINE_RATIO * stats.fullWidth)
     return 'break'
   // 5) 展示行（标题 / 章节头等大字号行）：行高远超中位行高，前后都不并入正文
   if (prevHeight > DISPLAY_LINE_RATIO * lh) return 'break'
   if (next.bottom - next.top > DISPLAY_LINE_RATIO * lh) return 'break'
 
   // ── 强连接：全部满足才合并 ──
-  const aligned = Math.abs(next.left - paraLeft) <= ALIGN_TOL_RATIO * lh
+  const aligned = isAlignedLeft(next.left, paraLeft, lh)
   // 列表项的续行允许相对列表标记右移（悬挂缩进），只要没有明显左移
   const listContinuation = prevIsList && next.left >= paraLeft - ALIGN_TOL_RATIO * lh
   const overlapOk = xOverlapRatio(prev, next) >= OVERLAP_RATIO
@@ -186,7 +233,7 @@ function classifyPair(
  * @param gap          与上一行的垂直空隙。
  * @param aligned      下一行是否与段落左边距对齐。
  * @param lastMergeGap 上一个「已合并」接缝的行距（-1 表示尚无）。
- * @param refGap       正常行间距。
+ * @param stats        全篇几何统计。
  * @returns true = 并入当前段落。
  */
 function resolveWeak(
@@ -194,16 +241,19 @@ function resolveWeak(
   gap: number,
   aligned: boolean,
   lastMergeGap: number,
-  refGap: number
+  stats: GeomStats
 ): boolean {
+  const { refGap, lineHeight: lh } = stats
+  const tol = Math.max(WEAK_GAP_TOL * refGap, GAP_TOL_LINE * lh)
   // 1) 行尾是续行标点：句子明显未完，合并
   if (CONTINUE_END.test(prevText)) return true
   // 2) 行距与前文已合并接缝一致：延续同一版块，合并
-  if (lastMergeGap >= 0 && Math.abs(gap - lastMergeGap) <= WEAK_GAP_TOL * refGap) return true
-  // 3) 句末标点 + 行距偏大：段落结束特征，分段
-  if (SENTENCE_END.test(prevText) && gap > refGap) return false
-  // 4) 左对齐且行距不明显偏大：默认同段
-  if (aligned && gap <= WEAK_MERGE_GAP * refGap) return true
+  if (lastMergeGap >= 0 && Math.abs(gap - lastMergeGap) <= tol) return true
+  // 3) 句末标点 + 行距明显大于正常行距：段落结束特征，分段
+  if (SENTENCE_END.test(prevText) && gap > refGap + SENTENCE_GAP_LINE * lh) return false
+  // 4) 左对齐且行距未明显偏大：默认同段（阈值至少留出一档行高噪声）
+  if (aligned && gap <= refGap + Math.max((WEAK_MERGE_GAP - 1) * refGap, SENTENCE_GAP_LINE * lh))
+    return true
   return false
 }
 
@@ -241,12 +291,76 @@ function clusterColumns(sorted: OcrLine[]): OcrLine[][] {
     )
 }
 
+/** 文本框垂直中心。 */
+function centerY(line: OcrLine): number {
+  return (line.top + line.bottom) / 2
+}
+
+/**
+ * 把同一视觉行上的多个碎片框合成一条逻辑行：
+ * 文本按从左到右用 joinInline 拼接，左右边界取并集，上下边界取中位数
+ * （行内代码 / 高亮块的行框常比正文更高，取中位数避免拉偏行高与行距）。
+ */
+function mergeRowSegment(boxes: OcrLine[]): OcrLine {
+  let text = ''
+  for (const box of boxes) text = joinInline(text, String(box.text).trim())
+  const tops = boxes.map((b) => b.top).sort((a, b) => a - b)
+  const bottoms = boxes.map((b) => b.bottom).sort((a, b) => a - b)
+  const rates = boxes.map((b) => b.rate).filter((r) => typeof r === 'number')
+  return {
+    text,
+    rate: rates.length ? Math.min(...rates) : 1,
+    left: Math.min(...boxes.map((b) => b.left)),
+    right: Math.max(...boxes.map((b) => b.right)),
+    top: median(tops),
+    bottom: median(bottoms),
+    boxPoints: boxes.flatMap((b) => b.boxPoints || [])
+  }
+}
+
+/**
+ * 把 OCR 原始文本框还原为「逻辑行」：
+ *   1) 按垂直中心聚类成视觉行——同一行内因字体变化、行内代码被拆成多个框时，
+ *      各框中心接近，不再按 top 排序导致碎片错位或顺序颠倒；
+ *   2) 行内按 left 排序，在水平间隙明显大于行高（栏间距）处切成多栏片段；
+ *   3) 每个片段拼成一条逻辑行，供后续分栏与段落聚合使用。
+ */
+function buildLogicalLines(lines: OcrLine[], lineHeight: number): OcrLine[] {
+  const ordered = [...lines].sort((a, b) => centerY(a) - centerY(b) || a.left - b.left)
+  const rows: { boxes: OcrLine[]; center: number }[] = []
+  for (const line of ordered) {
+    const cy = centerY(line)
+    const row = rows[rows.length - 1]
+    if (row && Math.abs(cy - row.center) <= ROW_CENTER_TOL_RATIO * lineHeight) {
+      row.boxes.push(line)
+      row.center = row.boxes.reduce((sum, box) => sum + centerY(box), 0) / row.boxes.length
+    } else {
+      rows.push({ boxes: [line], center: cy })
+    }
+  }
+  const logical: OcrLine[] = []
+  for (const row of rows) {
+    const sorted = row.boxes.sort((a, b) => a.left - b.left)
+    let segment: OcrLine[] = []
+    for (const box of sorted) {
+      const prev = segment[segment.length - 1]
+      if (prev && box.left - prev.right > ROW_SEGMENT_GAP_RATIO * lineHeight) {
+        logical.push(mergeRowSegment(segment))
+        segment = []
+      }
+      segment.push(box)
+    }
+    if (segment.length) logical.push(mergeRowSegment(segment))
+  }
+  return logical
+}
+
 /**
  * 单栏内的聚合主循环：逐行判断相邻关系 → 三档裁决 → 合并 / 分段。
  * 强 / 弱连接并入当前段落（段落左边距随更靠左的行收缩），强断开另起新段。
  */
-function aggregateColumn(col: OcrLine[], stats: GeomStats): string[] {
-  const paragraphs: { text: string; left: number }[] = []
+function aggregateColumn(col: OcrLine[], stats: GeomStats): ParagraphBlock[] {
+  const paragraphs: { text: string; left: number; blankBefore: boolean }[] = []
   let prev: OcrLine | null = null
   let lastMergeGap = -1
   for (const line of col) {
@@ -267,9 +381,9 @@ function aggregateColumn(col: OcrLine[], stats: GeomStats): string[] {
         merged = resolveWeak(
           String(prev.text).trimEnd(),
           line.top - prev.bottom,
-          Math.abs(line.left - cur.left) <= ALIGN_TOL_RATIO * stats.lineHeight,
+          isAlignedLeft(line.left, cur.left, stats.lineHeight),
           lastMergeGap,
-          stats.refGap
+          stats
         )
       }
     }
@@ -278,11 +392,73 @@ function aggregateColumn(col: OcrLine[], stats: GeomStats): string[] {
       if (line.left < cur.left) cur.left = line.left
       lastMergeGap = line.top - prev!.bottom
     } else {
-      paragraphs.push({ text, left: line.left })
+      const gap = prev ? line.top - prev.bottom : 0
+      const blankBefore =
+        !!prev && gap > Math.max(BREAK_GAP_LINE * stats.lineHeight, BREAK_GAP_REF * stats.refGap)
+      paragraphs.push({ text, left: line.left, blankBefore })
     }
     prev = line
   }
-  return paragraphs.map((p) => p.text)
+  return paragraphs.map(({ text, blankBefore }) => ({ text, blankBefore }))
+}
+
+/**
+ * 按版面几何把识别行聚合成段落块（带原图段落间隔标记）。
+ * 几何判定流程与 aggregateOcrParagraphs 共用，供 assembleOcrText 决定用空行还是单换行连接。
+ *
+ * @param lines OCR 识别行（可为空）。
+ * @returns 段落块数组；无有效行或伪行时返回空数组 / 原样逐行。
+ */
+function aggregateOcrBlocks(lines: OcrLine[]): ParagraphBlock[] {
+  const valid = (lines || []).filter((l) => l && String(l.text ?? '').trim())
+  if (!valid.length) return []
+
+  // 1) 预排序：top 升序，同排按 left（仅用于稳定统计；聚合按栏进行）
+  const sorted = [...valid].sort((a, b) => a.top - b.top || a.left - b.left)
+
+  // 2) 用原始框估计行高；无有效行高（伪行 / 缺坐标）→ 不做几何判定，原样逐行返回
+  const rawLineHeight = median(
+    sorted
+      .map((l) => l.bottom - l.top)
+      .filter((h) => h > 0)
+      .sort((a, b) => a - b)
+  )
+  if (!(rawLineHeight > 0)) {
+    return sorted.map((l) => ({ text: String(l.text).trim(), blankBefore: false }))
+  }
+
+  // 3) 同一视觉行的碎片框先拼回逻辑行，避免行内代码 / 字体变化把一行拆成多段
+  const logical = buildLogicalLines(sorted, rawLineHeight)
+
+  // 4) 用逻辑行重新估计行高 / 满行宽：碎片框不再污染短行判定与行距基准
+  const lineHeight =
+    median(
+      logical
+        .map((l) => l.bottom - l.top)
+        .filter((h) => h > 0)
+        .sort((a, b) => a - b)
+    ) || rawLineHeight
+  const widths = logical
+    .map((l) => l.right - l.left)
+    .filter((w) => w > 0)
+    .sort((a, b) => a - b)
+  // 满行宽取 90 分位：列表项 / 多段短尾行会把中位数明显拉低，导致句末短行判不出来
+  const fullWidth = percentile(widths, 0.9)
+
+  // 5) 分栏后逐栏聚合：正常行距按栏内相邻空隙估计（跨栏空隙是噪声）
+  const columns = clusterColumns(logical)
+  const blocks: ParagraphBlock[] = []
+  columns.forEach((col, index) => {
+    const stats: GeomStats = {
+      lineHeight,
+      refGap: estimateRefGap(col, lineHeight),
+      fullWidth
+    }
+    const colBlocks = aggregateColumn(col, stats)
+    if (index > 0 && colBlocks.length) colBlocks[0].blankBefore = true
+    blocks.push(...colBlocks)
+  })
+  return blocks
 }
 
 /**
@@ -298,52 +474,23 @@ function aggregateColumn(col: OcrLine[], stats: GeomStats): string[] {
  * @returns 段落文本数组；段落内部已按需拼接，段落之间由调用方决定分隔符。
  */
 export function aggregateOcrParagraphs(lines: OcrLine[]): string[] {
-  const valid = (lines || []).filter((l) => l && String(l.text ?? '').trim())
-  if (!valid.length) return []
-
-  // 1) 预排序：top 升序，同排按 left（仅用于稳定统计；聚合按栏进行）
-  const sorted = [...valid].sort((a, b) => a.top - b.top || a.left - b.left)
-
-  // 2) 估计正常行高 / 中位行宽
-  const heights = sorted
-    .map((l) => l.bottom - l.top)
-    .filter((h) => h > 0)
-    .sort((a, b) => a - b)
-  const lineHeight = median(heights)
-  // 无有效行高（伪行 / 缺坐标）→ 不做几何判定，原样逐行返回
-  if (!(lineHeight > 0)) return sorted.map((l) => String(l.text).trim())
-  const medianWidth = median(
-    sorted
-      .map((l) => l.right - l.left)
-      .filter((w) => w > 0)
-      .sort((a, b) => a - b)
-  )
-
-  // 3) 分栏后逐栏聚合：正常行距按栏内相邻空隙估计（跨栏空隙是噪声）
-  const columns = clusterColumns(sorted)
-  const paragraphs: string[] = []
-  for (const col of columns) {
-    const stats: GeomStats = {
-      lineHeight,
-      refGap: estimateRefGap(col, lineHeight),
-      medianWidth
-    }
-    paragraphs.push(...aggregateColumn(col, stats))
-  }
-  return paragraphs
+  return aggregateOcrBlocks(lines).map((block) => block.text)
 }
 
 /**
  * 装配 OCR 整段文本：聚合开关开启时按段落输出，否则保持逐行输出。
  * 供「复制全部 / 发送到翻译 / 识别后自动翻译」共用，保证同一开关下各处一致。
+ * 段落之间保留原图的视觉分隔：原图有空行 / 明显段间距处输出空行，其余单换行。
  *
  * @param lines           OCR 识别行。
  * @param mergeParagraphs 是否聚合段落（插件设置 ocrMergeParagraphs）。
- * @returns 以换行分隔的整段文本；无有效行时返回空串。
+ * @returns 段落文本；无有效行时返回空串。
  */
 export function assembleOcrText(lines: OcrLine[], mergeParagraphs: boolean): string {
   const valid = (lines || []).filter((l) => l && String(l.text ?? '').trim())
   if (!valid.length) return ''
   if (!mergeParagraphs) return valid.map((l) => String(l.text).trimEnd()).join('\n')
-  return aggregateOcrParagraphs(valid).join('\n')
+  return aggregateOcrBlocks(valid)
+    .map((block, index) => (index ? (block.blankBefore ? '\n\n' : '\n') : '') + block.text)
+    .join('')
 }

@@ -8,7 +8,7 @@
 
 _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 · 代码命名_
 
-[![版本 1.3.0](https://img.shields.io/badge/v-1.3.0-blue)](CHANGELOG.md) [![Windows、macOS 和 Linux](https://img.shields.io/badge/OS-Win%2FmacOS%2FLinux-blue)](#平台与安装) [![ZTools 插件](https://img.shields.io/badge/ZTools-%E6%8F%92%E4%BB%B6-orange)](https://github.com/ZToolsCenter/ZTools)
+[![版本 1.4.0](https://img.shields.io/badge/v-1.4.0-blue)](CHANGELOG.md) [![Windows、macOS 和 Linux](https://img.shields.io/badge/OS-Win%2FmacOS%2FLinux-blue)](#平台与安装) [![ZTools 插件](https://img.shields.io/badge/ZTools-%E6%8F%92%E4%BB%B6-orange)](https://github.com/ZToolsCenter/ZTools)
 
 </div>
 
@@ -43,11 +43,13 @@ _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 �
 | 一段文字 | `翻译` | 自动带入原文，切换服务或语言 |
 | 变量名或一段中文 | `代码翻译` | 选择命名风格，按回车粘贴到原来的光标位置 |
 
+第一次从普通入口打开工作区时，会自动播放 8 步新手指南，带你看一遍识别、翻译、历史与设置入口；按 `Esc` 或点「跳过引导」可随时退出。之后可以从顶部「新手指南」重看引导或查看准备清单。
+
 ## 核心能力
 
 ### 文字、公式与表格
 
-- **文字**　可拖入、粘贴或选择图片。「段落」适合合并换行、修改文字，「逐行校对」保留原始分行。本机识别还支持对照原图定位。
+- **文字**　可拖入、粘贴或选择图片。「段落」适合合并换行、修改文字，「逐行校对」保留原始分行。本机识别可选微信 OCR 或 RapidOCR，都支持对照原图定位。
 - **公式**　上方看原图，下方看公式预览和可编辑源码。复制时可以选 LaTeX、行内公式 `$…$` 或独立公式 `$$…$$`。
 - **表格**　直接编辑单元格，或选中单元格后删除整行、整列。复制为「表格」可按行列粘贴到电子表格，也可以复制 Markdown 或 HTML。
 - **切换与对照**　拖动中间的分隔条调整原图高度，或收起原图扩大编辑区。同一张图片在不同模式和引擎下分别保留结果与编辑稿。
@@ -62,7 +64,13 @@ _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 �
 
 「历史」可以按文字、公式、表格或翻译筛选，也能搜索识别内容、原文和译文。演示里输入 `review`，可以同时找到英文通知和对应的中文翻译。历史里的表格只读，请在识别页完成修改并复制。
 
-在「设置 → 使用偏好」中可以记住上次使用的工作页、调整默认段落显示方式和插件高度。默认内容高度为 660 px，拖动滑杆时实时预览，松开后保存。
+在「设置 → 使用偏好」中可以记住上次使用的工作页、调整默认段落显示方式、插件高度和框内字体大小。默认内容高度为 660 px、框内字号为 16 px，拖动滑杆时实时预览，松开后保存；在翻译原文/译文框或结果输入框内按住 Ctrl 滚动滚轮也可以即时调节字号。
+
+### 新手指南
+
+首次从普通入口打开工作区时，会自动播放 8 步引导：放入图片、选择识别内容与方式、校对与复制、翻译、历史和设置。完成或跳过后不再自动弹出；带图片、文本或截图任务的直达入口不会被打断。
+
+顶部「新手指南」页可以重新播放引导，也能查看带实时状态的准备清单（识别方式是否就绪、是否完成首次识别和翻译）、操作步骤和快捷键，并直接跳到对应工作页或服务配置。
 
 ## 平台与安装
 
@@ -70,7 +78,7 @@ _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 �
 
 | 功能 | 平台与条件 |
 | --- | --- |
-| 本机文字、表格和公式识别 | Windows x64、macOS Apple Silicon，首次使用需下载相应引擎 |
+| 本机文字、表格和公式识别 | Windows x64、macOS Apple Silicon，首次使用需下载相应引擎（文字和表格可选微信 OCR 或 RapidOCR） |
 | 截图命令 | Windows、macOS |
 | 翻译、代码命名、历史 | Windows、macOS、Linux。在线翻译需要网络 |
 | AI 识别 | 需在 ZTools 配置支持图片输入的视觉模型 |
@@ -79,7 +87,8 @@ _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 �
 
 | 要用的服务 | 准备工作 |
 | --- | --- |
-| 本机文字与表格 | 下载微信 OCR 引擎，约 80 MB。无需安装微信 |
+| 本机文字与表格（微信 OCR） | 下载微信 OCR 引擎，约 80 MB。无需安装微信 |
+| 本机文字与表格（RapidOCR） | 下载 RapidOCR 引擎，约 32 MB，含 PP-OCRv6 模型与 ONNX Runtime |
 | 本机公式识别 | 单独下载 LaTeX 引擎和模型，约 180 MB |
 | 微软、谷歌翻译 | 无需填写密钥，需能访问对应服务 |
 | 百度、有道翻译 | 百度填写 AppID 和 AppKey，有道填写 AppKey 和 AppSecret |
@@ -102,7 +111,7 @@ _本机 OCR · AI 识别 · 表格校对 · LaTeX 公式 · 五种翻译服务 �
 
 ## 数据与隐私
 
-- **本机识别**　在引擎安装完成后，文字、表格和公式可离线识别。敏感图片建议使用本机识别，并留意本地历史记录。
+- **本机识别**　在引擎安装完成后，文字、表格和公式可离线识别（微信 OCR 或 RapidOCR）。敏感图片建议使用本机识别，并留意本地历史记录。
 - **在线翻译**　原文会发给所选服务。「识别并翻译」也会发送识别出的文字。只需翻译一部分时，可在段落里选中后点「翻译选中」。
 - **AI 识别**　图片会发给所选视觉模型。默认先上传到 `img.scdn.io`，持有链接的人可能查看图片。可在「服务管理 → 图片传输」关闭图床，改为直传模型。备用图床 Litterbox 默认关闭，开启后仅在主图床上传失败时尝试，图片保留 1 小时。
 - **历史与配置**　插件通过 `ztools.dbStorage` 保存设置、服务凭据和历史记录。识别历史可能包含原图。默认保留最近 100 条，最多 5000 条。「永久保留」只取消时间限制，超过条数上限仍会移除最早的记录。
@@ -116,7 +125,7 @@ const { text, blocks } = await ztools.ocr('/path/to/notice.png')
 const result = await ztools.translate(text, { from: 'auto', to: 'zh-CN' })
 ```
 
-[插件清单](public/plugin.json)和[注册实现](public/preload/services.js)中有 7 个提供商。OCR 包括 `ocr`、`ai-ocr`，翻译包括 `microsoft`、`google`、`baidu`、`youdao`、`ai-translation`。公式与表格是插件内的识别模式。微信 OCR 可返回带行坐标的 `blocks`，消费方应兼容仅返回 `text` 的服务。
+[插件清单](public/plugin.json)和[注册实现](public/preload/services.js)中有 8 个提供商。OCR 包括 `ocr`（微信 OCR）、`rapidocr`（RapidOCR）和 `ai-ocr`，翻译包括 `microsoft`、`google`、`baidu`、`youdao`、`ai-translation`。公式与表格是插件内的识别模式。微信 OCR 和 RapidOCR 都可返回带行坐标的 `blocks`，消费方应兼容仅返回 `text` 的服务。
 
 ## 开发
 
@@ -124,6 +133,7 @@ const result = await ztools.translate(text, { from: 'auto', to: 'zh-CN' })
 npm ci                          # 安装锁定版本的依赖
 npm run dev                     # 本地开发入口 http://localhost:5179
 node scripts/test-ocr-table.mjs  # 表格识别、编辑与复制回归测试
+node --test scripts/test-tour.mjs # 新手指南步骤与 data-tour 锚点校验
 npm run build                   # 类型检查并构建到 dist/
 ```
 
@@ -133,4 +143,4 @@ npm run build                   # 类型检查并构建到 dist/
 
 ## 致谢
 
-感谢 [ZTools](https://github.com/ZToolsCenter/ZTools) 提供插件与服务接口，[STranslate](https://github.com/ZGGSONG/STranslate) 提供翻译实现参考，以及 [RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR)、[LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) 和 [KaTeX](https://katex.org/) 提供公式识别与排版支持。
+感谢 [ZTools](https://github.com/ZToolsCenter/ZTools) 提供插件与服务接口，[STranslate](https://github.com/ZGGSONG/STranslate) 提供翻译实现参考，以及 [RapidOCR](https://github.com/RapidAI/RapidOCR)、[PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR)、[RapidLaTeXOCR](https://github.com/RapidAI/RapidLaTeXOCR)、[LaTeX-OCR](https://github.com/lukas-blecher/LaTeX-OCR) 和 [KaTeX](https://katex.org/) 提供文字识别、公式识别与排版支持。

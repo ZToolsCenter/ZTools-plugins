@@ -19,6 +19,8 @@
   --fp-enter: 160ms var(--fp-curve);
   --fp-depth: 0 1px 2px #1019230b;
   --fp-menu-shadow: 0 4px 16px rgb(15 23 36 / 8%), 0 1px 3px rgb(15 23 36 / 5%);
+  --fp-tour-backdrop: rgb(15 23 36 / 46%);
+  --fp-tour-shadow: 0 14px 36px rgb(15 23 36 / 16%), 0 2px 6px rgb(15 23 36 / 8%);
   --fp-ui: 'Maple Mono', 'Alibaba PuHuiTi 3.0', system-ui, 'Microsoft YaHei UI', sans-serif;
   --fp-mono: 'Maple Mono', 'Alibaba PuHuiTi 3.0', ui-monospace, Consolas, monospace;
 }
@@ -27,6 +29,8 @@ html.dark {
   --fp-base: #17191d; --fp-sheet: #212429; --fp-raised: #373c44;
   --fp-ink: #f0f3f7; --fp-sub: #c0c8d2; --fp-muted: #9da9b7;
   --fp-line: #363b43; --fp-error: #ffa2ac; --fp-ok: #73cba3; --fp-depth: none; --fp-menu-shadow: none;
+  --fp-tour-backdrop: rgb(0 0 0 / 62%);
+  --fp-tour-shadow: 0 14px 36px rgb(0 0 0 / 46%), 0 2px 6px rgb(0 0 0 / 30%);
 }
 @media (prefers-color-scheme: dark) {
   html:not(.light):not(.dark):not([data-material]) {
@@ -34,6 +38,8 @@ html.dark {
     --fp-base: #17191d; --fp-sheet: #212429; --fp-raised: #373c44;
     --fp-ink: #f0f3f7; --fp-sub: #c0c8d2; --fp-muted: #9da9b7;
     --fp-line: #363b43; --fp-error: #ffa2ac; --fp-ok: #73cba3; --fp-depth: none; --fp-menu-shadow: none;
+    --fp-tour-backdrop: rgb(0 0 0 / 62%);
+    --fp-tour-shadow: 0 14px 36px rgb(0 0 0 / 46%), 0 2px 6px rgb(0 0 0 / 30%);
   }
 }
 body {
@@ -106,8 +112,11 @@ body :focus-visible { outline: 2px solid var(--fp-focus); outline-offset: -2px; 
 .fp-switch input:focus-visible { outline-offset: 2px; }
 .fp-meta, .fp-message { color: var(--fp-muted); font-variant-numeric: tabular-nums; }
 .fp-meta { font-size: 12px; line-height: 18px; }
-.fp-editor { flex: 1; width: 100%; min-height: 0; padding: 12px 16px; resize: none; border: 0; background: transparent; color: var(--fp-ink); font-family: inherit; font-size: 16px; line-height: 1.65; user-select: text; }
+.fp-editor { flex: 1; width: 100%; min-height: 0; padding: 12px 16px; resize: none; border: 0; background: transparent; color: var(--fp-ink); font-family: inherit; font-size: var(--fp-editor-size, 16px); line-height: 1.65; user-select: text; }
 .fp-editor::placeholder, .fp-field::placeholder { color: var(--fp-muted); opacity: 1; }
+/* 结果区编辑框聚焦时由整张卡片描边，避免 outline 被滚动容器和圆角裁切。 */
+.fp-result:has(.result-body :is(textarea, .fp-editor):focus) { border-color: var(--fp-focus); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fp-accent) 24%, transparent); }
+.fp-result .result-body :is(textarea, .fp-editor):focus { outline: none; }
 .fp-message { margin: auto; padding: 16px; text-align: center; overflow-wrap: anywhere; }
 .fp-error { color: var(--fp-error); user-select: text; }
 .fp-error br + .fp-btn { margin-top: 12px; }

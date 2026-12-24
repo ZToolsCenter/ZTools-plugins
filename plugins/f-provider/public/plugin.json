@@ -2,9 +2,9 @@
   "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
   "name": "f-provider",
   "title": "ZTools 提供商",
-  "description": "OCR + 翻译提供商集合（百度/谷歌/有道/微软翻译、微信 OCR）",
+  "description": "OCR + 翻译提供商集合（百度/谷歌/有道/微软翻译、微信 OCR、RapidOCR）",
   "author": "kaineooo",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "main": "index.html",
   "preload": "preload/services.js",
   "logo": "logo.png",
@@ -16,6 +16,11 @@
       "type": "ocr",
       "label": "微信 OCR",
       "description": "调用本机微信内置 OCR 引擎，离线识别图片文字"
+    },
+    "rapidocr": {
+      "type": "ocr",
+      "label": "RapidOCR",
+      "description": "基于 RapidOCR（PP-OCRv6）与 ONNX Runtime 的离线文字识别引擎"
     },
     "baidu": {
       "type": "translation",
@@ -173,6 +178,22 @@
       "ortSha256": "",
       "modelsSha256": "",
       "version": "1.2.0"
+    }
+  },
+  "nativeRapidOcr": {
+    "win": {
+      "ortUrl": "https://github.com/kaineooo/f-provider/releases/download/v1.4.0/rapidocr-ort-win.zip",
+      "modelsUrl": "https://github.com/kaineooo/f-provider/releases/download/v1.4.0/rapidocr-models.zip",
+      "ortSha256": "",
+      "modelsSha256": "",
+      "version": "1.4.0"
+    },
+    "mac": {
+      "ortUrl": "https://github.com/kaineooo/f-provider/releases/download/v1.4.0/rapidocr-ort-mac.zip",
+      "modelsUrl": "https://github.com/kaineooo/f-provider/releases/download/v1.4.0/rapidocr-models.zip",
+      "ortSha256": "",
+      "modelsSha256": "",
+      "version": "1.4.0"
     }
   }
 }

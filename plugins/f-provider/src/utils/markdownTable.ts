@@ -156,8 +156,14 @@ export type TableEdit =
   | { type: 'cell'; row: number; col: number; value: string }
   | { type: 'row'; row: number }
   | { type: 'column'; col: number }
+  | { type: 'insert-row'; row: number; side: 'above' | 'below' }
+  | { type: 'insert-column'; col: number; side: 'left' | 'right' }
 
-/** 按预览坐标修改指定表格（表头为第 0 行）。删表头后首行接替，越界或删掉最后一行/列时不改源码。 */
+/**
+ * 按预览坐标修改指定表格（表头为第 0 行）。
+ * 删表头后首行接替；在表头上侧插入时新行成为表头。
+ * 越界、删掉最后一行/列时不改源码；插入的新行/列为空，新列沿用默认左对齐。
+ */
 export function editMarkdownTable(md: string, index: number, edit: TableEdit): string {
   const table = parseMarkdownTables(md)[index]
   if (!table) return md
@@ -171,10 +177,16 @@ export function editMarkdownTable(md: string, index: number, edit: TableEdit): s
   } else if (edit.type === 'row') {
     if (grid.length === 1) return md
     grid.splice(edit.row, 1)
-  } else {
+  } else if (edit.type === 'column') {
     if (headers.length === 1) return md
     for (const row of grid) row.splice(edit.col, 1)
     separators.splice(edit.col, 1)
+  } else if (edit.type === 'insert-row') {
+    grid.splice(edit.side === 'above' ? edit.row : edit.row + 1, 0, Array<string>(headers.length).fill(''))
+  } else {
+    const at = edit.side === 'left' ? edit.col : edit.col + 1
+    for (const row of grid) row.splice(at, 0, '')
+    separators.splice(at, 0, '---')
   }
   const lines = md.split('\n')
   const cr = lines[start].endsWith('\r') ? '\r' : ''

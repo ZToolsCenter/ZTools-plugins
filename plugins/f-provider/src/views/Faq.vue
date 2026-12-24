@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import UiIcon from '../components/UiIcon.vue'
 
-const emit = defineEmits<{ settings: []; preferences: [] }>()
+const emit = defineEmits<{ settings: []; preferences: []; guide: [] }>()
 const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 </script>
 
@@ -24,7 +24,7 @@ const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
       <details>
         <summary>文字能识别，为什么公式还提示要下载引擎？<UiIcon name="down" /></summary>
         <div class="answer">
-          <p>本机识别有两套引擎。文字和表格共用微信 OCR，公式需要单独下载 LaTeX 引擎。在「服务管理」中找到「公式识别」，点「下载」。显示「已安装」后，回到「识别」页选择「公式」。</p>
+          <p>本机识别有多套引擎。文字和表格可选微信 OCR 或 RapidOCR，公式需要单独下载 LaTeX 引擎。在「服务管理」中下载所需引擎，显示「已安装」后，回到「识别」页在「识别方式」中选择对应引擎。</p>
           <button class="fp-btn" @click="emit('settings')">打开服务管理</button>
         </div>
       </details>
@@ -47,7 +47,7 @@ const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
       <details>
         <summary>表格多出一行或一列，怎么修改？<UiIcon name="down" /></summary>
         <div class="answer">
-          <p>在「识别」页的表格「预览」中，点一下多余行或列里的单元格，再点「删除行」或「删除列」。表格至少保留一行一列。历史记录里的表格只能查看。</p>
+          <p>在「识别」页的表格「预览」中，右键点击单元格，选择「上侧/下侧增加一行」「左侧/右侧增加一列」或「删除当前行」「删除当前列」。表格至少保留一行一列，历史记录里的表格只能查看。</p>
           <p>要改错字，直接在单元格里输入，按 <kbd>Enter</kbd> 确认或按 <kbd>Esc</kbd> 取消。</p>
         </div>
       </details>
@@ -76,6 +76,11 @@ const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
         </div>
       </details>
     </section>
+
+    <footer class="faq-foot">
+      <span class="fp-meta">第一次使用，或想快速看一遍主要功能？</span>
+      <button class="fp-btn" @click="emit('guide')"><UiIcon name="guide" />打开新手指南</button>
+    </footer>
   </div>
 </template>
 
@@ -93,7 +98,8 @@ summary {
 summary:hover { background: var(--fp-hover); }
 summary:active { background: var(--fp-down); }
 summary svg { color: var(--fp-muted); transition: transform var(--fp-ease); }
-details[open] summary { color: var(--fp-mark); font-weight: 500; }
+details[open] summary { color: var(--fp-mark); font-weight: 500; background: var(--fp-hover); }
+details[open] summary:active { background: var(--fp-down); }
 details[open] summary svg { transform: rotate(180deg); color: inherit; }
 details[open] .answer { animation: fp-reveal var(--fp-enter); }
 .answer { padding: 0 16px 12px; color: var(--fp-sub); line-height: 22px; user-select: text; }
@@ -101,4 +107,6 @@ p, ol { margin: 0; }
 ol { padding-inline-start: 20px; }
 .answer > * + * { margin-top: 8px; }
 .answer button { margin-inline-start: -8px; padding-inline: 8px; color: var(--fp-mark); user-select: none; }
+.faq-foot { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 12px; }
+.faq-foot .fp-btn { padding-inline: 8px; color: var(--fp-mark); }
 </style>
