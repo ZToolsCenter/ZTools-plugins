@@ -681,6 +681,11 @@ function buildPlan(kind) {
     itemsForRoot(rootKey, items).map((id) => ({
       id,
       label: ITEMS[id].label,
+      /**
+       * 必须保留 %1：本机 Explorer 在命令不含 %1 时不会追加选中文件（实测日志 START argc=1、只有 MODE），
+       * 导致右键拿不到文件、无法推送到程序。多选由 Explorer「每个选中项各调用一次」实现，
+       * 每次以 %1 传入一个路径，配合消费端「取走队列内全部项」合并成批处理。
+       */
       command: `${launchBase} "${id}" "%1"`
     }))
   const fileItems = mapItems(MENU_KEY)
