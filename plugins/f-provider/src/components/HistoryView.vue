@@ -119,7 +119,7 @@ onDeactivated(discardUndo)
 
 <template>
   <div class="fp-work fp-sheet">
-    <div class="fp-bar">
+    <div class="fp-bar" data-tour="history-toolbar">
       <label class="search">
         <UiIcon name="search" />
         <input v-model="keyword" class="fp-field" type="search" aria-label="搜索历史" placeholder="搜索识别内容、原文或译文" @keydown.down.prevent="move(0)">

@@ -5,6 +5,8 @@
 #                       package @ztools-center/wechat-ocr-native)
 #   - latex-ort-{win,mac}.zip : per-platform onnxruntime-node (dedup; models shared)
 #   - latex-models.zip         : shared pix2tex ONNX models + tokenizer (Win job only)
+#   - rapidocr-ort-{win,mac}.zip : per-platform onnxruntime-node (trimmed to current platform)
+#   - rapidocr-models.zip        : shared PP-OCRv6 det/rec + cls models + dict (Win job only)
 #
 # The LaTeX assets are deduplicated: models are platform-agnostic so they ship
 # once, while onnxruntime-node's native binaries differ per platform. The plugin
@@ -77,6 +79,15 @@ jobs:
         run: npm run copy:latex
         shell: bash
 
+      # RapidOCR 引擎：拉取 PP-OCRv6 模型 + 复制 onnxruntime-node，打 rapidocr-ort-win.zip
+      - name: Fetch RapidOCR models
+        run: npm run fetch:rapidocr
+        shell: bash
+
+      - name: Copy RapidOCR assets into dist/ and bundle rapidocr-ort-win.zip + rapidocr-models.zip
+        run: npm run copy:rapidocr
+        shell: bash
+
       - name: Upload native-win.zip to a GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -86,6 +97,8 @@ jobs:
             dist/native-win.zip
             dist/latex-ort-win.zip
             dist/latex-models.zip
+            dist/rapidocr-ort-win.zip
+            dist/rapidocr-models.zip
 
   release-mac:
     runs-on: macos-latest
@@ -122,6 +135,15 @@ jobs:
         run: npm run copy:latex
         shell: bash
 
+      # RapidOCR 引擎：拉取 PP-OCRv6 模型 + 复制 onnxruntime-node，打 rapidocr-ort-mac.zip
+      - name: Fetch RapidOCR models
+        run: npm run fetch:rapidocr
+        shell: bash
+
+      - name: Copy RapidOCR assets into dist/ and bundle rapidocr-ort-mac.zip
+        run: npm run copy:rapidocr
+        shell: bash
+
       - name: Upload native-mac.zip to a GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -130,3 +152,4 @@ jobs:
           files: |
             dist/native-mac.zip
             dist/latex-ort-mac.zip
+            dist/rapidocr-ort-mac.zip

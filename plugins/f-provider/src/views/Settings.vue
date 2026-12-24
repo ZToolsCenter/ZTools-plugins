@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 import UiSelect from '../components/UiSelect.vue'
 import HeightSlider from '../components/HeightSlider.vue'
+import FontSizeSlider from '../components/FontSizeSlider.vue'
 import { useConfirmDialog, useToast } from 'ztools-ui'
 import { clampHistoryMaxItems, HISTORY_RETENTION_OPTIONS, usePluginSettings } from '../composables/usePluginSettings'
 import { useHistory } from '../composables/useHistory'
@@ -42,7 +43,7 @@ async function onClearHistory(): Promise<void> {
   success('已清空历史记录')
 }
 
-/** 高度滑杆随共享设置复位，条数输入框需单独回填。 */
+/** 滑杆随共享设置复位，条数输入框需单独回填。 */
 function onReset(): void {
   resetSettings()
   maxItemsText.value = settings.historyMaxItems
@@ -55,6 +56,7 @@ function onReset(): void {
     <h2 class="fp-heading">工作区</h2>
     <section class="fp-sheet">
       <label class="fp-option row">插件高度<HeightSlider /></label>
+      <label class="fp-option row">框内字体大小<FontSizeSlider /></label>
       <label class="fp-option row fp-switch">
         打开时回到上次的识别或翻译页
         <input v-model="settings.rememberWorkPage" type="checkbox" role="switch" @change="saveSettings()">

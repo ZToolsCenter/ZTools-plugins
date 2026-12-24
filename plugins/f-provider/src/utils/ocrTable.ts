@@ -65,6 +65,26 @@ const CROSS_TOL_RATIO = 0.25
 /** 表格至少包含表头和一行数据。 */
 const MIN_TABLE_ROWS = 2
 
+/** 正常行间隔估计：取区块内相邻视觉带垂直空隙的该分位数（避开被续行拉低的中位数）。 */
+const ROW_GAP_QUANTILE = 0.75
+
+/** 续行并入上限：与上一视觉带的垂直空隙 ≤ 正常行间隔的该比例，视为单元格内换行。 */
+const WRAP_GAP_RATIO = 0.65
+
+/** 表头边界续行上限：表头行高 / 内边距可能与数据行不同，表头到第一行数据的空隙
+ * 会小于正常数据行间隔（例如紧凑表头 + 高数据行），不能直接按普通续行判据合并。 */
+const HEADER_WRAP_GAP_RATIO = 0.5
+
+/** 表头满行保护：下一行带在表头所有有内容的列上都有文字时，通常是第一行数据，
+ * 即使空隙偏小也不并入表头；仅当空隙紧贴单元格内行距时仍视为多行表头的续行。 */
+const HEADER_FULL_ROW_WRAP_RATIO = 0.35
+
+/** URL 起始特征：单元格内 URL 折行后直接拼接，不补空格。 */
+const URL_START = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.)/i
+
+/** 接续标点：折行后出现在行首时不前置空格（如域名后缀 .com、路径 /xxx）。 */
+const LEADING_JOIN_PUNCT = /^[.,;:%)\]}!?/]/
+
 // ── 结构定义 ─────────────────────────────────────────────────────────────
 
 /** 恢复出的一张表格：首个有效行带作表头，其余为数据行。 */
@@ -320,14 +340,104 @@ function isAlignedPartialRow(edge: Band, neighbor: Band, gap: Corridor): boolean
 }
 
 /**
+ * 单元格内跨视觉带拼接文本：URL 折行直接相连（保留原连字符），行首是接续标点时不补空格，
+ * 其余沿用行内规则（中文之间直接相接，英文词之间补空格）。
+ */
+function joinCellWrap(a: string, b: string): string {
+  if (!a) return b
+  if (!b) return a
+  if (URL_START.test(a) && !URL_START.test(b)) return a + b
+  if (LEADING_JOIN_PUNCT.test(b)) return a + b
+  return joinInline(a, b)
+}
+
+/** 一条逻辑行（由一条或多条视觉行带纵向合并而成）。 */
+interface LogicalRow {
+  cells: string[]
+  lines: OcrLine[]
+  firstBand: number
+  lastBand: number
+  top: number
+  bottom: number
+  left: number
+  right: number
+}
+
+/**
+ * 把单元格内换行产生的续行视觉带并入所属逻辑行。
+ *
+ * 续行紧贴上一视觉行（单元格内行距紧凑），而两条逻辑行之间隔着行内边距，
+ * 垂直空隙明显更大。以相邻视觉带空隙的 75 分位数作为正常行间隔基准，
+ * incoming 空隙不超过其 WRAP_GAP_RATIO 倍时并入上一条逻辑行；行距均匀的表格
+ * 所有空隙都接近基准值，不会触发合并，普通缺值行因此保持独立。
+ *
+ * 表头是特殊边界：表头行高或内边距与数据行不同（常见于紧凑表头 / 高数据行），
+ * 表头到第一行数据的空隙会小于正常数据行间隔，按普通续行判据会被误并入表头。
+ * 因此表头边界使用更紧的空隙上限，并对「下一行带在表头所有有内容的列上都有文字」
+ * 的满行形态（典型的第一行数据）直接按新逻辑行处理，避免表头吞掉第一行数据；
+ * 仅当空隙紧贴单元格内行距时才保留多行表头续行合并。
+ */
+function mergeLogicalRows(grid: string[][], runBands: Band[], colCount: number): LogicalRow[] {
+  const gaps: number[] = []
+  for (let i = 1; i < runBands.length; i++) gaps.push(runBands[i].top - runBands[i - 1].bottom)
+  gaps.sort((a, b) => a - b)
+  const refGap = gaps.length ? gaps[Math.floor((gaps.length - 1) * ROW_GAP_QUANTILE)] : 0
+
+  const rows: LogicalRow[] = []
+  runBands.forEach((band, bi) => {
+    const left = Math.min(...band.lines.map(l => l.left))
+    const right = Math.max(...band.lines.map(l => l.right))
+    const prev = rows[rows.length - 1]
+    const gap = bi > 0 ? band.top - runBands[bi - 1].bottom : Infinity
+    // 当前正在判断的是表头行与下一行带的边界（rows 只有表头一条）
+    const isHeaderBoundary = rows.length === 1
+    let merge = false
+    if (prev && refGap > 0 && gap <= refGap * (isHeaderBoundary ? HEADER_WRAP_GAP_RATIO : WRAP_GAP_RATIO)) {
+      if (!isHeaderBoundary) {
+        merge = true
+      } else {
+        const headerCols = prev.cells
+          .map((cell, ci) => (hasCellContent(cell) ? ci : -1))
+          .filter((ci) => ci >= 0)
+        // 下一行带覆盖表头全部有内容的列 → 典型第一行数据；仅紧贴行距时才视为表头续行
+        const fullRow = headerCols.length >= 2 && headerCols.every((ci) => hasCellContent(grid[bi][ci]))
+        merge = !fullRow || gap <= refGap * HEADER_FULL_ROW_WRAP_RATIO
+      }
+    }
+    if (prev && merge) {
+      for (let c = 0; c < colCount; c++) prev.cells[c] = joinCellWrap(prev.cells[c], grid[bi][c])
+      prev.lines.push(...band.lines)
+      prev.lastBand = bi
+      prev.top = Math.min(prev.top, band.top)
+      prev.bottom = Math.max(prev.bottom, band.bottom)
+      prev.left = Math.min(prev.left, left)
+      prev.right = Math.max(prev.right, right)
+    } else {
+      rows.push({
+        cells: [...grid[bi]],
+        lines: [...band.lines],
+        firstBand: bi,
+        lastBand: bi,
+        top: band.top,
+        bottom: band.bottom,
+        left,
+        right,
+      })
+    }
+  })
+  return rows
+}
+
+/**
  * 在候选区块内恢复表格结构：每个行带的行按「列分隔走廊」落入列
- * （以行中点落在走廊哪一侧计列号），同行同列的多行合并为一个单元格。
- * 修剪两端的标题和注记后，按表头及全部数据行共同确定有效列，少于两列时回退文本。
+ * （以行中点落在走廊哪一侧计列号），同行同列的多行合并为一个单元格；
+ * 再把单元格内换行的续行带纵向并回逻辑行。修剪两端的标题和注记后，
+ * 按表头及全部数据行共同确定有效列，少于两列时回退文本。
  *
  * @param runBands   候选区块内的行带（连续、均不跨越走廊，按 top 升序）。
  * @param corridors  区块内由共同间隙或分箱投票得到的列分隔，按横坐标升序排列。
- * @returns 表格及其行带范围，标题和注记留给文本区域。有效行列不足，或两列表格
- *          缺少至少两行成对内容时返回 null。
+ * @returns 表格及其行带范围（下标对应 runBands），标题和注记留给文本区域。
+ *          有效行列不足，或两列表格缺少至少两行成对内容时返回 null。
  */
 function buildTable(
   runBands: Band[],
@@ -336,7 +446,7 @@ function buildTable(
   const colCount = corridors.length + 1
   if (colCount < 2 || runBands.length < MIN_TABLE_ROWS) return null
 
-  // 落格：行带 × 列区间 → 单元格文本（同行同列多行拼接）
+  // 落格：行带 × 列区间 → 单元格文本（同一视觉行带同列多行拼接）
   const grid = runBands.map(() => Array<string>(colCount).fill(''))
   runBands.forEach((band, ri) => {
     const cellLines: string[][] = Array.from({ length: colCount }, () => [])
@@ -351,34 +461,39 @@ function buildTable(
     })
   })
 
-  const nonEmpty = grid.map(row => row.filter(hasCellContent).length)
+  const logical = mergeLogicalRows(grid, runBands, colCount)
+  const nonEmpty = logical.map(row => row.cells.filter(hasCellContent).length)
   /** 单格边缘行可能是标题或注记，两列中与相邻行对齐的缺值行应保留。 */
   const shouldTrim = (edge: number, neighbor: number) =>
     nonEmpty[edge] <= 1 && nonEmpty[neighbor] >= 2 &&
-    !(colCount === 2 && isAlignedPartialRow(runBands[edge], runBands[neighbor], corridors[0]))
+    !(colCount === 2 && isAlignedPartialRow(
+      { lines: logical[edge].lines, top: logical[edge].top, bottom: logical[edge].bottom },
+      { lines: logical[neighbor].lines, top: logical[neighbor].top, bottom: logical[neighbor].bottom },
+      corridors[0]
+    ))
   let from = 0
-  let to = grid.length - 1
+  let to = logical.length - 1
   if (to - from + 1 > MIN_TABLE_ROWS && shouldTrim(from, from + 1)) from++
   if (to - from + 1 > MIN_TABLE_ROWS && shouldTrim(to, to - 1)) to--
 
   // 标题和注记可能是某列唯一的内容，必须在修剪后再按整列检查。
-  const body = grid.slice(from, to + 1)
+  const used = logical.slice(from, to + 1)
+  const body = used.map(row => row.cells)
   const columns = occupiedColumns(body)
   if (columns.length < 2) return null
   // 至少两行左右都有内容才确认两列，避免将偶然断开的单行当成分列表格。
   if (columns.length === 2 && body.filter(row => columns.every(i => hasCellContent(row[i]))).length < MIN_TABLE_ROWS) return null
   const [headers, ...rows] = columns.length === colCount ? body : body.map(row => columns.map(i => row[i]))
-  const used = runBands.slice(from, to + 1)
   const bounds = {
-    left: Math.min(...used.map((b) => Math.min(...b.lines.map((l) => l.left)))),
-    top: Math.min(...used.map((b) => b.top)),
-    right: Math.max(...used.map((b) => Math.max(...b.lines.map((l) => l.right)))),
-    bottom: Math.max(...used.map((b) => b.bottom)),
+    left: Math.min(...used.map((r) => r.left)),
+    top: Math.min(...used.map((r) => r.top)),
+    right: Math.max(...used.map((r) => r.right)),
+    bottom: Math.max(...used.map((r) => r.bottom)),
   }
   return {
     table: { headers, rows, colCount: columns.length, bounds },
-    from,
-    to,
+    from: used[0].firstBand,
+    to: used[used.length - 1].lastBand,
   }
 }
 

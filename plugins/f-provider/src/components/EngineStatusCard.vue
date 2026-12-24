@@ -1,28 +1,29 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ZPopover } from 'ztools-ui'
 import UiIcon from './UiIcon.vue'
 import { useNativeEngine } from '../composables/useNativeEngine'
 import { useLatexEngine } from '../composables/useLatexEngine'
+import { useRapidOcrEngine } from '../composables/useRapidOcrEngine'
 
 /**
  * 引擎状态卡片:把 checking/missing/downloading/extracting/error/ready
- * 六个态集中渲染,给「引擎管理」与「识别测试」共用。
+ * 六个态集中渲染,给「引擎管理」与「识别页」共用。
  *
- * 通过 engineKind 切换「微信 OCR 引擎」与「LaTeX 公式引擎」两套独立的服务调用,
- * 两引擎落盘与状态完全隔离,互不干扰。
+ * 通过 engineKind 切换「微信 OCR」「LaTeX 公式」「RapidOCR」三套独立的服务调用,
+ * 三引擎落盘与状态完全隔离,互不干扰。
  *
- * useNativeEngine/useLatexEngine 已是模块级单例:卡片与父组件(及所有调用方)
- * 共享同一份进度 ref 与进行中下载 Promise。切换 tab 卸载组件不会丢失下载进度,
- * 重新挂载仍读到同一份状态;下载进行中时 check 会被跳过,不会被文件存在性检查覆盖。
- * 下载/删除等动作通过事件上抛,由父组件决定是否联动刷新其它状态。
+ * useNativeEngine/useLatexEngine/useRapidOcrEngine 已是模块级单例:卡片与父组件
+ * (及所有调用方)共享同一份进度 ref 与进行中下载 Promise。切换 tab 卸载组件不会
+ * 丢失下载进度,重新挂载仍读到同一份状态;下载进行中时 check 会被跳过,不会被
+ * 文件存在性检查覆盖。下载/删除等动作通过事件上抛,由父组件决定是否联动刷新。
  */
 const props = withDefaults(
   defineProps<{
     /** 是否允许在就绪态展示「重新下载 / 删除」操作 */
     showActions?: boolean
-    /** 引擎类型：wechat 微信 OCR 引擎 / latex LaTeX 公式引擎 */
-    engineKind?: 'wechat' | 'latex'
+    /** 引擎类型：wechat 微信 OCR / latex LaTeX 公式 / rapid RapidOCR */
+    engineKind?: 'wechat' | 'latex' | 'rapid'
   }>(),
   { showActions: true, engineKind: 'wechat' }
 )
@@ -32,75 +33,88 @@ const emit = defineEmits<{
   (e: 'removed'): void
 }>()
 
-// 微信 OCR 引擎
-const {
-  nativeState,
-  downloadPercent,
-  downloadLoaded,
-  downloadTotal,
-  nativeError,
-  nativeVersion,
-  nativeMissing,
-  nativeReady,
-  isBusy,
-  checkNative,
-  downloadNative,
-  cancelNative,
-  removeNative,
-  formatBytes
-} = useNativeEngine()
-
-// LaTeX 公式引擎
-const {
-  latexState,
-  downloadPercent: latexDownloadPercent,
-  downloadLoaded: latexDownloadLoaded,
-  downloadTotal: latexDownloadTotal,
-  latexError,
-  latexVersion,
-  latexMissing,
-  latexReady,
-  isBusy: latexIsBusy,
-  checkLatex,
-  downloadLatex,
-  cancelLatex,
-  removeLatex,
-  formatBytes: latexFormatBytes
-} = useLatexEngine()
+const wechat = useNativeEngine()
+const latex = useLatexEngine()
+const rapid = useRapidOcrEngine()
 
 // 按引擎类型统一的状态视图（模板只感知 state/version/... 等统一字段）
-const state = computed(() => (props.engineKind === 'latex' ? latexState.value : nativeState.value))
-const version = computed(() => (props.engineKind === 'latex' ? latexVersion.value : nativeVersion.value))
-const missing = computed(() => (props.engineKind === 'latex' ? latexMissing.value : nativeMissing.value))
-const error = computed(() => (props.engineKind === 'latex' ? latexError.value : nativeError.value))
-const ready = computed(() => (props.engineKind === 'latex' ? latexReady.value : nativeReady.value))
-const busy = computed(() => (props.engineKind === 'latex' ? latexIsBusy.value : isBusy.value))
-const percent = computed(() =>
-  props.engineKind === 'latex' ? latexDownloadPercent.value : downloadPercent.value
-)
-const loaded = computed(() =>
-  props.engineKind === 'latex' ? latexDownloadLoaded.value : downloadLoaded.value
-)
-const total = computed(() =>
-  props.engineKind === 'latex' ? latexDownloadTotal.value : downloadTotal.value
-)
-const bytes = computed(() =>
-  props.engineKind === 'latex' ? latexFormatBytes : formatBytes
-)
+const source = computed(() => {
+  if (props.engineKind === 'latex') {
+    return {
+      state: latex.latexState.value,
+      version: latex.latexVersion.value,
+      missing: latex.latexMissing.value,
+      error: latex.latexError.value,
+      ready: latex.latexReady.value,
+      busy: latex.isBusy.value,
+      percent: latex.downloadPercent.value,
+      loaded: latex.downloadLoaded.value,
+      total: latex.downloadTotal.value,
+      check: latex.checkLatex,
+      download: latex.downloadLatex,
+      cancel: latex.cancelLatex,
+      remove: latex.removeLatex
+    }
+  }
+  if (props.engineKind === 'rapid') {
+    return {
+      state: rapid.rapidState.value,
+      version: rapid.rapidVersion.value,
+      missing: rapid.rapidMissing.value,
+      error: rapid.rapidError.value,
+      ready: rapid.rapidReady.value,
+      busy: rapid.isBusy.value,
+      percent: rapid.downloadPercent.value,
+      loaded: rapid.downloadLoaded.value,
+      total: rapid.downloadTotal.value,
+      check: rapid.checkRapid,
+      download: rapid.downloadRapid,
+      cancel: rapid.cancelRapid,
+      remove: rapid.removeRapid
+    }
+  }
+  return {
+    state: wechat.nativeState.value,
+    version: wechat.nativeVersion.value,
+    missing: wechat.nativeMissing.value,
+    error: wechat.nativeError.value,
+    ready: wechat.nativeReady.value,
+    busy: wechat.isBusy.value,
+    percent: wechat.downloadPercent.value,
+    loaded: wechat.downloadLoaded.value,
+    total: wechat.downloadTotal.value,
+    check: wechat.checkNative,
+    download: wechat.downloadNative,
+    cancel: wechat.cancelNative,
+    remove: wechat.removeNative
+  }
+})
+
+const state = computed(() => source.value.state)
+const version = computed(() => source.value.version)
+const missing = computed(() => source.value.missing)
+const error = computed(() => source.value.error)
+const busy = computed(() => source.value.busy)
+const percent = computed(() => source.value.percent)
+const loaded = computed(() => source.value.loaded)
+const total = computed(() => source.value.total)
+const bytes = computed(() => wechat.formatBytes)
 
 // 引擎显示文案
-const engineLabel = computed(() => (props.engineKind === 'latex' ? '公式识别' : 'OCR'))
+const engineLabel = computed(() =>
+  props.engineKind === 'latex' ? '公式识别' : props.engineKind === 'rapid' ? 'RapidOCR' : 'OCR'
+)
 const engineDesc = computed(() =>
   props.engineKind === 'latex'
     ? '需要下载公式识别引擎（约 180MB，含 ONNX 神经网络模型）才能识别数学公式。'
-    : '需要下载微信 OCR 引擎（约 80MB，含微信内置 OCR 模型）才能进行识别。'
+    : props.engineKind === 'rapid'
+      ? '需要下载 RapidOCR 引擎（约 32MB，含 PP-OCRv6 模型与 ONNX Runtime）才能进行识别。'
+      : '需要下载微信 OCR 引擎（约 80MB，含微信内置 OCR 模型）才能进行识别。'
 )
 
-if (props.engineKind === 'latex') {
-  checkLatex()
-} else {
-  checkNative()
-}
+source.value.check()
+// 切换引擎类型时刷新对应状态（下载/解压中会被 check 自身跳过）
+watch(() => props.engineKind, () => source.value.check())
 
 // 加速镜像列表（从 preload 读取，用于「下载」按钮 hover 下拉展示加速点）。
 const proxyHosts = ref<string[]>([])
@@ -109,34 +123,18 @@ try {
 } catch (_) {}
 
 async function handleDownload(hostIndex?: number) {
-  const ok =
-    props.engineKind === 'latex'
-      ? await downloadLatex(hostIndex)
-      : await downloadNative(hostIndex)
+  const ok = await source.value.download(hostIndex)
   if (ok) emit('downloaded')
 }
 
 function handleCancel() {
-  if (props.engineKind === 'latex') cancelLatex()
-  else cancelNative()
+  source.value.cancel()
 }
 
 function handleRemove() {
-  if (props.engineKind === 'latex') removeLatex()
-  else removeNative()
+  source.value.remove()
   emit('removed')
 }
-
-defineExpose({
-  nativeReady,
-  latexReady,
-  isBusy,
-  latexIsBusy,
-  downloadNative,
-  downloadLatex,
-  checkNative,
-  checkLatex
-})
 </script>
 
 <template>

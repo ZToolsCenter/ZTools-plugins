@@ -1,7 +1,7 @@
 {
   "name": "wechat-ocr-provider",
-  "version": "1.3.0",
-  "description": "基于微信内置 OCR 引擎的离线图片文字识别 ZTools Provider",
+  "version": "1.4.0",
+  "description": "OCR、翻译与代码命名 ZTools Provider（微信 OCR / RapidOCR）",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,8 @@
     "copy:native": "node scripts/copy-native.mjs",
     "fetch:latex": "node native/scripts/fetch-latex-models.cjs",
     "copy:latex": "node scripts/copy-latex.mjs",
+    "fetch:rapidocr": "node native/scripts/fetch-rapidocr-models.cjs",
+    "copy:rapidocr": "node scripts/copy-rapidocr.mjs",
     "build": "vue-tsc && vite build"
   },
   "dependencies": {

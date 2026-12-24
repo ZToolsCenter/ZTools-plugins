@@ -642,6 +642,324 @@ window.services = {
     return false
   },
 
+  // ─── RapidOCR 文字识别（基于 onnxruntime-node + PP-OCRv6 ONNX 模型）─────
+  // 与微信 OCR、LaTeX 引擎完全独立：独立的配置块（plugin.json nativeRapidOcr）、
+  // 独立的落地目录（<userData>/f-provider/rapidocr/）、独立的状态/下载/释放。
+  //
+  // 引擎产物结构：
+  //   rapidocr/
+  //     onnxruntime-node/   （来自 GitHub Release 的 rapidocr-ort-{win,mac}.zip）
+  //     models/{det,rec,cls}.onnx + dict.txt（来自 rapidocr-models.zip）
+  //
+  // 推理在 preload（Node 侧）完成：lazy require rapidOcr.js，
+  // 其内部用 require(path.join(rapidDir,'onnxruntime-node')) 加载 ORT。
+  _rapidEngine: null, // createRapidOcr 返回的推理器实例
+  _rapidDir() {
+    return path.join(this._nativeDataRoot(), 'rapidocr')
+  },
+  // 读 plugin.json 的 nativeRapidOcr 配置块（结构与 nativeLatex 一致）。
+  _rapidConfig() {
+    if (this._rapidConfigCache) return this._rapidConfigCache
+    try {
+      const raw = fs.readFileSync(path.join(this._pluginRoot(), 'plugin.json'), 'utf8')
+      const cfg = JSON.parse(raw)
+      const native = (cfg && cfg.nativeRapidOcr) || {}
+      const key = process.platform === 'darwin' ? 'mac' : 'win'
+      this._rapidConfigCache = native[key] || (native.mac || native.win ? {} : native)
+    } catch (_) {
+      this._rapidConfigCache = {}
+    }
+    return this._rapidConfigCache
+  },
+  _rapidConfigCache: null,
+
+  // 清理上次运行遗留的 rapidocr-trash-*（Windows 下已加载的 ORT DLL 无法当场删除，
+  // 删除/覆盖安装时先改名移出正式目录，进程退出后由下次调用清理）。
+  _cleanupRapidTrash() {
+    try {
+      const root = this._nativeDataRoot()
+      if (!fs.existsSync(root)) return
+      for (const name of fs.readdirSync(root)) {
+        if (name.startsWith('rapidocr-trash-')) {
+          try { fs.rmSync(path.join(root, name), { recursive: true, force: true }) } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  },
+
+  // 检查 RapidOCR 引擎是否就绪。真值来源 = 关键文件存在与否（与 latexStatus 对齐）。
+  rapidStatus() {
+    this._cleanupRapidTrash()
+    const dir = this._rapidDir()
+    const missing = []
+    const ortEntry = path.join(dir, 'onnxruntime-node', 'package.json')
+    if (!fs.existsSync(ortEntry)) missing.push('onnxruntime-node/')
+    const models = path.join(dir, 'models')
+    for (const f of ['det.onnx', 'rec.onnx', 'cls.onnx', 'dict.txt']) {
+      if (!fs.existsSync(path.join(models, f))) missing.push('models/' + f)
+    }
+    return {
+      ready: missing.length === 0,
+      missing,
+      version: this._rapidConfig().version || null
+    }
+  },
+
+  /**
+   * 释放 RapidOCR 引擎（关闭 ONNX Session，释放模型内存）。
+   * 同步摘除当前实例使后续识别走新实例，旧实例在途任务跑完后再释放 Session。
+   * 页面卸载不调用此方法；仅用于下载覆盖、删除引擎或显式释放内存。
+   * @returns {Promise<void>} 底层 Session 全部释放完成时 resolve（不抛错）
+   */
+  rapidDispose() {
+    const engine = this._rapidEngine
+    this._rapidEngine = null
+    if (!engine) return Promise.resolve()
+    try {
+      return Promise.resolve(engine.dispose()).catch(() => {})
+    } catch (_) {
+      return Promise.resolve()
+    }
+  },
+
+  // 懒加载推理器：首次调用才 require rapidOcr.js 并 createRapidOcr。
+  // 返回的实例在 preload 内常驻，不随前端页面卸载销毁。
+  _rapidEnsure() {
+    if (this._rapidEngine) return this._rapidEngine
+    const { createRapidOcr } = require(path.join(__dirname, 'rapidOcr.js'))
+    this._rapidEngine = createRapidOcr(this._rapidDir())
+    return this._rapidEngine
+  },
+
+  /**
+   * 后台预热 RapidOCR：提前加载模型 Session 并各跑一次轻量 dummy 推理，摊薄首次识别冷启动。
+   * 引擎未安装或预热失败时返回 { ok: false, error }，不抛出异常；重复调用由推理器内部去重。
+   * @returns {Promise<{ ok: boolean, error?: string }>}
+   */
+  async rapidWarmup() {
+    if (!this.rapidStatus().ready) return { ok: false, error: 'RapidOCR 引擎未安装' }
+    try {
+      const engine = this._rapidEnsure()
+      await engine.warmup()
+      return { ok: true }
+    } catch (e) {
+      return { ok: false, error: String(e && e.message ? e.message : e) }
+    }
+  },
+
+  // 把任意 image 输入归一化为本地临时文件路径（复用 _ocrMaterialize）。
+  async _rapidMaterialize(image) {
+    return this._ocrMaterialize(image)
+  },
+
+  // RapidOCR Provider 契约：返回 { text, blocks, confidence }；失败抛错。
+  // blocks 与微信 OCR 一致：带行框时返回 { text, left, top, right, bottom }。
+  async rapidRecognize(image) {
+    const tmpFile = await this._rapidMaterialize(image)
+    const isTemp = tmpFile !== image
+    try {
+      const engine = this._rapidEnsure()
+      const { lines } = await engine.recognize(tmpFile)
+      const hasBox = (l) => ['left', 'top', 'right', 'bottom']
+        .every((k) => typeof l[k] === 'number' && isFinite(l[k]))
+      return {
+        text: lines.map((l) => l.text).join('\n'),
+        blocks: lines.map((l) => (hasBox(l)
+          ? { text: l.text, left: l.left, top: l.top, right: l.right, bottom: l.bottom }
+          : l.text)),
+        confidence: lines.length
+          ? lines.reduce((s, l) => s + (l.rate || 0), 0) / lines.length
+          : 0
+      }
+    } finally {
+      if (isTemp) {
+        try { fs.unlinkSync(tmpFile) } catch (_) {}
+      }
+    }
+  },
+
+  // 交互式 feature 用：返回带坐标的明细结构（不抛错）。
+  async rapidImageDetail(image) {
+    const tmpFile = await this._rapidMaterialize(image)
+    const isTemp = tmpFile !== image
+    try {
+      const engine = this._rapidEnsure()
+      const { lines } = await engine.recognize(tmpFile)
+      return { ok: true, lines }
+    } catch (e) {
+      return { ok: false, error: String(e && e.message ? e.message : e), lines: [] }
+    } finally {
+      if (isTemp) {
+        try { fs.unlinkSync(tmpFile) } catch (_) {}
+      }
+    }
+  },
+
+  // 下载 RapidOCR 引擎并解压到 rapidocr 数据目录（去重布局）。
+  // 下载两个 zip（github 域名经 _applyGhProxy 竞速加速）：
+  //   - rapidocr-ort-{win,mac}.zip  顶层 onnxruntime-node/（当前平台 ORT，小）
+  //   - rapidocr-models.zip         顶层 models/（PP-OCRv6 det/rec + cls + dict，~32MB）
+  // 进度合并：ORT 映射到 0–50%，models 映射到 50–100%。
+  async rapidDownload(onProgress, hostIndex) {
+    const cfg = this._rapidConfig()
+    if (!cfg.ortUrl || !cfg.modelsUrl) {
+      return { ok: false, error: '未配置 nativeRapidOcr 下载地址，请在 plugin.json 中设置 nativeRapidOcr.{win,mac}.{ortUrl,modelsUrl}' }
+    }
+    this._rapidSignal = { aborted: false }
+    const signal = this._rapidSignal
+    // 释放可能已加载的旧引擎（等在途识别结束后回收 Session），避免覆盖文件后引用悬空
+    await this.rapidDispose()
+    // 固定文件名：使 .part 续传缓存可跨「失败 → 重试」复用
+    const ortZip = path.join(os.tmpdir(), 'f-provider-dl-rapidocr-ort.zip')
+    const modelsZip = path.join(os.tmpdir(), 'f-provider-dl-rapidocr-models.zip')
+    const extractDir = path.join(os.tmpdir(), `f-provider-rapidocr-extract-${Date.now()}`)
+    const stageDir = path.join(os.tmpdir(), `f-provider-rapidocr-stage-${Date.now()}`)
+    let ortOk = false
+    let modelsOk = false
+    try {
+      fs.mkdirSync(extractDir, { recursive: true })
+      fs.mkdirSync(stageDir, { recursive: true })
+      this._cleanupLegacyTemp('f-provider-rapidocr-ort-')
+      this._cleanupLegacyTemp('f-provider-rapidocr-models-')
+      this._cleanupLegacyTemp('f-provider-rapidocr-extract-', [extractDir])
+      this._cleanupLegacyTemp('f-provider-rapidocr-stage-', [stageDir])
+      // 1) 下载 ORT zip（占整体 0–50%）
+      if (onProgress) onProgress({ phase: 'downloading', percent: 0, loaded: 0, total: 0 })
+      const ortUrls = await this._ghProxyCandidates(cfg.ortUrl, hostIndex, signal)
+      await this._downloadFile(ortUrls, ortZip, (p) => {
+        if (onProgress && p.phase === 'downloading') {
+          onProgress({
+            phase: 'downloading',
+            loaded: p.loaded,
+            total: p.total,
+            percent: p.total > 0 ? Math.min(50, Math.round((p.loaded / p.total) * 50)) : 0
+          })
+        }
+      }, undefined, signal)
+      ortOk = true
+      if (cfg.ortSha256) {
+        const sum = await this._sha256File(ortZip)
+        if (sum.toLowerCase() !== String(cfg.ortSha256).toLowerCase()) {
+          return { ok: false, error: 'ORT 校验和不匹配，文件可能已损坏' }
+        }
+      }
+      // 2) 下载 models zip（占整体 50–100%）
+      const modelsUrls = await this._ghProxyCandidates(cfg.modelsUrl, hostIndex, signal)
+      await this._downloadFile(modelsUrls, modelsZip, (p) => {
+        if (onProgress && p.phase === 'downloading') {
+          onProgress({
+            phase: 'downloading',
+            loaded: p.loaded,
+            total: p.total,
+            percent: 50 + (p.total > 0 ? Math.min(50, Math.round((p.loaded / p.total) * 50)) : 0)
+          })
+        }
+      }, undefined, signal)
+      modelsOk = true
+      if (cfg.modelsSha256) {
+        const sum = await this._sha256File(modelsZip)
+        if (sum.toLowerCase() !== String(cfg.modelsSha256).toLowerCase()) {
+          return { ok: false, error: 'models 校验和不匹配，文件可能已损坏' }
+        }
+      }
+      // 3) 解压 ORT zip → onnxruntime-node/ 与 models zip → models/
+      if (onProgress) onProgress({ phase: 'extracting', percent: 0, loaded: 0, total: 0 })
+      this._extractZip(ortZip, extractDir)
+      this._extractZip(modelsZip, extractDir)
+      // 4) 装配 rapidocr/{onnxruntime-node, models}
+      const ortSrc = path.join(extractDir, 'onnxruntime-node')
+      const modelsSrc = path.join(extractDir, 'models')
+      if (!fs.existsSync(ortSrc)) {
+        return { ok: false, error: '压缩包内未找到 onnxruntime-node/（ORT zip 顶层结构异常）' }
+      }
+      if (!fs.existsSync(modelsSrc)) {
+        return { ok: false, error: '压缩包内未找到 models/（models zip 顶层结构异常）' }
+      }
+      const staged = path.join(stageDir, 'rapidocr')
+      fs.mkdirSync(staged, { recursive: true })
+      fs.cpSync(ortSrc, path.join(staged, 'onnxruntime-node'), { recursive: true, force: true })
+      fs.cpSync(modelsSrc, path.join(staged, 'models'), { recursive: true, force: true })
+      this._installRapid(staged)
+      // 5) 复检关键文件
+      const status = this.rapidStatus()
+      if (!status.ready) {
+        return { ok: false, error: '解压完成但缺少关键文件: ' + status.missing.join(', ') }
+      }
+      return { ok: true }
+    } catch (e) {
+      const msg = String(e && e.message ? e.message : e)
+      if (signal.aborted || msg === '下载已取消') {
+        return { ok: false, cancelled: true }
+      }
+      return { ok: false, error: msg }
+    } finally {
+      this._rapidSignal = null
+      try { fs.unlinkSync(ortZip) } catch (_) {}
+      try { fs.unlinkSync(modelsZip) } catch (_) {}
+      if (ortOk) this._discardPart(ortZip + '.part')
+      if (modelsOk) this._discardPart(modelsZip + '.part')
+      if (this._resumeETags) {
+        if (ortOk) delete this._resumeETags[ortZip + '.part']
+        if (modelsOk) delete this._resumeETags[modelsZip + '.part']
+      }
+      try { fs.rmSync(extractDir, { recursive: true, force: true }) } catch (_) {}
+      try { fs.rmSync(stageDir, { recursive: true, force: true }) } catch (_) {}
+    }
+  },
+
+  // 取消进行中的 RapidOCR 下载（用户点「取消」时调用）。
+  rapidCancel() {
+    if (this._rapidSignal) {
+      this._rapidSignal.aborted = true
+      if (Array.isArray(this._rapidSignal.raceReqs)) {
+        for (const r of this._rapidSignal.raceReqs) {
+          try { r.destroy() } catch (_) {}
+        }
+      }
+      if (this._rapidSignal.req) {
+        try { this._rapidSignal.req.destroy(new Error('下载已取消')) } catch (_) {}
+      }
+    }
+  },
+
+  // 把临时目录里解压好的 rapidocr/ 整体拷贝到数据目录（覆盖安装）。
+  _installRapid(stagedRapid) {
+    const dest = this._rapidDir()
+    fs.mkdirSync(this._nativeDataRoot(), { recursive: true })
+    if (fs.existsSync(dest)) {
+      try {
+        fs.rmSync(dest, { recursive: true, force: true })
+      } catch (_) {
+        // Windows 下当前进程已加载旧引擎的 ORT DLL，无法直接删除：
+        // 改名移出正式目录后再安装新版本，残留目录由 _cleanupRapidTrash 稍后清理。
+        const trash = path.join(this._nativeDataRoot(), `rapidocr-trash-${Date.now()}`)
+        fs.renameSync(dest, trash)
+        try { fs.rmSync(trash, { recursive: true, force: true }) } catch (_) {}
+      }
+    }
+    fs.cpSync(stagedRapid, dest, { recursive: true, force: true })
+  },
+
+  // 删除已下载的 RapidOCR 引擎目录（便于重新下载/释放空间）。
+  rapidRemove() {
+    const dir = this._rapidDir()
+    // 同步标记旧实例退休并后台等待在途任务结束；文件被占用时下方改名兜底。
+    this.rapidDispose()
+    if (!fs.existsSync(dir)) return false
+    try {
+      fs.rmSync(dir, { recursive: true, force: true })
+      return true
+    } catch (_) {
+      // DLL 仍被当前进程占用时改名移出正式目录，下次启动自动清理
+      try {
+        fs.renameSync(dir, path.join(this._nativeDataRoot(), `rapidocr-trash-${Date.now()}`))
+        return true
+      } catch (_) {
+        return false
+      }
+    }
+  },
+
   // ─── native 引擎下载/状态管理 ─────────────────────────────────────────
   // 插件初始不带 native；前端展示下载状态，用户点击下载后从 GitHub Release 拉取
   // 当前平台的 native-{win,mac}.zip（github 域名经 _applyGhProxy 走 v6.gh-proxy.org
@@ -2021,6 +2339,12 @@ _stripLatexFencing(s) {
 ztools.registerProvider('ocr', async (input) => {
   const { image } = input || {}
   return await window.services.ocrRecognize(image)
+})
+
+// RapidOCR（基于 ONNX Runtime 的离线文字识别）：input { image, lang? } -> { text, blocks?, confidence? }
+ztools.registerProvider('rapidocr', async (input) => {
+  const { image } = input || {}
+  return await window.services.rapidRecognize(image)
 })
 
 // 翻译契约（对齐宿主 TranslationInput/Output）：

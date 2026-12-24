@@ -35,7 +35,7 @@ const codeTranslateText = computed(() => {
   return a && a.code === 'code-translate' && typeof a.payload === 'string' ? a.payload : ''
 })
 
-const { settings, previewHeight } = usePluginSettings()
+const { settings, previewHeight, previewFontSize } = usePluginSettings()
 
 /** 拖动期间按帧向宿主申请内容高度，提交、取消或重新进入时立即应用保存值。 */
 function applyPluginHeight(height = settings.pluginHeight) {
@@ -47,6 +47,14 @@ watch([previewHeight, () => settings.pluginHeight], ([draft], _, cleanup) => {
   cleanup(() => cancelAnimationFrame(frame))
 })
 
+/** 编辑框字号统一由根变量下发，拖动期间直接预览，取消后回到已保存值。 */
+function applyEditorFontSize(size = settings.editorFontSize) {
+  document.documentElement.style.setProperty('--fp-editor-size', `${size}px`)
+}
+watch([previewFontSize, () => settings.editorFontSize], ([draft]) => {
+  applyEditorFontSize(draft ?? settings.editorFontSize)
+}, { immediate: true })
+
 /** 仅注册一次宿主事件，重复进入同一功能也重新申请当前高度。 */
 onMounted(() => {
   // 浏览器预览仅挂载界面，宿主命令由 ZTools 注入后注册。
@@ -54,12 +62,13 @@ onMounted(() => {
   window.ztools.onPluginEnter((action) => {
     // 每次进入产生新引用 + 递增序号，驱动下游 watch 与 :key 重建子视图
     previewHeight.value = null
+    previewFontSize.value = null
     enterAction.value = action
     enterSeq.value++
     applyPluginHeight()
   })
   // 隐藏时终止尚未松手的预览，避免下次进入时仍盖住工作区。
-  window.ztools.onPluginOut(() => { previewHeight.value = null })
+  window.ztools.onPluginOut(() => { previewHeight.value = null; previewFontSize.value = null })
 })
 </script>
 

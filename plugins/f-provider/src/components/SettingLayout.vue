@@ -17,11 +17,14 @@ const tabs = [
           <UiIcon :name="tab.id" />{{ tab.name }}
         </button>
       </div>
-      <button class="fp-btn fp-end" aria-label="常见问题" title="常见问题" :aria-current="page === 'faq' ? 'page' : undefined" @click="page = 'faq'">
+      <button class="fp-btn fp-end" aria-label="新手指南" title="新手指南" :aria-current="page === 'guide' ? 'page' : undefined" @click="page = 'guide'">
+        <UiIcon name="guide" /><span>新手指南</span>
+      </button>
+      <button class="fp-btn nav-faq" aria-label="常见问题" title="常见问题" :aria-current="page === 'faq' ? 'page' : undefined" @click="page = 'faq'">
         <UiIcon name="help" /><span>常见问题</span>
       </button>
-      <button class="fp-btn" :aria-current="page === 'settings' ? 'page' : undefined" @click="page = 'settings'">
-        <UiIcon name="settings" />设置
+      <button class="fp-btn" aria-label="设置" title="设置" :aria-current="page === 'settings' ? 'page' : undefined" @click="page = 'settings'">
+        <UiIcon name="settings" /><span>设置</span>
       </button>
     </nav>
     <main><slot /></main>
@@ -48,7 +51,7 @@ nav > button { color: var(--fp-sub); }
 nav > .fp-btn[aria-current=page] { color: var(--fp-ink); background: var(--fp-raised); border-color: var(--fp-line); box-shadow: var(--fp-depth); }
 nav > [aria-current] svg { color: var(--fp-mark); }
 main { min-width: 0; overflow: hidden; padding: 0 var(--fp-gutter) var(--fp-gutter); }
-@media (max-width: 448px) { nav > .fp-end span { display: none; } }
+@media (max-width: 500px) { nav > .fp-end span, nav > .nav-faq span { display: none; } }
 @media (max-width: 360px) { .fp-segment svg { display: none; } }
 @media (max-height: 460px) { nav { padding-block: 4px; } }
 </style>

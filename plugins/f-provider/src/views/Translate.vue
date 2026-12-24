@@ -4,6 +4,7 @@ import { useToast } from 'ztools-ui'
 import ProviderLogo from '../components/ProviderLogo.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiSelect from '../components/UiSelect.vue'
+import { onEditorFontWheel } from '../composables/useEditorFontWheel'
 
 const modifier = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 const props = defineProps<{ initialText?: string; returnPage?: string; preview?: boolean }>()
@@ -166,7 +167,7 @@ onUnmounted(invalidate)
   <div class="translator fp-work" aria-label="翻译工作区">
     <section class="paper fp-sheet source" aria-label="原文区" @click.self="editor?.focus()">
       <textarea ref="editor" v-model="source" aria-label="原文" dir="auto" class="fp-editor" spellcheck="false"
-        placeholder="输入或粘贴要翻译的文字" @keydown="onKey" />
+        placeholder="输入或粘贴要翻译的文字" @keydown="onKey" @wheel="onEditorFontWheel" />
       <div class="paper-tools">
         <label class="fp-switch" title="停止输入 1 秒后翻译"><input type="checkbox" role="switch" v-model="automatic">自动翻译</label>
         <span v-if="detected" class="fp-meta detected">检测到{{ detected }}</span>
@@ -178,7 +179,7 @@ onUnmounted(invalidate)
       </div>
     </section>
 
-    <div class="bridge fp-bridge">
+    <div class="bridge fp-bridge" data-tour="translate-controls">
       <div class="fp-segment services" role="group" aria-label="翻译服务">
         <button v-for="(info, id) in providers" :key="id" class="fp-btn" :aria-pressed="provider === id"
           :aria-label="info[0]" :title="unavailable.includes(id) ? `${info[0]} · 请先在服务管理中配置` : info[0]"
@@ -202,7 +203,7 @@ onUnmounted(invalidate)
 
     <section class="paper fp-sheet fp-result" aria-label="译文区">
       <div class="result-body" aria-live="polite" :aria-busy="loading">
-        <div v-if="output" class="fp-editor output" dir="auto" tabindex="0" aria-label="译文">{{ output }}</div>
+        <div v-if="output" class="fp-editor output" dir="auto" tabindex="0" aria-label="译文" @wheel="onEditorFontWheel">{{ output }}</div>
         <div v-else-if="message" class="fp-message fp-error">{{ message }}<br><button v-if="hasService" class="fp-btn secondary" @click="run">重试</button></div>
         <div v-else class="fp-message">
           <template v-if="loading">正在翻译…</template>
@@ -229,7 +230,7 @@ onUnmounted(invalidate)
 .paper, .result-body { display: flex; flex-direction: column; overflow: hidden; }
 .source { transition: border-color var(--fp-ease); }
 .source:has(textarea:focus) { border-color: var(--fp-focus); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fp-accent) 24%, transparent); }
-.paper .fp-editor { padding: 16px 20px 8px; font-size: 16px; line-height: 1.65; overflow: auto; }
+.paper .fp-editor { padding: 16px 20px 8px; line-height: 1.65; overflow: auto; }
 .source textarea:focus { outline: none; }
 .paper-tools { display: flex; flex: none; align-items: center; gap: 4px; padding: 4px 12px 8px 20px; color: var(--fp-sub); }
 .fp-switch { font-size: 12px; }

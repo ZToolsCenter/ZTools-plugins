@@ -3,20 +3,25 @@ import { computed, ref, watch } from 'vue'
 import { useConfirmDialog, useToast, ZModal } from 'ztools-ui'
 import { useNativeEngine } from '../composables/useNativeEngine'
 import { useLatexEngine } from '../composables/useLatexEngine'
+import { useRapidOcrEngine } from '../composables/useRapidOcrEngine'
 import ProviderLogo from '../components/ProviderLogo.vue'
 import UiIcon from '../components/UiIcon.vue'
 import UiSelect from '../components/UiSelect.vue'
 import wechatLogo from '../assets/wechat.png'
+import rapidLogo from '../assets/rapidocr.png'
 
 const { success, error } = useToast()
 const { confirm } = useConfirmDialog()
 const native = useNativeEngine()
 const latex = useLatexEngine()
+const rapid = useRapidOcrEngine()
 const host = !!window.services
 const status = { checking: '检查中', missing: '未安装', downloading: '下载中', extracting: '安装中', ready: '已安装', error: '下载失败' }
 const engines = computed(() => [
   { id: 'native', title: '文字与表格', desc: '微信 OCR · 约 80 MB', state: native.nativeState.value, percent: native.downloadPercent.value,
     detail: native.nativeError.value, download: native.downloadNative, cancel: native.cancelNative, remove: native.removeNative },
+  { id: 'rapid', title: 'RapidOCR', desc: '文字与表格 · 约 32 MB', state: rapid.rapidState.value, percent: rapid.downloadPercent.value,
+    detail: rapid.rapidError.value, download: rapid.downloadRapid, cancel: rapid.cancelRapid, remove: rapid.removeRapid },
   { id: 'latex', title: '公式识别', desc: 'LaTeX · 约 180 MB', state: latex.latexState.value, percent: latex.downloadPercent.value,
     detail: latex.latexError.value, download: latex.downloadLatex, cancel: latex.cancelLatex, remove: latex.removeLatex }
 ])
@@ -125,7 +130,7 @@ async function uninstall(engine: typeof engines.value[number]) {
 async function loadModels() {
   try { models.value = (await window.ztools.allAiModels()) || [] } catch { models.value = [] }
 }
-if (host) { native.checkNative(); latex.checkLatex(); refresh(); loadModels() }
+if (host) { native.checkNative(); rapid.checkRapid(); latex.checkLatex(); refresh(); loadModels() }
 </script>
 
 <template>
@@ -135,6 +140,7 @@ if (host) { native.checkNative(); latex.checkLatex(); refresh(); loadModels() }
     <section class="fp-sheet">
       <div v-for="engine in engines" :key="engine.id" class="fp-option row">
         <img v-if="engine.id === 'native'" :src="wechatLogo" alt="" width="24" height="24">
+        <img v-else-if="engine.id === 'rapid'" class="rapid-logo" :src="rapidLogo" alt="" width="24" height="24" draggable="false">
         <span v-else class="formula" aria-hidden="true">∑</span>
         <div class="name">{{ engine.title }}<div class="fp-meta">{{ engine.desc }}</div></div>
         <span class="state fp-meta" role="status">{{ host ? status[engine.state] : '请在宿主中查看' }}{{ engine.state === 'downloading' ? ` ${engine.percent}%` : '' }}</span>
@@ -210,6 +216,7 @@ section { overflow: hidden; }
 .name div { font-weight: 400; }
 .state { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .formula { font: 22px/24px Georgia, serif; text-align: center; }
+.rapid-logo { display: block; border-radius: 5px; }
 .more { grid-column: 2 / -1; width: 100%; text-align: right; overflow-wrap: anywhere; }
 .service-form { width: min(400px, calc(100vw - 48px)); max-height: calc(100vh - 56px); overflow: auto; display: grid; gap: 16px; padding: 20px; color: var(--fp-ink); background: var(--fp-sheet); border-radius: 12px; }
 h3, footer, .check { display: flex; align-items: center; gap: 8px; margin: 0; }

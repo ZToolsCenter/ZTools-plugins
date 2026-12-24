@@ -1,0 +1,50 @@
+[
+  {
+    "selector": "data-tour=\"recognize-source\"",
+    "component": "src/views/Recognize.vue",
+    "page": "recognize",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "识别页原图区：拖入、粘贴、截图或选择图片的落点"
+  },
+  {
+    "selector": "data-tour=\"recognize-modes\"",
+    "component": "src/views/Recognize.vue",
+    "page": "recognize",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "识别页中间工具条：文字/公式/表格模式与识别方式下拉"
+  },
+  {
+    "selector": "data-tour=\"recognize-result\"",
+    "component": "src/views/Recognize.vue",
+    "page": "recognize",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "识别页结果卡片：结果、段落切换与底栏操作"
+  },
+  {
+    "selector": "data-tour=\"translate-controls\"",
+    "component": "src/views/Translate.vue",
+    "page": "translate",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "翻译页中间工具条：翻译服务、原文与目标语言切换"
+  },
+  {
+    "selector": "data-tour=\"history-toolbar\"",
+    "component": "src/components/HistoryView.vue",
+    "page": "history",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "历史页顶部搜索与类型筛选栏"
+  },
+  {
+    "selector": "data-tour=\"settings-tabs\"",
+    "component": "src/Manage/index.vue",
+    "page": "settings",
+    "tours": ["guide-tour-v1"],
+    "verified": "2026-12-24",
+    "notes": "设置页顶部的服务管理与使用偏好切换"
+  }
+]
