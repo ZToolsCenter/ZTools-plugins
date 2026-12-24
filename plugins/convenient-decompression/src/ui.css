@@ -139,6 +139,17 @@
   color: var(--text);
 }
 
+/* 不可解压时禁用解压 tab：明显置灰并禁用手型，避免用户点进无意义的工作区 */
+.tab:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  color: var(--text-dim);
+}
+
+.tab:disabled:hover {
+  color: var(--text-dim);
+}
+
 .tab.is-active {
   background: var(--bg-elev);
   color: var(--accent);
@@ -1664,6 +1675,13 @@ select.input {
   color: var(--text-dim);
 }
 
+/* 操作提示横幅：拖拽/右键时告诉用户当前按解压还是压缩处理 */
+.api-warn.is-action {
+  background: var(--accent-soft);
+  color: var(--accent, #1890ff);
+  border: 1px solid var(--accent, #1890ff);
+}
+
 /* 引擎更新确认：来源 / SHA-256 / 数字签名逐条展示，长哈希允许折行 */
 .update-confirm {
   display: flex;
@@ -2091,4 +2109,116 @@ select.input {
 .taskrow-remove:hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+/* ===== 批量解压视图（一次选中多个压缩包） ===== */
+.batch-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-elev);
+  overflow: hidden;
+}
+
+.batch-head {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.batch-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.batch-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* 批量解压的加密包统一密码输入行 */
+.batch-password {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.batch-password label {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.batch-password .input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.batch-password .check {
+  flex: none;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.batch-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.batch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.batch-row:last-child {
+  border-bottom: none;
+}
+
+.batch-name {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 240px;
+  color: var(--text);
+}
+
+.batch-name .txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.batch-size {
+  flex: 0 0 70px;
+  text-align: right;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-dir {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
 }

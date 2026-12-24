@@ -64,6 +64,21 @@ export default function Extract({
   const [stage, setStage] = useState<Stage>('empty')
   const [archive, setArchive] = useState<ArchiveMeta | null>(null)
   const [info, setInfo] = useState<ArchiveInfo | null>(null)
+  /**
+   * 批量解压视图：一次选中多个压缩包时，逐包列出（名称/大小/目标目录），分别解压。
+   * 与单包预览完全分开，避免「选了多个却只看到第一个包内容」的困惑。
+   */
+  const [batch, setBatch] = useState<ArchiveMeta[] | null>(null)
+  /** 批量中各包是否加密（键盘 path → 是否需要密码），用于提示与必填校验 */
+  const [batchEnc, setBatchEnc] = useState<Record<string, boolean>>({})
+  /** 批量统一密码：许多加密包共用一个密码时一次填写即可 */
+  const [batchPassword, setBatchPassword] = useState('')
+  /** 批量密码是否明文显示：默认明文，避免密码框禁用中文输入法组合输入 */
+  const [batchShowPwd, setBatchShowPwd] = useState(true)
+  /** 是否正在后台识别各包加密状态 */
+  const [batchScanning, setBatchScanning] = useState(false)
+  /** 批量扫描令牌：切换批次后旧扫描结果作废 */
+  const batchScanRef = useRef(0)
   const [targetDir, setTargetDir] = useState('')
   const [password, setPassword] = useState('')
   const [overwrite, setOverwrite] = useState<'overwrite' | 'skip' | 'rename'>('overwrite')
@@ -135,6 +150,11 @@ export default function Extract({
     setStage('empty')
     setArchive(null)
     setInfo(null)
+    setBatch(null)
+    setBatchEnc({})
+    setBatchPassword('')
+    setBatchScanning(false)
+    batchScanRef.current += 1
     setTargetDir('')
     setPassword('')
     setNotice(null)
@@ -193,6 +213,11 @@ export default function Extract({
     setStage('empty')
     setArchive(null)
     setInfo(null)
+    setBatch(null)
+    setBatchEnc({})
+    setBatchPassword('')
+    setBatchScanning(false)
+    batchScanRef.current += 1
     setTargetDir('')
     setPassword('')
     setNotice(null)
@@ -396,10 +421,108 @@ export default function Extract({
   const openArchiveRef = useRef(openArchive)
   openArchiveRef.current = openArchive
 
+  /**
+   * 多包右键解压时，把「除第一个外」的其余压缩包直接后台入队解压（不打开页面预览）。
+   * 每个包：listArchive 拿体积 → computeTargetDir 算目标目录 → startExtract 入队。
+   * 单个包失败不影响其余包，也不影响页面上第一个包的流程。
+   */
+  const enqueueRest = useCallback(
+    async (restPaths: string[], mode?: string) => {
+      const services = window.services && window.services.decompress
+      if (!services) return
+      const extractMode = modeOfLaunch(mode, settings.extractMode)
+      for (const p of restPaths) {
+        try {
+          const meta = services.describeArchive(p)
+          const info = await services.listArchive(p, '', settings.engine)
+          const dir = computeTargetDir(meta, info, extractMode)
+          services.startExtract({
+            archivePath: meta.archivePath,
+            targetDir: dir,
+            password: '',
+            overwrite,
+            deleteSource: mode === 'smart-delete',
+            engine: settings.engine,
+            expectedBytes: info.totalSize,
+            selected: [] // 空 = 全部条目
+          })
+        } catch {
+          // 单个包入队失败静默跳过（任务条会展示；页面只聚焦第一个包）
+        }
+      }
+    },
+    [settings.extractMode, settings.engine, overwrite]
+  )
+  const enqueueRestRef = useRef(enqueueRest)
+  enqueueRestRef.current = enqueueRest
+
   useEffect(() => {
     if (!launch || !launch.paths.length) return
     setPassword('')
-    openArchiveRef.current(launch.paths[0])
+    // 分卷首卷归一化已在 App.applyPaths 用 detectEntries 完成，引擎层还有二次兜底；这里直接用（已归一到首卷的）路径。
+    const paths = launch.paths
+    // ① 多压缩包 + 拖拽（无右键意图）：进入批量视图，逐包分别解压，等用户点「开始批量解压」
+    if (paths.length > 1 && !launch.mode) {
+      const svc = window.services && window.services.decompress
+      const metas = paths.map((p) => {
+        try {
+          return svc.describeArchive(p)
+        } catch {
+          // 极端情况下描述失败：用路径兜底，避免整批不可用
+          const name = p.split(/[\\/]/).pop() || p
+          const baseName = name.replace(/\.[^.]+$/, '')
+          const parent = p.replace(/[\\/][^\\/]+$/, '')
+          return { archivePath: p, fileName: name, baseName, extension: '', size: 0, defaultTargetDir: `${parent}\\${baseName}` } as ArchiveMeta
+        }
+      })
+      setArchive(null)
+      setInfo(null)
+      setSelected(new Set())
+      setNotice(null)
+      setBatch(metas)
+      setStage('ready')
+      // 后台识别各包是否加密：逐包 listArchive，加密或抛出密码错误则标记需要密码
+      const token = (batchScanRef.current += 1)
+      setBatchEnc({})
+      setBatchPassword('')
+      setBatchScanning(true)
+      const scanSvc = svc
+      ;(async () => {
+        for (const meta of metas) {
+          if (batchScanRef.current !== token) return
+          let enc = false
+          try {
+            const archiveInfo = await scanSvc.listArchive(meta.archivePath, '', settings.engine)
+            enc = !!(archiveInfo && (archiveInfo as any).encrypted)
+          } catch (err: any) {
+            // 表头加密的包列表会抛出密码相关错误，也视为需要密码
+            const msg = `${(err && err.code) || ''} ${(err && err.message) || ''}`
+            if (/PASSWORD|password|密码|encrypt/i.test(msg)) enc = true
+          }
+          if (batchScanRef.current !== token) return
+          setBatchEnc((prev) => ({ ...prev, [meta.archivePath]: enc }))
+        }
+        if (batchScanRef.current === token) setBatchScanning(false)
+      })()
+      return
+    }
+    // ①b 多压缩包 + 右键明确解压意图：直接解压，不停在批量视图等点击。
+    //     第 1 个包打开并按其模式自动执行，其余包后台入队（各自目标目录，同目录冲突由调度器串行兜底）
+    if (paths.length > 1 && launch.mode) {
+      batchScanRef.current += 1
+      setBatchScanning(false)
+      setBatch(null)
+      setBatchEnc({})
+      setPassword('')
+      openArchiveRef.current(paths[0])
+      enqueueRestRef.current(paths.slice(1), launch.mode)
+      return
+    }
+    // ② 单压缩包：沿用原有详细预览
+    batchScanRef.current += 1
+    setBatchScanning(false)
+    setBatch(null)
+    openArchiveRef.current(paths[0])
   }, [launch])
 
   const pickArchive = () => {
@@ -456,6 +579,45 @@ export default function Extract({
     if (busy) return
     setExtractMode(mode)
     if (archive) setTargetDir(computeTargetDir(archive, info, mode))
+  }
+
+  /** 批量解压：把每个包分别提交为独立任务，各自解压到按当前「解压方式」算出的目录 */
+  const requestBatchExtract = () => {
+    if (!batch || !batch.length) return
+    const svc = window.services && window.services.decompress
+    if (!svc) return
+    // 已识别到加密包但未填写密码：拦截并提示，避免直接提交后全部失败
+    const needPwd = batch.filter((meta) => batchEnc[meta.archivePath])
+    if (needPwd.length && !batchPassword.trim()) {
+      setNotice({ type: 'error', text: `有 ${needPwd.length} 个加密压缩包，请先在「解压密码」里填写密码` })
+      return
+    }
+    // 右键「智能解压并删除源」时，批量也删除源包；其余按设置
+    const delSrc = settings.deleteSourceAfterExtract || (launch ? launch.mode === 'smart-delete' : false)
+    const pwd = batchPassword.trim()
+    let submitted = 0
+    for (const meta of batch) {
+      try {
+        const dir = computeTargetDir(meta, null, batchMode)
+        const handle = svc.startExtract({
+          archivePath: meta.archivePath,
+          targetDir: dir,
+          // 统一密码：未加密的包传了也无影响；加密包必须用这里的密码
+          password: pwd,
+          overwrite,
+          deleteSource: delSrc,
+          engine: settings.engine,
+          expectedBytes: meta.size,
+          selected: [] // 空 = 全部条目
+        })
+        // 失败原因已在任务条展示，这里仅吞掉 Promise 拒绝
+        handle.done.catch(() => {})
+        submitted += 1
+      } catch {
+        // 单个包提交失败不影响其余包
+      }
+    }
+    clearSelection(`已提交 ${submitted} 个解压任务；可在任务条查看进度或取消`)
   }
 
   /** 勾选：文件夹级联选中/取消其下全部条目 */
@@ -555,6 +717,8 @@ export default function Extract({
   const showForm = stage !== 'empty' && stage !== 'reading'
   const canExtract = stage === 'ready' || stage === 'failed'
   const selectionDisabled = busy || !info || info.entries.length === 0
+  /** 批量视图使用的解压方式：右键带 mode 时按 mode，否则按当前设置 */
+  const batchMode: ExtractMode = modeOfLaunch(launch ? launch.mode : undefined, extractMode)
 
   return (
     <>
@@ -630,6 +794,56 @@ export default function Extract({
           <div className="state">
             <span className="spin" />
             <div className="state-desc">正在读取压缩包内容…</div>
+          </div>
+        )}
+
+        {batch && (
+          <div className="batch-panel">
+            <div className="batch-head">
+              <span className="batch-title">批量解压 · 共 {batch.length} 个压缩包</span>
+              <span className="batch-desc">
+                {batchScanning ? '正在识别加密状态…' : '每个包分别解压到各自目录，互不覆盖'}
+              </span>
+            </div>
+            {batch.some((meta) => batchEnc[meta.archivePath]) && (
+              <div className="batch-password">
+                <label>解压密码</label>
+                <input
+                  className="input"
+                  // 默认明文：密码框（type=password）会禁用中文输入法组合输入，明文才能输中文密码
+                  type={batchShowPwd ? 'text' : 'password'}
+                  value={batchPassword}
+                  onChange={(event) => setBatchPassword(event.target.value)}
+                  disabled={busy}
+                  spellCheck={false}
+                  autoComplete="off"
+                  placeholder="填入加密压缩包的统一密码（不同密码请分别解压）"
+                />
+                <label className="check pw-show">
+                  <input
+                    type="checkbox"
+                    checked={batchShowPwd}
+                    onChange={(event) => setBatchShowPwd(event.target.checked)}
+                  />
+                  显示密码
+                </label>
+              </div>
+            )}
+            <div className="batch-list">
+              {batch.map((meta) => (
+                <div className="batch-row" key={meta.archivePath}>
+                  <span className="batch-name" title={meta.archivePath}>
+                    <IconArchive size={13} />
+                    <span className="txt">{meta.fileName}</span>
+                    {batchEnc[meta.archivePath] && <span className="tag tag-warn">加密</span>}
+                  </span>
+                  <span className="batch-size">{formatSize(meta.size)}</span>
+                  <span className="batch-dir" title={computeTargetDir(meta, null, batchMode)}>
+                    → {computeTargetDir(meta, null, batchMode)}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -719,7 +933,7 @@ export default function Extract({
           </div>
         )}
 
-        {stage === 'ready' && !info && (
+        {stage === 'ready' && !info && !batch && (
           <div className="state">
             <div className="state-title">需要密码才能查看内容</div>
             <div className="state-desc">该压缩包的表头已加密，请在下方输入密码后点「重试」</div>
@@ -786,32 +1000,36 @@ export default function Extract({
                 ))}
               </div>
             </div>
-            <div className="row">
-              <label>解压到</label>
-              <input
-                className="input"
-                value={targetDir}
-                onChange={(event) => setTargetDir(event.target.value)}
-                disabled={busy}
-                spellCheck={false}
-                placeholder="选择解压目标目录"
-              />
-              <button className="btn btn-sm" onClick={pickTargetDir} disabled={busy}>
-                浏览
-              </button>
-            </div>
-            <div className="row row-pw">
-              <label>密码</label>
-              <PasswordField
-                value={password}
-                onChange={setPassword}
-                disabled={busy}
-                inputRef={passwordRef}
-                refreshToken={passwordVersion}
-                defaultLabel={archive ? archive.baseName : ''}
-                placeholder={info && info.encrypted ? '压缩包已加密，请输入密码' : '无密码可留空'}
-              />
-            </div>
+            {!batch && (
+              <div className="row">
+                <label>解压到</label>
+                <input
+                  className="input"
+                  value={targetDir}
+                  onChange={(event) => setTargetDir(event.target.value)}
+                  disabled={busy}
+                  spellCheck={false}
+                  placeholder="选择解压目标目录"
+                />
+                <button className="btn btn-sm" onClick={pickTargetDir} disabled={busy}>
+                  浏览
+                </button>
+              </div>
+            )}
+            {!batch && (
+              <div className="row row-pw">
+                <label>密码</label>
+                <PasswordField
+                  value={password}
+                  onChange={setPassword}
+                  disabled={busy}
+                  inputRef={passwordRef}
+                  refreshToken={passwordVersion}
+                  defaultLabel={archive ? archive.baseName : ''}
+                  placeholder={info && info.encrypted ? '压缩包已加密，请输入密码' : '无密码可留空'}
+                />
+              </div>
+            )}
             <div className="row">
               <label>同名文件</label>
               <div className="seg">
@@ -928,19 +1146,21 @@ export default function Extract({
               <span className={`foot-msg${notice ? (notice.type === 'error' ? ' is-error' : notice.type === 'ok' ? ' is-ok' : '') : ''}`}>
                 {notice
                   ? notice.text
-                  : stage === 'done'
-                    ? '已完成，可继续解压其他压缩包'
-                    : info && info.entries.length > 0
-                      ? `已勾选 ${selectionStats.files}/${selectionStats.total} 个文件 · 约 ${formatSize(selectionStats.size)}`
-                      : '确认信息无误后开始解压'}
+                  : batch
+                    ? `共 ${batch.length} 个压缩包，将分别解压到各自目录`
+                    : stage === 'done'
+                      ? '已完成，可继续解压其他压缩包'
+                      : info && info.entries.length > 0
+                        ? `已勾选 ${selectionStats.files}/${selectionStats.total} 个文件 · 约 ${formatSize(selectionStats.size)}`
+                        : '确认信息无误后开始解压'}
               </span>
               <button
                 className="btn btn-primary"
-                onClick={requestExtract}
-                disabled={!canExtract || !archive || noneChecked}
-                title={noneChecked ? '请至少勾选一个文件或文件夹' : '开始解压'}
+                onClick={batch ? requestBatchExtract : requestExtract}
+                disabled={batch ? busy || !batch.length : !canExtract || !archive || noneChecked}
+                title={batch ? '开始批量解压' : noneChecked ? '请至少勾选一个文件或文件夹' : '开始解压'}
               >
-                开始解压
+                {batch ? `开始批量解压（${batch.length}）` : '开始解压'}
               </button>
             </>
           )}
