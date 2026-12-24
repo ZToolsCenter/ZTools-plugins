@@ -44,7 +44,7 @@ export function useApplicationLifecycle(
   const { isEmbeddedFloating, isShelfMode, panelMode, params, requiresHostUpgrade, pointerReorderActive, shelfDrag, dismissShelf } = context;
   const { state, visibleItems, previewItemId, listOrders, loadDevelopmentFixtures, loadHistory, loadPinboards, onHistoryChanged } = history;
   const { windowPreferences, colorScheme, prefersDark, settingsSaving, loadSettings } = settings;
-  const { selectionPasteNotice, queueSaving, editor, onPasteStackChanged } = actions;
+  const { selectionPasteNotice, queueSaving, editor, onPasteStackChanged, closeInlinePreview } = actions;
   const { status, paused, startupError, onKeydown, openWhatsNew, focusListCard, scrollTimelineToStart } = options;
 
   let revealTransitionRafId: number | undefined;
@@ -140,6 +140,12 @@ export function useApplicationLifecycle(
     onPasteStackChanged(event);
   }
 
+  function onFloatingEnter(): void {
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      closeInlinePreview();
+    }
+  }
+
   function focusRevealedShelfItem(): void {
     const targetId =
       history.query.value.trim().length === 0 &&
@@ -184,6 +190,9 @@ export function useApplicationLifecycle(
     document.documentElement.dataset.pbShelfHidden = "true";
     shelfDrag.reset();
     selectionPasteNotice.value = undefined;
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      closeInlinePreview();
+    }
     scrollTimelineToStart?.();
     history.resetShelfViewForReuse();
     const activeElement = document.activeElement;
@@ -377,6 +386,7 @@ export function useApplicationLifecycle(
     window.addEventListener("dragstart", shelfDrag.start);
     window.addEventListener("dragend", shelfDrag.end);
     window.addEventListener("pasteboard-pro:paste-stack-changed", handlePasteStackChanged);
+    window.addEventListener("pasteboard-pro:floating-enter", onFloatingEnter);
     window.addEventListener(
       "pasteboard-pro:window-preferences-changed",
       onWindowPreferencesChanged,
@@ -483,6 +493,7 @@ export function useApplicationLifecycle(
     window.removeEventListener("dragstart", shelfDrag.start);
     window.removeEventListener("dragend", shelfDrag.end);
     window.removeEventListener("pasteboard-pro:paste-stack-changed", handlePasteStackChanged);
+    window.removeEventListener("pasteboard-pro:floating-enter", onFloatingEnter);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);

@@ -18,11 +18,21 @@ export function createApplicationKeyboardHandler(
   focusListCard: (itemId: string | undefined) => void,
 ) {
   const { isEmbeddedFloating, isShelfMode, panelMode, shortcutPlatform } = context;
-  const { state, query, queryPending, activePinboardId, visibleItems, pagedHistory, hasMoreHistory, focusedItem, updateQuery, reportHistoryError } = history;
+  const { state, query, queryPending, activePinboardId, visibleItems, pagedHistory, hasMoreHistory, focusedItem, previewItemId, updateQuery, reportHistoryError } = history;
   const { settingsSaving, settingsOpen } = settings;
-  const { selectionPasteNotice, createTextItem, copySelection, editItem, renameItem, updatePasteStack, handleEffect } = actions;
+  const { selectionPasteNotice, createTextItem, copySelection, editItem, renameItem, closeInlinePreview, updatePasteStack, handleEffect } = actions;
   return async function onKeydown(event: KeyboardEvent): Promise<void> {
     if (event.isComposing || selectionPasteNotice.value !== undefined) return;
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const closedId = previewItemId.value;
+        closeInlinePreview();
+        void nextTick(() => focusListCard(closedId));
+      }
+      return;
+    }
     if (settingsSaving.value && event.key === "Escape") { event.preventDefault(); return; }
     if (event.key === "Escape" && (context.shelfDrag.active || context.pointerReorderActive.value)) return;
     if (event.key === "Escape" && (isShelfMode || panelMode !== undefined)) {

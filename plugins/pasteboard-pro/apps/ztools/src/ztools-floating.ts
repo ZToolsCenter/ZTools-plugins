@@ -31,18 +31,19 @@ export function detectEmbeddedFloatingWindow(params: URLSearchParams): boolean {
 }
 
 export function setEmbeddedFloatingDataset(active: boolean): void {
-  if (typeof document === "undefined") return;
+  const dataset = typeof document === "undefined" ? undefined : document.documentElement?.dataset;
+  if (dataset === undefined) return;
   if (active) {
-    document.documentElement.dataset[FLOATING_DATASET_KEY] = "true";
+    dataset[FLOATING_DATASET_KEY] = "true";
   } else {
-    delete document.documentElement.dataset[FLOATING_DATASET_KEY];
+    delete dataset[FLOATING_DATASET_KEY];
   }
 }
 
 export function isEmbeddedFloatingActive(): boolean {
   return (
     typeof document !== "undefined" &&
-    document.documentElement.dataset[FLOATING_DATASET_KEY] === "true"
+    document.documentElement?.dataset?.[FLOATING_DATASET_KEY] === "true"
   );
 }
 
