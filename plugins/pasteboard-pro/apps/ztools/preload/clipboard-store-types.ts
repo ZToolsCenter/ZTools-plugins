@@ -102,6 +102,7 @@ export type MirrorHostHistoryOptions = Readonly<{
   ) => CanonicalClipboardRecord | Promise<CanonicalClipboardRecord>;
   onDuplicatePromoted?: (record: CanonicalClipboardRecord) => void | Promise<void>;
   onRecordImported?: (record: CanonicalClipboardRecord) => void | Promise<void>;
+  onCursorObserved?: (cursor: HostCursor) => void;
 }>;
 
 export type MirrorHostHistoryResult = Readonly<{
