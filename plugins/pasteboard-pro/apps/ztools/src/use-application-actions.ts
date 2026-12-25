@@ -152,7 +152,17 @@ export function useApplicationActions(
   }
 
   function openPreview(itemId: string): void {
+    if (context.isEmbeddedFloating) {
+      panelError.value = undefined;
+      previewItemId.value = itemId;
+      return;
+    }
     window.pasteboardPro?.openPanel("preview", itemPanelParams(itemId));
+  }
+
+  function closeInlinePreview(): void {
+    panelError.value = undefined;
+    previewItemId.value = undefined;
   }
 
   async function saveEditor(value: { title: string; text: string }): Promise<void> {
@@ -340,7 +350,7 @@ export function useApplicationActions(
     selectionPasteNotice, queueSaving, supportsGlobalQueue, editor, editorSaving,
     rotatingImage, panelError, clearPanelError,
     pasteItem, startSelectionQueue, copySelection, createTextItem, editItem, renameItem,
-    openPreview, saveEditor, pasteStackController, updatePasteStack, onPasteStackChanged, resetPasteStackSession,
+    openPreview, closeInlinePreview, saveEditor, pasteStackController, updatePasteStack, onPasteStackChanged, resetPasteStackSession,
     handleEffect, captureScreen, recognizeItem, rotateImage, quickLookItem,
   };
 }

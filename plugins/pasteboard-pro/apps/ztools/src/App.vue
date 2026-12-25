@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { nextTick, ref, watch } from "vue";
 import type { ShelfUiVersion } from "../preload/window-preferences";
 import Shelf from "./components/Shelf.vue";
 import ThemeImageBackdrop from "./components/ThemeImageBackdrop.vue";
@@ -13,9 +13,10 @@ import { defaultSmartPinboards } from "./smart-pinboards";
 import { usePasteboardApplication } from "./use-pasteboard-application";
 
 const {
-  panelMode, isShelfMode, hostCompatibility, requiresHostUpgrade, shortcutPlatform,
+  panelMode, isShelfMode, isEmbeddedFloating, hostCompatibility, requiresHostUpgrade, shortcutPlatform,
   state, pinboards, query, pagedHistory, historyTotal, hasMoreHistory, queryPending,
-  activePinboardId, previewItem, visibleItems, reorderEnabled,
+  activePinboardId, previewItem, previewItemId, previewImageItems, visibleItems, reorderEnabled,
+  selectPreviewItem,
   updateQuery, selectItem, focusLatestItem, selectPinboard, reorderVisibleItems,
   loadMoreHistory, createPinboard, renamePinboard, updatePinboardColor,
   reorderPinboard, deletePinboard, assignPinboard,
@@ -25,7 +26,7 @@ const {
   selectionPasteNotice, queueSaving, supportsGlobalQueue, editor, editorSaving,
   rotatingImage, panelError, clearPanelError,
   pasteItem, startSelectionQueue, createTextItem, editItem, renameItem,
-  openPreview, saveEditor, pasteStackController, updatePasteStack,
+  openPreview, closeInlinePreview, saveEditor, pasteStackController, updatePasteStack,
   captureScreen, recognizeItem, rotateImage, quickLookItem,
   status, paused, startupError, shelfView, canCaptureScreen, togglePause,
   openWhatsNew, closeWhatsNew, closeWindow, onHistoryCleared, pointerReorderActive,
@@ -43,6 +44,24 @@ function handleClosePanel(): void {
   clearPanelError();
   closeWindow();
 }
+function handleCloseInlinePreview(): void {
+  const closedId = previewItemId.value;
+  closeInlinePreview();
+  if (closedId !== undefined) void nextTick(() => shelfView.value?.focusItem(closedId));
+}
+function handleInlinePreviewPaste(itemId: string, plainText: boolean): void {
+  closeInlinePreview();
+  void pasteItem(itemId, plainText);
+}
+function handleSelectPreviewImage(itemId: string): void {
+  clearPanelError();
+  selectPreviewItem(itemId);
+}
+watch(previewItem, (item) => {
+  if (isEmbeddedFloating && item === undefined && previewItemId.value !== undefined) {
+    closeInlinePreview();
+  }
+});
 watch(previewUiVersion, (v) => {
   if (typeof document !== "undefined") {
     document.documentElement.dataset.pbUiVersion = v ?? windowPreferences.value.uiVersion;
@@ -81,7 +100,7 @@ watch(previewUiVersion, (v) => {
     <Shelf
       ref="shelfView"
       v-if="isShelfMode"
-      :inert="selectionPasteNotice !== undefined || settingsOpen"
+      :inert="selectionPasteNotice !== undefined || settingsOpen || (isEmbeddedFloating && previewItem !== undefined)"
       :items="visibleItems"
       :total="pagedHistory ? historyTotal : visibleItems.length"
       :has-more="hasMoreHistory"
@@ -130,6 +149,27 @@ watch(previewUiVersion, (v) => {
       @pointer-reorder-active="pointerReorderActive = $event"
       @reorder="reorderVisibleItems"
     />
+    <div
+      v-if="isShelfMode && isEmbeddedFloating && previewItem"
+      class="inline-preview-layer"
+    >
+      <Preview
+        standalone
+        :item="previewItem"
+        :image-items="previewImageItems"
+        :rotating="rotatingImage"
+        :error="panelError"
+        @close="handleCloseInlinePreview"
+        @clear-error="clearPanelError"
+        @select-image="handleSelectPreviewImage"
+        @paste="handleInlinePreviewPaste"
+        @ocr="recognizeItem"
+        @rotate="rotateImage($event.itemId, $event.quarterTurns)"
+        @quick-look="quickLookItem"
+        @edit="editItem"
+        @rename="renameItem"
+      />
+    </div>
     <SelectionPasteDialog
       v-if="selectionPasteNotice"
       :notice="selectionPasteNotice"
@@ -184,10 +224,12 @@ watch(previewUiVersion, (v) => {
       v-if="panelMode === 'preview' && previewItem"
       standalone
       :item="previewItem"
+      :image-items="previewImageItems"
       :rotating="rotatingImage"
       :error="panelError"
       @close="handleClosePanel"
       @clear-error="clearPanelError"
+      @select-image="handleSelectPreviewImage"
       @paste="pasteItem"
       @ocr="recognizeItem"
       @rotate="rotateImage($event.itemId, $event.quarterTurns)"
@@ -274,6 +316,12 @@ watch(previewUiVersion, (v) => {
   color: var(--pb-muted);
   font-size: 9px;
   transform: translateX(-50%);
+}
+
+.inline-preview-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
 }
 
 .panel-error-banner {

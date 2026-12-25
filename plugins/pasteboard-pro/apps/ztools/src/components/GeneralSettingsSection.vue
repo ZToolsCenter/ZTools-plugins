@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { MultiPasteMode, ShelfDockEdge } from "../../preload/window-preferences";
 import { CURRENT_APP_VERSION } from "../whats-new";
+import { DOCK_EDGE_HINT, DOCK_EDGE_OPTIONS } from "../ztools-floating";
 
 const props = defineProps<{
   dockEdge: ShelfDockEdge;
@@ -19,12 +20,7 @@ const emit = defineEmits<{
   showWhatsNew: [];
 }>();
 
-const dockOptions: readonly (readonly [ShelfDockEdge, string])[] = [
-  ["bottom", "下方"],
-  ["top", "上方"],
-  ["left", "左侧"],
-  ["right", "右侧"],
-];
+const dockOptions: readonly (readonly [ShelfDockEdge, string])[] = DOCK_EDGE_OPTIONS;
 const multiPasteOptions: readonly (readonly [MultiPasteMode, string])[] = [
   ["batch", "一次性多条"],
   ["queue", "逐一粘贴队列"],
@@ -35,7 +31,7 @@ const multiPasteOptions: readonly (readonly [MultiPasteMode, string])[] = [
   <div class="settings-page__intro"><strong>窗口与粘贴</strong><span>决定列表出现在哪里，以及多选后如何执行。</span></div>
   <fieldset class="option-field">
     <legend>显示位置</legend>
-    <div class="option-grid option-grid--four">
+    <div class="option-grid option-grid--five">
       <label v-for="option in dockOptions" :key="option[0]">
         <input
           :checked="props.dockEdge === option[0]"
@@ -47,7 +43,7 @@ const multiPasteOptions: readonly (readonly [MultiPasteMode, string])[] = [
         <span>{{ option[1] }}</span>
       </label>
     </div>
-    <small>每次唤起都会贴在当前鼠标所在屏幕的对应边缘。</small>
+    <small>{{ DOCK_EDGE_HINT }}</small>
   </fieldset>
   <fieldset class="option-field">
     <legend>多选粘贴</legend>

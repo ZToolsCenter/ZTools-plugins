@@ -3,6 +3,7 @@ import { queryAfterTypeToSearch } from "./type-to-search";
 import { isListNavigationKey, shouldResumeListControl } from "./list-control-key";
 import { shelfKeyboardRoute } from "./keyboard-routing";
 import { hasAnyCommandModifier, matchesPrimaryShortcut } from "./platform-shortcuts";
+import { focusEmbeddedHostSearch } from "./ztools-floating";
 import type { ApplicationWindowContext } from "./application-window-context";
 import type { ApplicationHistory } from "./use-application-history";
 import type { ApplicationSettings } from "./use-application-settings";
@@ -16,25 +17,42 @@ export function createApplicationKeyboardHandler(
   togglePause: () => Promise<void>,
   focusListCard: (itemId: string | undefined) => void,
 ) {
-  const { isShelfMode, panelMode, shortcutPlatform } = context;
-  const { state, query, queryPending, activePinboardId, visibleItems, pagedHistory, hasMoreHistory, focusedItem, updateQuery, reportHistoryError } = history;
+  const { isEmbeddedFloating, isShelfMode, panelMode, shortcutPlatform } = context;
+  const { state, query, queryPending, activePinboardId, visibleItems, pagedHistory, hasMoreHistory, focusedItem, previewItemId, updateQuery, reportHistoryError } = history;
   const { settingsSaving, settingsOpen } = settings;
-  const { selectionPasteNotice, createTextItem, copySelection, editItem, renameItem, updatePasteStack, handleEffect } = actions;
+  const { selectionPasteNotice, createTextItem, copySelection, editItem, renameItem, closeInlinePreview, updatePasteStack, handleEffect } = actions;
   return async function onKeydown(event: KeyboardEvent): Promise<void> {
     if (event.isComposing || selectionPasteNotice.value !== undefined) return;
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        const closedId = previewItemId.value;
+        closeInlinePreview();
+        void nextTick(() => focusListCard(closedId));
+      }
+      return;
+    }
     if (settingsSaving.value && event.key === "Escape") { event.preventDefault(); return; }
     if (event.key === "Escape" && (context.shelfDrag.active || context.pointerReorderActive.value)) return;
     if (event.key === "Escape" && (isShelfMode || panelMode !== undefined)) {
+      if (panelMode !== undefined) {
+        event.preventDefault();
+        window.close();
+        return;
+      }
+      if (isEmbeddedFloating) return;
       event.preventDefault();
-      if (isShelfMode) void context.dismissShelf({ restorePreviousWindow: true });
-      else window.close();
+      void context.dismissShelf({ restorePreviousWindow: true });
       return;
     }
     if (!isShelfMode) return;
     if (settingsOpen.value) return;
     if (matchesPrimaryShortcut(event, shortcutPlatform, "f")) {
       event.preventDefault();
-      document.querySelector<HTMLInputElement>("[data-pb-search]")?.focus();
+      if (!focusEmbeddedHostSearch()) {
+        document.querySelector<HTMLInputElement>("[data-pb-search]")?.focus();
+      }
       return;
     }
     if (matchesPrimaryShortcut(event, shortcutPlatform, "n")) {
