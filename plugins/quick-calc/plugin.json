@@ -1,0 +1,47 @@
+{
+  "name": "quick-calc",
+  "title": "快捷算式计算器",
+  "version": "1.0.1",
+  "description": "在搜索栏输入 1280−15% 即得折后价 1088，回车复制。支持小数、负数、括号、乘方、开方和连续折扣，最近 6 条算式可接着算。",
+  "author": "baifagg",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "platform": [
+    "win32",
+    "darwin",
+    "linux"
+  ],
+  "pluginSetting": {
+    "height": 440,
+    "single": true
+  },
+  "features": [
+    {
+      "code": "quick-calc-push",
+      "explain": "搜索栏直接算折扣、加价、四则运算、乘方和开方，选中结果即可复制",
+      "icon": "logo.png",
+      "mainPush": true,
+      "cmds": [
+        {
+          "type": "regex",
+          "label": "快捷算式计算",
+          "match": "/^\\s*(?:[+\\-−＋－(（√]|(?:[sS][qQ][rR][tT]\\s*\\())*\\d(?:[\\d\\s,.+\\-−*×÷/^%()（）＋－＊／√。]|[sS][qQ][rR][tT])*$/",
+          "minLength": 1
+        }
+      ]
+    },
+    {
+      "code": "quick-calc-open",
+      "explain": "继续编辑算式，点选最近 6 条记录复用算式或结果",
+      "icon": "logo.png",
+      "cmds": [
+        "速算",
+        "算式",
+        "算式计算",
+        "qcalc",
+        "jsq"
+      ]
+    }
+  ]
+}
