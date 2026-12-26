@@ -2,6 +2,7 @@ import { MirrorImageRetryPendingError } from "./clipboard-history-mirror";
 import { detachDatabaseCommitLock } from "./clipboard-write-coordinator";
 import {
   mirrorHostHistory,
+  type HostCursor,
   type MirrorHostHistoryResult,
 } from "./clipboard-store";
 import type { HistoryRequest } from "./history-page";
@@ -163,6 +164,7 @@ export function registerPrimaryIpcListeners(input: Readonly<{
   hideMainWindow: (restorePreviousWindow?: boolean) => void;
   activeDisplay: () => ShelfDisplay;
   handleClearRequest: (id: unknown) => void;
+  onShelfHidden?: () => void;
   repositionShelf: (edge: "top" | "bottom" | "left" | "right") => Promise<void>;
   triggerFastHistoryMirror: () => void;
   requestHistoryMirror: () => void;
@@ -176,6 +178,7 @@ export function registerPrimaryIpcListeners(input: Readonly<{
     hideMainWindow,
     activeDisplay,
     handleClearRequest,
+    onShelfHidden,
     repositionShelf,
     triggerFastHistoryMirror,
     requestHistoryMirror,
@@ -201,8 +204,9 @@ export function registerPrimaryIpcListeners(input: Readonly<{
   ipcRenderer.on(HIDE_SHELF_CHANNEL, (_event, value) => {
     const options = parsedHideShelfOptions(value);
     const didHide = shelfWindows.hide?.(options?.showSeq, options?.requestId) ?? false;
-    if (didHide && options?.restorePreviousWindow === true) {
-      hideMainWindow(true);
+    if (didHide) {
+      onShelfHidden?.();
+      if (options?.restorePreviousWindow === true) hideMainWindow(true);
     }
     if (options?.requestId !== undefined) {
       shelfWindows.notifyHideAck?.({ requestId: options.requestId, hidden: didHide });
@@ -329,21 +333,35 @@ export async function executeCoordinatorHistoryMirror(input: Readonly<{
   broadcastHistoryChanged: (changes?: readonly string[]) => void;
   scheduleVaultSync: () => Promise<SyncSettings>;
   reportSynchronizationError: (error: unknown) => void;
+  onCursorObserved?: (cursor: HostCursor) => void;
+  now?: () => number;
 }>): Promise<MirrorHostHistoryResult> {
   const {
-    isCurrent,
-    ztools,
-    window,
-    services,
-    runRetentionIfDue,
-    broadcastHistoryChanged,
-    scheduleVaultSync,
-    reportSynchronizationError,
+    isCurrent, ztools, window, services, runRetentionIfDue,
+    broadcastHistoryChanged, scheduleVaultSync, reportSynchronizationError,
+    onCursorObserved, now = Date.now,
   } = input;
   const { database, listOrderStore, privacyStore, store, syncRepository } = services;
   if (!isCurrent()) throw new ImageRetryCancelledError();
   const privacy = await privacyStore.get();
   if (!isCurrent()) throw new ImageRetryCancelledError();
+  let dirtySinceLastFlush = 0;
+  let flushedAny = false;
+  let anyMutated = false;
+  let lastFlushAt = now();
+  const maybeFlushProgressively = () => {
+    anyMutated = true;
+    dirtySinceLastFlush += 1;
+    if (!(services.shelfWindows?.isLocallyVisible?.() ?? services.shelfWindows?.isOpen?.() ?? false)) return;
+    const elapsed = now() - lastFlushAt;
+    if (!flushedAny ? dirtySinceLastFlush < 8 && elapsed < 80 : elapsed < 250) return;
+    const changes = takeRecordChanges(database);
+    if (changes.length === 0) return;
+    flushedAny = true;
+    dirtySinceLastFlush = 0;
+    lastFlushAt = now();
+    broadcastHistoryChanged(changes);
+  };
   let result: MirrorHostHistoryResult;
   try {
     result = await mirrorHostHistory(ztools.clipboard, store, {
@@ -362,23 +380,30 @@ export async function executeCoordinatorHistoryMirror(input: Readonly<{
         }),
       onDuplicatePromoted: async (promotedRecord) => {
         await listOrderStore.promoteAllScope(promotedRecord.item.id);
+        maybeFlushProgressively();
       },
       onRecordImported: (importedRecord) => {
         detachDatabaseCommitLock(() => {
           services.urlMetadataScheduler?.enqueueRecord(importedRecord);
         });
+        maybeFlushProgressively();
       },
+      ...(onCursorObserved === undefined ? {} : { onCursorObserved }),
     });
   } catch (error) {
     try {
       const pendingChanges = takeRecordChanges(database);
-      broadcastHistoryChanged(pendingChanges.length > 0 ? pendingChanges : undefined);
+      if (pendingChanges.length > 0 || !flushedAny) {
+        broadcastHistoryChanged(pendingChanges.length > 0 ? pendingChanges : undefined);
+      }
       if (
         error instanceof MirroredImagePersistenceError ||
         error instanceof MirrorImageRetryPendingError
       ) {
         await runRetentionIfDue(privacy);
-        if (pendingChanges.length > 0) {
+        const retentionChanges = takeRecordChanges(database);
+        if (retentionChanges.length > 0) broadcastHistoryChanged(retentionChanges);
+        if (pendingChanges.length > 0 || flushedAny || anyMutated || retentionChanges.length > 0) {
           void scheduleVaultSync().catch(reportSynchronizationError);
         }
       }
@@ -388,10 +413,14 @@ export async function executeCoordinatorHistoryMirror(input: Readonly<{
     throw error;
   }
   window.dispatchEvent(new CustomEvent(HISTORY_MIRRORED_CHANNEL, { detail: result }));
-  await runRetentionIfDue(privacy);
   const pendingChanges = takeRecordChanges(database);
-  if (result.imported > 0 || pendingChanges.length > 0) {
+  if (pendingChanges.length > 0 || (result.imported > 0 && !flushedAny)) {
     broadcastHistoryChanged(pendingChanges.length > 0 ? pendingChanges : undefined);
+  }
+  await runRetentionIfDue(privacy);
+  const retentionChanges = takeRecordChanges(database);
+  if (retentionChanges.length > 0) broadcastHistoryChanged(retentionChanges);
+  if (result.imported > 0 || flushedAny || anyMutated || pendingChanges.length > 0 || retentionChanges.length > 0) {
     void scheduleVaultSync().catch(reportSynchronizationError);
   }
   return result;
