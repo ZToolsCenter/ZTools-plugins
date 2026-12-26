@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "rscode-plugin",
+  "title": "RSCode 最近项目",
+  "description": "打开 RSCode 最近项目与文件，支持模糊搜索与一键启动",
+  "author": "zl",
+  "version": "1.0.0",
+  "platform": ["darwin", "win32"],
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "all",
+      "explain": "快速打开 RSCode 最近项目与文件",
+      "cmds": ["RSCode", "RS", "RSC", "rscode"]
+    }
+  ]
+}
