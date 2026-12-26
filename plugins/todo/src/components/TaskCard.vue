@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
+import { copyText } from '../todo/clipboard'
 import { formatDateLabel } from '../todo/date'
 import { renderMarkdown } from '../todo/markdown'
 import type { TodoItem } from '../todo/types'
@@ -18,6 +19,8 @@ const props = defineProps<{
   dropAfter: boolean
   /** 是否渲染拖动手柄（仅待处理分组）。 */
   showHandle: boolean
+  /** 是否显示派生（添加子待办）入口。 */
+  canDerive?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -33,6 +36,7 @@ const emit = defineEmits<{
   dragEnd: []
   armDrag: []
   disarmDrag: []
+  derive: []
 }>()
 
 /** 渲染后的安全 HTML；关闭 Markdown 时为空。 */
@@ -47,6 +51,28 @@ const completedText = computed(() => {
 
 /** 创建时间文本。 */
 const createdText = computed(() => `创建于 ${formatDateLabel(props.item.createdAt)}`)
+
+/** 复制成功反馈是否处于显示期。 */
+const copied = ref(false)
+let copyTimer: number | null = null
+
+/**
+ * 复制当前待办文字（保留换行），并在按钮上短暂显示成功反馈。
+ * @returns 无返回值。
+ */
+async function handleCopy(): Promise<void> {
+  if (!(await copyText(props.item.text))) return
+  copied.value = true
+  if (copyTimer !== null) window.clearTimeout(copyTimer)
+  copyTimer = window.setTimeout(() => {
+    copied.value = false
+    copyTimer = null
+  }, 1200)
+}
+
+onBeforeUnmount(() => {
+  if (copyTimer !== null) window.clearTimeout(copyTimer)
+})
 
 /**
  * 编辑框输入时同步文本。
@@ -168,9 +194,42 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       </template>
     </div>
 
+    <button
+      v-if="canDerive"
+      type="button"
+      class="derive-btn"
+      title="派生子待办"
+      aria-label="派生子待办"
+      @click.stop="emit('derive')"
+      @dblclick.stop
+    >
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3.8 2.8v4.4c0 1.4.9 2.3 2.3 2.3h2.4" />
+        <path d="M10.8 6.6v3.8M8.9 8.5h3.8" />
+      </svg>
+    </button>
+
     <button type="button" class="delete-btn" title="删除任务" aria-label="删除任务" @click.stop="emit('remove')">
       <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
         <path d="M4 4l8 8M12 4l-8 8" />
+      </svg>
+    </button>
+
+    <button
+      type="button"
+      class="copy-btn"
+      :class="{ copied }"
+      :title="copied ? '已复制' : '复制待办文字'"
+      :aria-label="copied ? '已复制' : '复制待办文字'"
+      @click.stop="handleCopy"
+      @dblclick.stop
+    >
+      <svg v-if="!copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="5.4" y="5.4" width="7" height="7" rx="1.4" />
+        <path d="M3.4 10.4V4.1c0-.66.54-1.2 1.2-1.2h5.5" />
+      </svg>
+      <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 8.2 6.2 11.4 12.8 4.6" />
       </svg>
     </button>
   </article>
@@ -348,7 +407,9 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   outline: none;
 }
 
-.delete-btn {
+.derive-btn,
+.delete-btn,
+.copy-btn {
   display: grid;
   flex: none;
   place-items: center;
@@ -360,10 +421,26 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
+/* 派生与删除：悬停或选中该条时显示；复制按钮仅在该条悬停（或键盘聚焦）时显示。 */
+.task-card:hover .derive-btn,
+.task-card.selected .derive-btn,
+.derive-btn:focus-visible,
 .task-card:hover .delete-btn,
 .task-card.selected .delete-btn,
-.delete-btn:focus-visible {
+.delete-btn:focus-visible,
+.task-card:hover .copy-btn,
+.copy-btn:focus-visible {
   opacity: 1;
+}
+
+.derive-btn:hover,
+.copy-btn:hover {
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+  color: var(--plugin-accent, #2f6bff);
+}
+
+.copy-btn.copied {
+  color: var(--plugin-accent, #2f6bff);
 }
 
 .delete-btn:hover {
@@ -371,13 +448,17 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   color: var(--plugin-danger, #e5484d);
 }
 
-.delete-btn svg {
+.derive-btn svg,
+.delete-btn svg,
+.copy-btn svg {
   width: 13px;
   height: 13px;
 }
 
 @media (hover: none) {
   .delete-btn,
+  .derive-btn,
+  .copy-btn,
   .drag-handle {
     opacity: 1;
   }
