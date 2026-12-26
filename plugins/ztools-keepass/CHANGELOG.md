@@ -2,6 +2,14 @@
 
 本文件记录 ztools-keepass 插件的版本变更。格式遵循 Keep a Changelog。
 
+## 1.3.0 - 2026-12-25
+
+### Added
+- 简体中文界面：内置 KeeWeb 官方 zh-CN 语言包（774 条文案，对应 KeeWeb 1.18.7 时期翻译），首次启动默认中文，设置页语言列表可选「简体中文」
+
+### Fixed
+- 修复打开插件后焦点仍停在 ZTools 顶部搜索框的问题：解锁屏期间不再调用 `setSubInput`（并主动 `removeSubInput` 释放顶栏），解锁完成后再以 `isFocus=false` 挂回搜索转发，顶栏不再抢主密码框的焦点
+
 ## 1.2.1 - 2026-11-20
 
 ### Fixed
