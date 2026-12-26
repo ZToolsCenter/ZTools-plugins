@@ -1,6 +1,8 @@
 import { computed, ref, watch } from 'vue'
 import { doneSectionOf } from './date'
 import { flushSave, loadState, scheduleSave } from './storage'
+import { buildTodoTree, findSiblings, flattenTree } from './tree'
+import type { TodoTreeNode } from './tree'
 import type { DoneSection, GroupId, TodoItem, TodoSettings, TodoState } from './types'
 
 /** 更早分区首批渲染条数。 */
@@ -65,9 +67,15 @@ export function useTodoList() {
     return item.text.toLowerCase().includes(value)
   }
 
-  const pendingItems = computed<TodoItem[]>(() =>
-    state.value.items.filter((item) => !item.done && matches(item)),
+  const pendingTree = computed<TodoTreeNode[]>(() =>
+    buildTodoTree(
+      state.value.items,
+      (item) => !item.done && matches(item),
+      keyword.value.length === 0,
+    ),
   )
+
+  const pendingItems = computed<TodoItem[]>(() => flattenTree(pendingTree.value))
 
   const doneItems = computed<TodoItem[]>(() => state.value.items.filter((item) => item.done && matches(item)))
 
@@ -112,18 +120,37 @@ export function useTodoList() {
 
   const totalCount = computed(() => state.value.items.length)
 
+  /** 因祖先已完成而折叠收起的待处理任务数量。 */
+  const foldedPendingCount = computed(() => {
+    if (keyword.value) return 0
+    const visible = new Set(
+      flattenTree(buildTodoTree(state.value.items, (item) => !item.done)).map((item) => item.id),
+    )
+    let count = 0
+    for (const item of state.value.items) {
+      if (!item.done && !visible.has(item.id)) count += 1
+    }
+    return count
+  })
+
   const subtitle = computed(() => {
     if (keyword.value) {
       const total = activeGroup.value === 'pending' ? pendingItems.value.length : doneItems.value.length
       return `${total} 项匹配`
     }
-    const total = activeGroup.value === 'pending' ? pendingItems.value.length : doneItems.value.length
+    const total = activeGroup.value === 'pending' ? counts.value.pending : doneItems.value.length
     return `${total} 项`
   })
 
   const emptyText = computed(() => {
     if (keyword.value) return '没有匹配的任务'
-    return activeGroup.value === 'pending' ? '没有待处理的任务' : '还没有已完成的任务'
+    if (activeGroup.value === 'pending') {
+      if (foldedPendingCount.value > 0) {
+        return `没有可显示的待处理任务（${foldedPendingCount.value} 项子待办已随前置待办折叠）`
+      }
+      return '没有待处理的任务'
+    }
+    return '还没有已完成的任务'
   })
 
   /**
@@ -140,22 +167,35 @@ export function useTodoList() {
   }
 
   /**
-   * 新建任务，保留换行并归入待处理分组顶部。
+   * 新建任务，保留换行并归入待处理分组顶部；指定 parentId 时作为该待办的子待办插入其下方。
    * @param text 任务文本。
-   * @returns 新任务 id；空文本返回 null。
+   * @param parentId 父待办 id；根任务传 null。
+   * @returns 新任务 id；空文本或父待办不存在/已完成时返回 null。
    */
-  function addTask(text: string): string | null {
+  function addTask(text: string, parentId: string | null = null): string | null {
     const value = text.trim()
     if (!value) return null
+    let resolvedParentId: string | null = null
+    if (parentId) {
+      const parent = state.value.items.find((entry) => entry.id === parentId)
+      if (!parent || parent.done) return null
+      resolvedParentId = parent.id
+    }
     const item: TodoItem = {
       id: createId(),
       text: value,
       done: false,
       createdAt: Date.now(),
       completedAt: null,
+      parentId: resolvedParentId,
     }
     commit(() => {
-      state.value.items.unshift(item)
+      if (resolvedParentId) {
+        const parentIndex = state.value.items.findIndex((entry) => entry.id === resolvedParentId)
+        state.value.items.splice(parentIndex + 1, 0, item)
+      } else {
+        state.value.items.unshift(item)
+      }
     })
     activeGroup.value = 'pending'
     selectedId.value = item.id
@@ -182,6 +222,10 @@ export function useTodoList() {
   function removeTask(id: string): void {
     commit(() => {
       state.value.items = state.value.items.filter((item) => item.id !== id)
+      // 子待办保留并提升为根任务，避免悬空 parentId 影响同级排序。
+      for (const item of state.value.items) {
+        if (item.parentId === id) item.parentId = null
+      }
     })
     if (editingId.value === id) cancelEdit()
   }
@@ -192,7 +236,12 @@ export function useTodoList() {
    */
   function clearCompleted(): void {
     commit(() => {
-      state.value.items = state.value.items.filter((item) => !item.done)
+      const remaining = state.value.items.filter((item) => !item.done)
+      const ids = new Set(remaining.map((item) => item.id))
+      for (const item of remaining) {
+        if (item.parentId && !ids.has(item.parentId)) item.parentId = null
+      }
+      state.value.items = remaining
     })
     if (editingId.value && !state.value.items.some((item) => item.id === editingId.value)) {
       cancelEdit()
@@ -237,9 +286,9 @@ export function useTodoList() {
   }
 
   /**
-   * 在数组中把任务移动到目标位置（仅待处理分组使用）。
+   * 在同一个父待办下把任务移动到同级目标位置（仅待处理分组使用）。
    * @param sourceId 被拖动任务 id。
-   * @param targetId 目标任务 id。
+   * @param targetId 同级目标任务 id。
    * @param placeBefore 是否插入到目标之前。
    * @returns 无返回值。
    */
@@ -250,6 +299,7 @@ export function useTodoList() {
       const from = items.findIndex((item) => item.id === sourceId)
       const to = items.findIndex((item) => item.id === targetId)
       if (from < 0 || to < 0) return
+      if ((items[from].parentId ?? null) !== (items[to].parentId ?? null)) return
       const [moved] = items.splice(from, 1)
       const targetIndex = items.findIndex((item) => item.id === targetId)
       items.splice(placeBefore ? targetIndex : targetIndex + 1, 0, moved)
@@ -258,13 +308,13 @@ export function useTodoList() {
   }
 
   /**
-   * 按相对位移移动待处理任务（键盘兜底）。
+   * 按相对位移在同一级任务中移动待处理任务（键盘兜底）。
    * @param id 任务 id。
    * @param delta -1 上移，1 下移。
    * @returns 无返回值。
    */
   function moveTaskBy(id: string, delta: number): void {
-    const list = pendingItems.value
+    const list = findSiblings(pendingTree.value, id) ?? []
     const index = list.findIndex((item) => item.id === id)
     if (index < 0) return
     const target = list[index + delta]
@@ -330,6 +380,7 @@ export function useTodoList() {
     totalCount,
     subtitle,
     emptyText,
+    pendingTree,
     pendingItems,
     recentDone,
     olderDone,
