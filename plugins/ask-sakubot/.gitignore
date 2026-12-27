@@ -1,0 +1,48 @@
+# 依赖（pnpm 使用全局 store，node_modules 只保留本地链接）
+node_modules/
+.pnpm-store/
+
+# 构建产物：Vue/Vite 源码由 vite build 输出到 src-ztools/dist
+# src-ztools/ 下的 plugin.json、logo.png、preload/ 是插件源码，需要提交
+src-ztools/dist/
+*.zpx
+
+# TypeScript / 构建工具缓存
+*.tsbuildinfo
+.vite/
+.eslintcache
+.stylelintcache
+
+# 本地环境变量与私有配置（可能包含 SakuBot 实例地址、密钥等，不要提交）
+# 保留示例模板，便于协作者对照配置
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# 日志
+logs/
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# 测试覆盖率
+coverage/
+
+# 编辑器 / IDE
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.sw?
+*~
+
+# 操作系统生成的杂项文件
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# Vite 加载配置时可能残留的临时文件
+vite.config.*.timestamp-*

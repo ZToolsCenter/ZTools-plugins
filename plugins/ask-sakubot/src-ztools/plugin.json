@@ -1,0 +1,19 @@
+{
+  "$schema": "../node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "ask-sakubot",
+  "title": "问问 SakuBot",
+  "description": "向自己的 SakuBot 实例提问，实时接收本次回复。",
+  "author": "Sakulin",
+  "version": "0.1.8",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": { "main": "http://localhost:5173" },
+  "features": [
+    {
+      "code": "ask",
+      "explain": "向 SakuBot 发起单次询问",
+      "cmds": ["问问 SakuBot", "SakuBot", "问问", { "type": "over", "label": "问问 SakuBot" }]
+    }
+  ]
+}
