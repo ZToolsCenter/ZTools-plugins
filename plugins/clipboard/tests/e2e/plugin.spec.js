@@ -65,12 +65,20 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
     const host = await app.firstWindow()
     await expect(host.locator('.search-input')).toBeVisible()
 
-    // 注入固定历史记录，仅在本次实例验证正文渲染。
+    // 模拟旧宿主忽略类型参数，混合分页中只有首条和第 41 条是文本。
     await app.evaluate(({ ipcMain }, content) => {
+      const now = Date.now()
+      const records = [
+        { id: 'clipboard-build-check', type: 'text', content, timestamp: now },
+        ...Array.from({ length: 39 }, (_, i) => ({
+          id: 'file-' + i, type: 'file', files: [], timestamp: now - i - 1
+        })),
+        { id: 'older', type: 'text', content: '三天前的文本', timestamp: now - 3 * 86400000 }
+      ]
       ipcMain.removeHandler('clipboard:get-history')
       ipcMain.handle('clipboard:get-history', (_event, page, pageSize) => ({
-        items: [{ id: 'clipboard-build-check', type: 'text', content, timestamp: Date.now() }],
-        total: 1,
+        items: records.slice((page - 1) * pageSize, page * pageSize),
+        total: records.length,
         page,
         pageSize
       }))
@@ -105,6 +113,10 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
     const inClipboard = evaluateView.bind(null, app, pageUrl)
     await expect.poll(() => inClipboard('document.querySelector(".clipboard-item")?.textContent'))
       .toContain(recordText)
+    await inClipboard('document.querySelectorAll(".tab-item")[1].click()')
+    await expect.poll(() => inClipboard('document.querySelector(".clipboard-list")?.textContent'))
+      .toContain('三天前的文本')
+    expect(await inClipboard('document.querySelectorAll(".clipboard-item").length')).toBe(2)
     expect(await inClipboard('window.clipboardActionPreferences.read()'))
       .toEqual({ doubleClick: 'paste', enter: 'paste' })
     await inClipboard('document.querySelector(".settings-btn").click()')

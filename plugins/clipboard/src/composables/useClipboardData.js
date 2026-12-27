@@ -1,6 +1,6 @@
-import { ref, computed } from 'vue'
-import { formatTime } from '@/utils/format'
-import { PAGE_SIZE } from '@/constants'
+import { ref } from 'vue'
+import { formatTime } from '../utils/format.js'
+import { PAGE_SIZE } from '../constants/index.js'
 
 /**
  * 转换API数据为显示格式
@@ -72,21 +72,13 @@ const transformClipboardItem = (item) => {
  * @param {import('vue').Ref<Array>} favorites
  */
 export function useClipboardData(activeTab, searchText, favorites) {
-  const clipboardData = ref([])
+  const filteredData = ref([])
   const loading = ref(false)
   const loadingMore = ref(false)
-  const total = ref(0)
-  const currentPage = ref(1)
-  const hasMore = ref(true)
+  const hasMore = ref(false)
   const expandedItems = ref(new Set())
-
-  // 根据当前tab筛选数据
-  const filteredData = computed(() => {
-    if (activeTab.value === 'all' || activeTab.value === 'favorite') {
-      return clipboardData.value
-    }
-    return clipboardData.value.filter(item => item.type === activeTab.value)
-  })
+  let generation = 0
+  let nextPage = 1
 
   // 切换展开/收起
   const toggleExpand = (id) => {
@@ -97,82 +89,89 @@ export function useClipboardData(activeTab, searchText, favorites) {
     }
   }
 
-  const isExpanded = (id) => {
-    return expandedItems.value.has(id)
-  }
-
-  // 获取剪贴板历史
+  /**
+   * 加载当前分类的历史。旧宿主会忽略类型参数，按实际读取的混合页数继续翻页。
+   * @param {boolean} append 是否追加到当前列表。
+   * @returns {Promise<void>} 当前请求结束或被新查询替代后完成。
+   */
   const fetchClipboardHistory = async (append = false) => {
     if (append) {
-      if (loadingMore.value || !hasMore.value) return
+      if (loading.value || loadingMore.value || !hasMore.value) return
       loadingMore.value = true
     } else {
+      // 切换分类、关键词或刷新后，上一轮请求不得再提交数据和加载状态。
+      generation++
+      nextPage = 1
+      hasMore.value = false
+      loadingMore.value = false
       loading.value = true
+      filteredData.value = []
     }
 
+    const request = generation
+    const tab = activeTab.value
+    const keyword = searchText.value || undefined
+    const type = tab === 'all' ? undefined : tab
     try {
-      if (activeTab.value === 'favorite') {
-        clipboardData.value = favorites.value
-        total.value = favorites.value.length
-        hasMore.value = false
+      if (tab === 'favorite') {
+        filteredData.value = favorites.value
         return
       }
 
-      const result = await window.ztools.clipboard.getHistory(
-        currentPage.value,
-        PAGE_SIZE,
-        searchText.value || undefined
-      )
+      const items = []
+      let more
+      do {
+        const page = nextPage
+        const result = await window.ztools.clipboard.getHistory(
+          page, PAGE_SIZE, keyword, type ? { type } : undefined
+        )
+        if (request !== generation) return
 
-      const newItems = result.items.map(transformClipboardItem)
+        // 以宿主原始分页为准，跳过旧宿主返回的其他类型和空分类页。
+        for (const item of result.items) {
+          if (!type || item.type === type) items.push(transformClipboardItem(item))
+        }
+        nextPage = page + 1
+        more = result.items.length > 0 && page * PAGE_SIZE < result.total
+      } while (more && items.length === 0)
 
-      if (append) {
-        clipboardData.value = [...clipboardData.value, ...newItems]
-      } else {
-        clipboardData.value = newItems
-      }
-
-      total.value = result.total
-      hasMore.value = clipboardData.value.length < result.total
+      if (append) filteredData.value.push(...items)
+      else filteredData.value = items
+      hasMore.value = more
     } catch (error) {
+      if (request !== generation) return
       console.error('获取剪贴板历史失败:', error)
-      if (!append) {
-        clipboardData.value = []
-      }
       hasMore.value = false
     } finally {
-      loading.value = false
-      loadingMore.value = false
+      if (request === generation) {
+        loading.value = false
+        loadingMore.value = false
+      }
     }
   }
 
-  const loadMore = () => {
-    if (!hasMore.value || loadingMore.value) return
-    currentPage.value++
-    fetchClipboardHistory(true)
-  }
+  const loadMore = () => fetchClipboardHistory(true)
 
+  /**
+   * 回到列表顶部并从第一页重新加载。
+   * @param {import('vue').Ref} clipboardListRef 列表组件或滚动容器。
+   * @returns {Promise<void>} 首批记录加载完成后结束。
+   */
   const reload = (clipboardListRef) => {
     if (clipboardListRef?.value) {
-      // 支持组件实例（通过 $el）和原生 DOM 元素
       const el = clipboardListRef.value.$el || clipboardListRef.value
       el.scrollTop = 0
     }
-    currentPage.value = 1
-    hasMore.value = true
-    fetchClipboardHistory()
+    return fetchClipboardHistory()
   }
 
   return {
-    clipboardData,
     loading,
     loadingMore,
-    total,
     hasMore,
     expandedItems,
     filteredData,
     toggleExpand,
-    isExpanded,
     fetchClipboardHistory,
     loadMore,
     reload

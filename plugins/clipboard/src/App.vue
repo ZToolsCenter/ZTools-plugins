@@ -206,13 +206,6 @@ const deleteConfirmMessage = computed(() => {
     : '确定要删除这条剪贴板记录吗？'
 })
 
-const handleScroll = (event) => {
-  const container = event.target
-  if (container.scrollTop + container.clientHeight >= container.scrollHeight - 100) {
-    loadMore()
-  }
-}
-
 const showClearConfirm = ref(false)
 
 const clearClipboard = async () => {
@@ -408,7 +401,7 @@ onUnmounted(() => {
         @toggle-expand="toggleExpand"
         @delete-favorite="handleDeleteFavorite"
         @reorder-favorite="handleReorderFavorite"
-        @scroll="handleScroll"
+        @load-more="loadMore"
       />
     </div>
 
