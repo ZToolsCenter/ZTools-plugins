@@ -30,6 +30,8 @@ export interface TodoSettings {
   showCompletedAt: boolean
   /** 已完成列表是否按「近三天 / 更早」分区。 */
   groupDoneByDate: boolean
+  /** 复制所有子分支下的待办时是否分行输出（true：每项一行；false：多行合并）。 */
+  copySubtreeMultiline: boolean
 }
 
 /** 持久化的完整状态。 */

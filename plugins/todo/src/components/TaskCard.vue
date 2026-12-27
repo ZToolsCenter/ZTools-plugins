@@ -21,6 +21,12 @@ const props = defineProps<{
   showHandle: boolean
   /** 是否显示派生（添加子待办）入口。 */
   canDerive?: boolean
+  /** 子分支拖拽手柄的层级编号（根任务为空字符串，使用六点图标）。 */
+  handleLabel?: string
+  /** 层级循环色阶（0=数字，1=大写字母，2=小写字母，-1=根节点）。 */
+  depthCycle?: number
+  /** 复制所有子分支下的待办时写入的文本；非空时显示「复制所有子分支」按钮。 */
+  branchText?: string
 }>()
 
 const emit = defineEmits<{
@@ -52,12 +58,16 @@ const completedText = computed(() => {
 /** 创建时间文本。 */
 const createdText = computed(() => `创建于 ${formatDateLabel(props.item.createdAt)}`)
 
-/** 复制成功反馈是否处于显示期。 */
+/** 单条复制成功反馈是否处于显示期。 */
 const copied = ref(false)
 let copyTimer: number | null = null
 
+/** 分支复制成功反馈是否处于显示期。 */
+const branchCopied = ref(false)
+let branchCopyTimer: number | null = null
+
 /**
- * 复制当前待办文字（保留换行），并在按钮上短暂显示成功反馈。
+ * 复制单条待办文字（保留换行），并在按钮上短暂显示成功反馈。
  * @returns 无返回值。
  */
 async function handleCopy(): Promise<void> {
@@ -70,8 +80,24 @@ async function handleCopy(): Promise<void> {
   }, 1200)
 }
 
+/**
+ * 复制当前待办及其所有子分支下的待办文字，并在按钮上短暂显示成功反馈。
+ * @returns 无返回值。
+ */
+async function handleCopyBranch(): Promise<void> {
+  if (!props.branchText) return
+  if (!(await copyText(props.branchText))) return
+  branchCopied.value = true
+  if (branchCopyTimer !== null) window.clearTimeout(branchCopyTimer)
+  branchCopyTimer = window.setTimeout(() => {
+    branchCopied.value = false
+    branchCopyTimer = null
+  }, 1200)
+}
+
 onBeforeUnmount(() => {
   if (copyTimer !== null) window.clearTimeout(copyTimer)
+  if (branchCopyTimer !== null) window.clearTimeout(branchCopyTimer)
 })
 
 /**
@@ -137,13 +163,17 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       v-if="showHandle"
       type="button"
       class="drag-handle"
-      title="拖动排序（Alt+↑/↓ 也可移动）"
-      aria-label="拖动排序"
+      :class="{ numbered: Boolean(handleLabel) }"
+      :data-handle-label="handleLabel || undefined"
+      :data-depth-cycle="handleLabel && depthCycle !== undefined && depthCycle >= 0 ? depthCycle : undefined"
+      :title="handleLabel ? `拖动排序 · 编号 ${handleLabel}（Alt+↑/↓ 也可移动）` : '拖动排序（Alt+↑/↓ 也可移动）'"
+      :aria-label="handleLabel ? `拖动排序，编号 ${handleLabel}` : '拖动排序'"
       @mousedown="emit('armDrag')"
       @mouseup="emit('disarmDrag')"
       @click.stop
     >
-      <svg viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">
+      <span v-if="handleLabel" class="handle-label">{{ handleLabel }}</span>
+      <svg v-else viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">
         <circle cx="3" cy="3" r="1.2" />
         <circle cx="7" cy="3" r="1.2" />
         <circle cx="3" cy="8" r="1.2" />
@@ -216,11 +246,32 @@ function handleEditorKeydown(event: KeyboardEvent): void {
     </button>
 
     <button
+      v-if="branchText"
+      type="button"
+      class="copy-branch-btn"
+      :class="{ copied: branchCopied }"
+      :title="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
+      :aria-label="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
+      @click.stop="handleCopyBranch"
+      @dblclick.stop
+    >
+      <svg v-if="!branchCopied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 2.8v9.4c0 .8.6 1.3 1.4 1.3H7" />
+        <path d="M3 6.2h3.5" />
+        <rect x="7.4" y="4.2" width="5.6" height="4.2" rx="1" />
+        <rect x="7.4" y="10" width="5.6" height="4.2" rx="1" />
+      </svg>
+      <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 8.2 6.2 11.4 12.8 4.6" />
+      </svg>
+    </button>
+
+    <button
       type="button"
       class="copy-btn"
       :class="{ copied }"
-      :title="copied ? '已复制' : '复制待办文字'"
-      :aria-label="copied ? '已复制' : '复制待办文字'"
+      :title="copied ? '已复制' : '复制单条待办'"
+      :aria-label="copied ? '已复制' : '复制单条待办'"
       @click.stop="handleCopy"
       @dblclick.stop
     >
@@ -305,6 +356,55 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 
 .drag-handle:active {
   cursor: grabbing;
+}
+
+.drag-handle.numbered {
+  min-width: 18px;
+  width: auto;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--plugin-surface-alt, #f2f4f7);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  opacity: 0.9;
+}
+
+.drag-handle.numbered[data-depth-cycle="0"] {
+  color: var(--plugin-accent, #2f6bff);
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+}
+
+.drag-handle.numbered[data-depth-cycle="1"] {
+  color: #0e7a5f;
+  background: rgba(14, 122, 95, 0.12);
+}
+
+.drag-handle.numbered[data-depth-cycle="2"] {
+  color: #8a53c9;
+  background: rgba(138, 83, 201, 0.12);
+}
+
+@media (prefers-color-scheme: dark) {
+  .drag-handle.numbered[data-depth-cycle="1"] {
+    color: #4fd1a5;
+    background: rgba(79, 209, 165, 0.16);
+  }
+
+  .drag-handle.numbered[data-depth-cycle="2"] {
+    color: #c29dff;
+    background: rgba(194, 157, 255, 0.16);
+  }
+}
+
+.task-card:hover .drag-handle.numbered,
+.task-card.selected .drag-handle.numbered {
+  opacity: 1;
+}
+
+.handle-label {
+  pointer-events: none;
 }
 
 .drag-handle svg {
@@ -409,6 +509,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 
 .derive-btn,
 .delete-btn,
+.copy-branch-btn,
 .copy-btn {
   display: grid;
   flex: none;
@@ -428,17 +529,23 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 .task-card:hover .delete-btn,
 .task-card.selected .delete-btn,
 .delete-btn:focus-visible,
+.task-card:hover .copy-branch-btn,
+.copy-branch-btn:focus-visible,
+.copy-branch-btn.copied,
 .task-card:hover .copy-btn,
-.copy-btn:focus-visible {
+.copy-btn:focus-visible,
+.copy-btn.copied {
   opacity: 1;
 }
 
 .derive-btn:hover,
+.copy-branch-btn:hover,
 .copy-btn:hover {
   background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
   color: var(--plugin-accent, #2f6bff);
 }
 
+.copy-branch-btn.copied,
 .copy-btn.copied {
   color: var(--plugin-accent, #2f6bff);
 }
@@ -450,6 +557,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 
 .derive-btn svg,
 .delete-btn svg,
+.copy-branch-btn svg,
 .copy-btn svg {
   width: 13px;
   height: 13px;
@@ -458,6 +566,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 @media (hover: none) {
   .delete-btn,
   .derive-btn,
+  .copy-branch-btn,
   .copy-btn,
   .drag-handle {
     opacity: 1;

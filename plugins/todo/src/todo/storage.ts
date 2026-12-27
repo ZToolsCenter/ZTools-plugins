@@ -19,6 +19,7 @@ export function createDefaultState(): TodoState {
       showCreatedAt: false,
       showCompletedAt: true,
       groupDoneByDate: true,
+      copySubtreeMultiline: true,
     },
   }
 }
@@ -47,6 +48,7 @@ function sanitizeSettings(raw: unknown): TodoSettings {
     showCreatedAt: toBoolean(source.showCreatedAt, defaults.showCreatedAt),
     showCompletedAt: toBoolean(source.showCompletedAt, defaults.showCompletedAt),
     groupDoneByDate: toBoolean(source.groupDoneByDate, defaults.groupDoneByDate),
+    copySubtreeMultiline: toBoolean(source.copySubtreeMultiline, defaults.copySubtreeMultiline),
   }
 }
 

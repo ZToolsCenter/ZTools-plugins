@@ -1,7 +1,7 @@
 import { computed, ref, watch } from 'vue'
 import { doneSectionOf } from './date'
 import { flushSave, loadState, scheduleSave } from './storage'
-import { buildTodoTree, findSiblings, flattenTree } from './tree'
+import { buildDoneTree, buildTodoTree, findSiblings, flattenTree } from './tree'
 import type { TodoTreeNode } from './tree'
 import type { DoneSection, GroupId, TodoItem, TodoSettings, TodoState } from './types'
 
@@ -95,6 +95,25 @@ export function useTodoList() {
 
   const recentDone = computed<TodoItem[]>(() => recentDoneAll.value.slice(0, recentLimit.value))
   const olderDone = computed<TodoItem[]>(() => olderDoneAll.value.slice(0, olderLimit.value))
+
+  const recentDoneTree = computed<TodoTreeNode[]>(() => {
+    const ids = new Set(recentDone.value.map((item) => item.id))
+    return buildDoneTree(state.value.items, (item) => ids.has(item.id), {
+      sortRootsByCompletedAt: true,
+    })
+  })
+
+  const olderDoneTree = computed<TodoTreeNode[]>(() => {
+    const ids = new Set(olderDone.value.map((item) => item.id))
+    return buildDoneTree(state.value.items, (item) => ids.has(item.id))
+  })
+
+  const allDoneTree = computed<TodoTreeNode[]>(() => {
+    const ids = new Set([...recentDone.value, ...olderDone.value].map((item) => item.id))
+    return buildDoneTree(state.value.items, (item) => ids.has(item.id), {
+      sortRootsByCompletedAt: true,
+    })
+  })
 
   const hasMoreRecent = computed(() => recentDoneAll.value.length > recentDone.value.length)
   const hasMoreOlder = computed(() => olderDoneAll.value.length > olderDone.value.length)
@@ -221,10 +240,12 @@ export function useTodoList() {
    */
   function removeTask(id: string): void {
     commit(() => {
+      const target = state.value.items.find((item) => item.id === id)
+      const fallbackParentId = target && target.parentId !== target.id ? target.parentId : null
       state.value.items = state.value.items.filter((item) => item.id !== id)
-      // 子待办保留并提升为根任务，避免悬空 parentId 影响同级排序。
+      // 子待办重挂到被删节点的父节点上，保持原有的分支树结构。
       for (const item of state.value.items) {
-        if (item.parentId === id) item.parentId = null
+        if (item.parentId === id) item.parentId = fallbackParentId
       }
     })
     if (editingId.value === id) cancelEdit()
@@ -236,10 +257,19 @@ export function useTodoList() {
    */
   function clearCompleted(): void {
     commit(() => {
+      const byId = new Map(state.value.items.map((item) => [item.id, item]))
       const remaining = state.value.items.filter((item) => !item.done)
-      const ids = new Set(remaining.map((item) => item.id))
+      const survivingIds = new Set(remaining.map((item) => item.id))
       for (const item of remaining) {
-        if (item.parentId && !ids.has(item.parentId)) item.parentId = null
+        if (!item.parentId || survivingIds.has(item.parentId)) continue
+        const visited = new Set<string>([item.id])
+        let ancestorId: string | null = item.parentId
+        while (ancestorId && !visited.has(ancestorId)) {
+          visited.add(ancestorId)
+          if (survivingIds.has(ancestorId)) break
+          ancestorId = byId.get(ancestorId)?.parentId ?? null
+        }
+        item.parentId = ancestorId && survivingIds.has(ancestorId) ? ancestorId : null
       }
       state.value.items = remaining
     })
@@ -384,6 +414,9 @@ export function useTodoList() {
     pendingItems,
     recentDone,
     olderDone,
+    recentDoneTree,
+    olderDoneTree,
+    allDoneTree,
     hasMoreRecent,
     hasMoreOlder,
     visibleItems,
