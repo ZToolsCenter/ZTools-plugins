@@ -1,0 +1,65 @@
+:root {
+  color-scheme: light dark;
+  font: 14px/1.55 "Segoe UI", "Microsoft YaHei", sans-serif;
+  --bg: #fcfbff;
+  --field: #fff;
+  --fg: #262238;
+  --muted: #726d83;
+  --accent: #6249cc;
+  --line: #dfdceb;
+  --error: #b02b47;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #201f26;
+    --field: #2a2932;
+    --fg: #f5f3ff;
+    --muted: #b5afc8;
+    --accent: #bdadff;
+    --line: #45414f;
+    --error: #ff9aaa;
+  }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--fg) }
+main { max-width: 780px; margin: auto; padding: 20px 28px }
+.loading { color: var(--muted); text-align: center }
+.setup { max-width: 540px }
+header, footer { display: flex; align-items: center; gap: 12px }
+header img { width: 44px; border-radius: 14px }
+header div { flex: 1; min-width: 0 }
+h1, p { margin: 0 }
+h1 { font-size: 18px; font-weight: 650 }
+small, p { color: var(--muted); font-size: 13px; font-weight: 400 }
+fieldset { margin: 18px 0 0; padding: 0; border: none; display: grid; gap: 12px; min-width: 0 }
+label { font-weight: 550 }
+input, button { font: inherit; color: inherit; border-radius: 10px }
+input {
+  display: block; background: var(--field); border: 1px solid var(--line); padding: 9px 12px;
+  width: 100%; margin-top: 4px; font-weight: 400;
+}
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+button { cursor: pointer; padding: 8px 16px; border: 1px solid var(--line); background: var(--field) }
+button.primary { color: white; background: #6249cc; border-color: transparent; font-weight: 600 }
+button.link { color: var(--accent); background: none; border: none; padding-inline: 0 }
+button:hover:not(:disabled) { filter: brightness(1.12) }
+button:disabled { cursor: not-allowed; opacity: .55 }
+footer { flex-wrap: wrap; gap: 10px }
+footer span { flex: 1 }
+.chat { display: flex; flex-direction: column; height: 100vh; gap: 12px; padding-bottom: 10px }
+.chat footer { border-top: 1px solid var(--line); padding-top: 8px; min-height: 46px }
+.history { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); padding: 6px 0; border: none; background: none }
+.history:hover, .history[aria-pressed=true] { color: var(--accent) }
+.chat footer { flex-wrap: nowrap }
+.chat footer button { flex-shrink: 0 }
+.chat footer small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+@media (max-width: 430px) {
+  .chat { padding-inline: 10px }
+  .chat footer { gap: 6px }
+  .chat footer button { font-size: 12px; padding-inline: 4px }
+}
+.error { color: var(--error) }
+@media (max-height: 410px) {
+  main { padding-block: 10px }
+  fieldset, .chat { gap: 8px }
+}
