@@ -15,6 +15,7 @@ import Toolbar from "./Toolbar.vue";
 import ModernToolbar from "./ModernToolbar.vue";
 import ThemeImageBackdrop from "./ThemeImageBackdrop.vue";
 import { modernShelfVariables, shelfUiVersionKey } from "../shelf-presentation";
+import { isEmbeddedFloatingActive } from "../ztools-floating";
 import type { ThemeBackground } from "../../preload/window-theme-preferences";
 import type { ThemePreferences, ShelfUiVersion } from "../../preload/window-preferences";
 
@@ -218,7 +219,7 @@ function requestCreatePinboard(): void {
       :pinboards="pinboards"
       :selected-ids="selectedIds"
       :focused-id="focusedItemId"
-      :vertical="edge === 'left' || edge === 'right'"
+      :vertical="isEmbeddedFloatingActive() || edge === 'left' || edge === 'right'"
       :compact="density === 'compact'"
       @select="forwardSelect"
       @paste="emit('paste', $event)"

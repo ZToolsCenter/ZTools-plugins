@@ -10,6 +10,7 @@ import type { ApplicationActions } from "./use-application-actions";
 
 import type { ShelfShownDetail } from "../preload/window";
 import { createRevealHistoryBarrier } from "./shelf-reveal-history";
+import { bindEmbeddedHostSearch } from "./ztools-floating";
 
 function isDockEdge(value: unknown): value is DockEdge {
   return (
@@ -40,10 +41,10 @@ export function useApplicationLifecycle(
     scrollTimelineToStart?: () => void;
   },
 ) {
-  const { isShelfMode, panelMode, params, requiresHostUpgrade, pointerReorderActive, shelfDrag, dismissShelf } = context;
+  const { isEmbeddedFloating, isShelfMode, panelMode, params, requiresHostUpgrade, pointerReorderActive, shelfDrag, dismissShelf } = context;
   const { state, visibleItems, previewItemId, listOrders, loadDevelopmentFixtures, loadHistory, loadPinboards, onHistoryChanged } = history;
   const { windowPreferences, colorScheme, prefersDark, settingsSaving, loadSettings } = settings;
-  const { selectionPasteNotice, queueSaving, editor, onPasteStackChanged } = actions;
+  const { selectionPasteNotice, queueSaving, editor, onPasteStackChanged, closeInlinePreview } = actions;
   const { status, paused, startupError, onKeydown, openWhatsNew, focusListCard, scrollTimelineToStart } = options;
 
   let revealTransitionRafId: number | undefined;
@@ -56,6 +57,7 @@ export function useApplicationLifecycle(
   let pasteStackEpoch = 0;
   let keydownRegistered = false;
   let shelfFocusListenersRegistered = false;
+  let unbindEmbeddedHostSearch: (() => void) | undefined;
   let unmounted = false;
   const initWatchers = new Set<WatchStopHandle>();
 
@@ -138,6 +140,12 @@ export function useApplicationLifecycle(
     onPasteStackChanged(event);
   }
 
+  function onFloatingEnter(): void {
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      closeInlinePreview();
+    }
+  }
+
   function focusRevealedShelfItem(): void {
     const targetId =
       history.query.value.trim().length === 0 &&
@@ -162,6 +170,7 @@ export function useApplicationLifecycle(
   }
 
   function onWindowBlur(): void {
+    if (isEmbeddedFloating) return;
     if (pointerReorderActive.value) return;
     if (isShelfMode && context.interaction.shelfHasFocused && !context.interaction.nativeDialogOpen && !queueSaving.value && !settingsSaving.value && !shelfDrag.deferBlur()) {
       void dismissShelf();
@@ -181,6 +190,9 @@ export function useApplicationLifecycle(
     document.documentElement.dataset.pbShelfHidden = "true";
     shelfDrag.reset();
     selectionPasteNotice.value = undefined;
+    if (isEmbeddedFloating && previewItemId.value !== undefined) {
+      closeInlinePreview();
+    }
     scrollTimelineToStart?.();
     history.resetShelfViewForReuse();
     const activeElement = document.activeElement;
@@ -300,6 +312,12 @@ export function useApplicationLifecycle(
     window.addEventListener("pasteboard-pro:history-changed", handleHistoryChanged);
     window.addEventListener("pasteboard-pro:privacy-settings-changed", onPrivacySettingsChanged);
     window.addEventListener("pasteboard-pro:pinboards-changed", onPinboardsChanged);
+    if (isEmbeddedFloating) {
+      unbindEmbeddedHostSearch = bindEmbeddedHostSearch(
+        () => history.query.value,
+        history.updateQuery,
+      );
+    }
 
     const initialPrefsEpoch = preferencesEpoch;
     const loadPrefsTask = (async () => {
@@ -368,6 +386,7 @@ export function useApplicationLifecycle(
     window.addEventListener("dragstart", shelfDrag.start);
     window.addEventListener("dragend", shelfDrag.end);
     window.addEventListener("pasteboard-pro:paste-stack-changed", handlePasteStackChanged);
+    window.addEventListener("pasteboard-pro:floating-enter", onFloatingEnter);
     window.addEventListener(
       "pasteboard-pro:window-preferences-changed",
       onWindowPreferencesChanged,
@@ -466,12 +485,15 @@ export function useApplicationLifecycle(
     for (const stop of initWatchers) stop();
     initWatchers.clear();
     cancelRevealTransitionUnlock();
+    unbindEmbeddedHostSearch?.();
+    unbindEmbeddedHostSearch = undefined;
     delete document.documentElement.dataset.pbShelfHidden;
     history.dispose();
     window.removeEventListener("keydown", onKeydown);
     window.removeEventListener("dragstart", shelfDrag.start);
     window.removeEventListener("dragend", shelfDrag.end);
     window.removeEventListener("pasteboard-pro:paste-stack-changed", handlePasteStackChanged);
+    window.removeEventListener("pasteboard-pro:floating-enter", onFloatingEnter);
     window.removeEventListener("focus", onWindowFocus);
     window.removeEventListener("blur", onWindowBlur);
     window.removeEventListener("pasteboard-pro:shelf-hidden", onShelfHidden);

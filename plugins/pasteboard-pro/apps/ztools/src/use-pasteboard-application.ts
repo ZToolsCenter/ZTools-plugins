@@ -57,6 +57,7 @@ export function usePasteboardApplication() {
   return {
     ...history, ...settings, ...actions,
     panelMode: context.panelMode, isShelfMode: context.isShelfMode,
+    isEmbeddedFloating: context.isEmbeddedFloating,
     hostCompatibility: context.hostCompatibility, requiresHostUpgrade: context.requiresHostUpgrade,
     shortcutPlatform: context.shortcutPlatform, pointerReorderActive: context.pointerReorderActive,
     status, paused, startupError, shelfView, canCaptureScreen, togglePause,

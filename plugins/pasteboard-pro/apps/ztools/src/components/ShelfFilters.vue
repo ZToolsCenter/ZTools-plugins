@@ -20,6 +20,7 @@ import {
 } from "./shelf-filter-query";
 import { readModernPalette } from "./modern-palette";
 import { placePopover, type PopupPlacement } from "./popup-position";
+import { isEmbeddedFloatingActive } from "../ztools-floating";
 
 const props = withDefaults(
   defineProps<{
@@ -165,6 +166,7 @@ function cancelTrackingPlacement(): void {
 let openTimestamp = 0;
 
 function onTriggerMouseEnter(): void {
+  if (isEmbeddedFloatingActive()) return;
   if (!open.value) openPopover();
 }
 
@@ -184,9 +186,11 @@ function openPopover(): void {
   open.value = true;
   openTimestamp = performance.now();
   emit("openChange", true);
-  window.pasteboardPro?.setShelfExpanded?.(true, 420);
-  clearShelfExpandedClasses();
-  document.body.classList.add(EXPANDED_CLASS_PREFIX + props.edge);
+  if (!isEmbeddedFloatingActive()) {
+    window.pasteboardPro?.setShelfExpanded?.(true, 420);
+    clearShelfExpandedClasses();
+    document.body.classList.add(EXPANDED_CLASS_PREFIX + props.edge);
+  }
   if (trigger.value !== undefined) popoverPalette.value = readModernPalette(trigger.value);
   document.addEventListener("pointerdown", onDocumentPointerDown, true);
   window.addEventListener("keydown", onWindowKeydown, true);
@@ -257,7 +261,7 @@ function updatePlacement(): void {
     height: window.innerHeight,
   }, {
     align: props.edge === "left" ? "start" : "end",
-    preferAbove: isExpandedUpwards || props.edge === "bottom",
+    preferAbove: isEmbeddedFloatingActive() ? false : isExpandedUpwards || props.edge === "bottom",
     gap: 8,
     margin: 8,
   });

@@ -413,20 +413,39 @@ export function createZToolsPreloadBridge(input: Readonly<{
           ? extraHeight
           : 0;
       const extra = expanded ? safeExtra : 0;
-      if (isPrimaryWindow) {
-        shelfWindows.setExpandedHeight(extra);
-      } else if (ztools.sendToParent !== undefined) {
-        ztools.sendToParent(EXPAND_SHELF_CHANNEL, extra);
+      const fallback = () => {
+        if (isPrimaryWindow) {
+          shelfWindows.setExpandedHeight(extra);
+        } else if (ztools.sendToParent !== undefined) {
+          ztools.sendToParent(EXPAND_SHELF_CHANNEL, extra);
+        }
+      };
+      if (coordinator.floating !== undefined) {
+        coordinator.floating.handleSetShelfExpanded(isPrimaryWindow, fallback);
+      } else {
+        fallback();
       }
+    },
+    syncHostSearch(text: string) {
+      coordinator.floating?.syncHostSearchValue(text);
+    },
+    focusHostSearch() {
+      coordinator.floating?.focusHostSearch();
     },
     ...(isPrimaryWindow || typeof ztools.sendToParent === "function" ? {
       async hideShelfWindow(options) {
-        if (!isPrimaryWindow) return requestShelfHide(ztools, options);
-        const didHide = shelfWindows.hide(options?.showSeq, options?.requestId);
-        if (didHide && options?.restorePreviousWindow) {
-          ztools.hideMainWindow?.(true);
+        const fallback = async () => {
+          if (!isPrimaryWindow) return requestShelfHide(ztools, options);
+          const didHide = shelfWindows.hide(options?.showSeq, options?.requestId);
+          if (didHide && options?.restorePreviousWindow) {
+            ztools.hideMainWindow?.(true);
+          }
+          return didHide;
+        };
+        if (coordinator.floating !== undefined) {
+          return coordinator.floating.handleHideShelfWindow(isPrimaryWindow, options, fallback);
         }
-        return didHide;
+        return fallback();
       },
     } : {}),
     openPanel(panel, params) {

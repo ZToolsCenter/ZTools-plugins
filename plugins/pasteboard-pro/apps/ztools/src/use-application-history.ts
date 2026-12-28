@@ -10,6 +10,7 @@ import { applyListOrder, listOrderScope } from "./list-order";
 import { filterSmartPinboardItems, isSmartPinboardId } from "./smart-pinboards";
 import type { PinboardReorderRequest } from "./use-pinboard-reorder";
 import type { ApplicationWindowContext } from "./application-window-context";
+import { syncQueryToHostSearch } from "./ztools-floating";
 
 export function useApplicationHistory(
   context: ApplicationWindowContext,
@@ -73,9 +74,16 @@ export function useApplicationHistory(
     () => query.value.trim().length === 0 && visibleItems.value.length > 1 && !listOrderState.saving.value,
   );
   const previewItem = computed(() => visibleItems.value.find((item) => item.id === previewItemId.value));
+  const previewImageItems = computed(() => visibleItems.value.filter((item) => item.kind === "image"));
   const focusedItem = computed<PasteItem | undefined>(() =>
     visibleItems.value.find((item) => item.id === (state.selection.focus ?? state.selection.selected[0])),
   );
+
+  function selectPreviewItem(itemId: string): void {
+    if (visibleItems.value.some((item) => item.id === itemId)) {
+      previewItemId.value = itemId;
+    }
+  }
 
   /** Update the active search query and invalidate any in-flight paged refresh.
    * @example updateQuery("invoice")
@@ -208,10 +216,11 @@ export function useApplicationHistory(
 
     try {
       if (pagedHistory && (panelMode === "preview" || panelMode === "editor")) {
-        const id = params.get("itemId");
-        const item = id === null
+        const id = previewItemId.value ?? params.get("itemId");
+        const fingerprint = id === params.get("itemId") ? (params.get("fingerprint") ?? undefined) : undefined;
+        const item = id === null || id === undefined
           ? undefined
-          : await window.pasteboardPro?.getHistoryItem?.(id, params.get("fingerprint") ?? undefined);
+          : await window.pasteboardPro?.getHistoryItem?.(id, fingerprint);
         if (!ownsLoad()) return false;
         state.replaceResolvedItems(item === undefined ? [] : [item]);
         return true;
@@ -456,8 +465,13 @@ export function useApplicationHistory(
 
   return {
     state, pinboards, query, pagedHistory, historyTotal, hasMoreHistory, queryPending,
-    activePinboardId, listOrders, previewItemId, visibleItems, reorderEnabled, previewItem, focusedItem,
-    updateQuery, selectItem, focusLatestItem, selectPinboard, reorderVisibleItems,
+    activePinboardId, listOrders, previewItemId, visibleItems, reorderEnabled, previewItem, previewImageItems, focusedItem,
+    selectPreviewItem,
+    updateQuery: (value: string) => {
+      updateQuery(value);
+      syncQueryToHostSearch(value);
+    },
+    selectItem, focusLatestItem, selectPinboard, reorderVisibleItems,
     loadDevelopmentFixtures, loadHistory, refreshHistoryWithOrders, loadMoreHistory, loadPinboards, reportHistoryError,
     createPinboard, renamePinboard, updatePinboardColor, reorderPinboard, deletePinboard, assignPinboard,
     onHistoryChanged, resetShelfViewForReuse, invalidateHistoryFreshness,

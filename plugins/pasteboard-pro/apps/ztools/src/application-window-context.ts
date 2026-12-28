@@ -4,6 +4,10 @@ import type { ShelfUiVersion } from "../preload/window-preferences";
 import type { RevealHistoryBarrier } from "./shelf-reveal-history";
 import { resolveShortcutPlatform } from "./platform-shortcuts";
 import { createShelfDragLifecycle } from "./shelf-drag-lifecycle";
+import {
+  detectEmbeddedFloatingWindow,
+  setEmbeddedFloatingDataset,
+} from "./ztools-floating";
 
 // A paste owns only the generation in which it started and its own dismissal.
 export type ShelfSession = {
@@ -30,7 +34,11 @@ export function createApplicationWindowContext() {
       panel === "whatsnew"
       ? panel
       : undefined;
-  const isShelfMode = params.get("shelf") === "1";
+  const isEmbeddedFloating = detectEmbeddedFloatingWindow(params);
+  setEmbeddedFloatingDataset(isEmbeddedFloating);
+  const isShelfMode = isEmbeddedFloating
+    ? panelMode === undefined
+    : params.get("shelf") === "1";
   const hostCompatibility = window.pasteboardPro?.getHostCompatibility();
   const requiresHostUpgrade = hostCompatibility?.supported === false;
   const platformCapabilities = window.pasteboardPro?.getPlatformCapabilities();
@@ -46,7 +54,9 @@ export function createApplicationWindowContext() {
       dockValue === "left" ||
       dockValue === "right"
       ? dockValue
-      : "floating";
+      : isEmbeddedFloating
+        ? "bottom"
+        : "floating";
   const uiParam = params.get("ui");
   const initialUiVersion: ShelfUiVersion | undefined =
     uiParam === "classic" || uiParam === "modern" ? uiParam : undefined;
@@ -71,7 +81,7 @@ export function createApplicationWindowContext() {
     pendingHistory: undefined,
     historyFresh: true,
     supportsWarmHide: window.pasteboardPro?.hideShelfWindow !== undefined,
-    shelfHidden: isShelfMode && !document.hasFocus(),
+    shelfHidden: isEmbeddedFloating ? false : isShelfMode && !document.hasFocus(),
   };
 
   function canHideShelfWithoutClosing(): boolean {
@@ -154,7 +164,7 @@ export function createApplicationWindowContext() {
     () => document.hasFocus(),
   );
   return {
-    params, panelMode, isShelfMode, hostCompatibility, requiresHostUpgrade,
+    params, panelMode, isEmbeddedFloating, isShelfMode, hostCompatibility, requiresHostUpgrade,
     platformCapabilities, shortcutPlatform, supportsScreenCapture, edge,
     initialUiVersion, pointerReorderActive, shelfDrag, interaction,
     canHideShelfWithoutClosing, dismissShelf, captureSession, advanceSession,

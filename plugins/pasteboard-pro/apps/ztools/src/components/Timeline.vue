@@ -13,6 +13,15 @@ import {
   timelineFocusOffset,
   timelineRange,
 } from "../virtual-timeline";
+import {
+  floatingGridCardHeight,
+  floatingGridContentStyle,
+  floatingGridLoadMoreThreshold,
+  floatingGridRange,
+  floatingGridRowIndex,
+  floatingGridSlotStyle,
+  isEmbeddedFloatingActive,
+} from "../ztools-floating";
 import PasteCard from "./PasteCard.vue";
 
 const props = withDefaults(
@@ -48,8 +57,11 @@ const track = ref<HTMLElement | null>();
 const followLatest = ref(true);
 const offset = ref(0);
 const viewport = ref(estimateTimelineViewport(props.vertical));
+const isFloatingGrid = computed(() => props.vertical && isEmbeddedFloatingActive());
 const cardSize = ref(
-  estimateTimelineCardSize(uiVersion.value, props.vertical, props.compact),
+  isFloatingGrid.value
+    ? floatingGridCardHeight(props.compact)
+    : estimateTimelineCardSize(uiVersion.value, props.vertical, props.compact),
 );
 const gap = computed(() => props.vertical && props.compact ? 8 : 12);
 const stride = computed(() => cardSize.value + gap.value);
@@ -80,9 +92,11 @@ const {
   reorderShifts,
   beginPointerReorder,
 } = reorder;
-const range = computed(() => timelineRange(
-  effectiveItems.value.length, stride.value, offset.value, viewport.value,
-));
+const range = computed(() =>
+  isFloatingGrid.value
+    ? floatingGridRange(effectiveItems.value.length, stride.value, offset.value, viewport.value)
+    : timelineRange(effectiveItems.value.length, stride.value, offset.value, viewport.value),
+);
 const projectedIndexes = computed(() => {
   const items = effectiveItems.value;
   const indexes: Array<number | undefined> = new Array(items.length);
@@ -110,6 +124,9 @@ getRenderedReorderIds = (itemId, sourceIds) => renderedItems.value
   .filter(({ item }) => item.id === itemId || sourceIds.includes(item.id))
   .map(({ item }) => item.id);
 const contentStyle = computed(() => {
+  if (isFloatingGrid.value) {
+    return floatingGridContentStyle(effectiveItems.value.length, stride.value, gap.value);
+  }
   const extent = Math.max(0, effectiveItems.value.length * stride.value - gap.value);
   return props.vertical
     ? { height: `${extent}px`, width: "100%" }
@@ -120,6 +137,9 @@ let itemsRevision = 0;
 let measureSeq = 0;
 
 function slotStyle(index: number): Record<string, string> {
+  if (isFloatingGrid.value) {
+    return floatingGridSlotStyle(index, stride.value);
+  }
   return props.vertical
     ? { top: `${index * stride.value}px`, left: "0", width: "100%" }
     : { left: `${index * stride.value}px`, top: "0", width: `${cardSize.value}px` };
@@ -142,7 +162,10 @@ function updateFollowLatest(): void {
   if (element == null) return;
   offset.value = scrollOffset(element);
   followLatest.value = offset.value <= 8;
-  if (props.hasMore && offset.value + viewport.value >= (effectiveItems.value.length - 15) * stride.value) {
+  const loadMoreThreshold = isFloatingGrid.value
+    ? floatingGridLoadMoreThreshold(effectiveItems.value.length, stride.value)
+    : (effectiveItems.value.length - 15) * stride.value;
+  if (props.hasMore && offset.value + viewport.value >= loadMoreThreshold) {
     emit("loadMore");
   }
 }
@@ -152,11 +175,13 @@ function measureTrack(): void {
   if (element == null) return;
   measureSeq += 1;
   const css = getComputedStyle(element);
-  const fallbackCardSize = estimateTimelineCardSize(
-    uiVersion.value,
-    props.vertical,
-    props.compact,
-  );
+  const fallbackCardSize = isFloatingGrid.value
+    ? floatingGridCardHeight(props.compact)
+    : estimateTimelineCardSize(
+        uiVersion.value,
+        props.vertical,
+        props.compact,
+      );
   const measuredCardSize = props.vertical
     ? Number.parseFloat(css.getPropertyValue("--pb-card-height")) || fallbackCardSize
     : Number.parseFloat(css.getPropertyValue("--pb-card-width")) || fallbackCardSize;
@@ -219,7 +244,11 @@ watch(() => props.focusedId, async (itemId, previousItemId) => {
   const index = itemPositions.value.get(itemId);
   if (index === undefined) return;
   setScrollOffset(track.value, timelineFocusOffset(
-    index, stride.value, cardSize.value, offset.value, viewport.value,
+    isFloatingGrid.value ? floatingGridRowIndex(index) : index,
+    stride.value,
+    cardSize.value,
+    offset.value,
+    viewport.value,
   ));
 });
 
@@ -229,7 +258,11 @@ async function focusItem(itemId: string): Promise<void> {
   const index = itemPositions.value.get(itemId);
   if (element == null || index === undefined) return;
   setScrollOffset(element, timelineFocusOffset(
-    index, stride.value, cardSize.value, offset.value, viewport.value,
+    isFloatingGrid.value ? floatingGridRowIndex(index) : index,
+    stride.value,
+    cardSize.value,
+    offset.value,
+    viewport.value,
   ));
   await nextTick();
   if (props.focusedId !== itemId) return;
@@ -314,7 +347,7 @@ onBeforeUnmount(() => {
             :index="index"
             :selected="selectedIdSet.has(item.id)"
             :total="props.total ?? props.items.length"
-            :vertical="props.vertical"
+            :vertical="isFloatingGrid ? false : props.vertical"
             :compact="props.compact"
             :reorder-enabled="props.reorderEnabled"
             :reorder-active="draggedItemIds.length > 0"

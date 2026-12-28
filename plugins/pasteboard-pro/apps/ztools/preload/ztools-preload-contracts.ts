@@ -78,7 +78,10 @@ export type ZToolsHost = Readonly<{
   db: Readonly<{
     promises: RawZToolsDocumentDatabase;
   }>;
-  setSubInput?(callback: (details: unknown) => void, placeholder: string): void;
+  setSubInput?(callback: (details: unknown) => void, placeholder: string, isFocus?: boolean): void;
+  setSubInputValue?(text: string): void;
+  subInputFocus?(): void;
+  setExpendHeight?(height: number): void;
   getCursorScreenPoint(): Readonly<{ x: number; y: number }>;
   getDisplayNearestPoint(point: Readonly<{ x: number; y: number }>): ZToolsDisplay;
   createBrowserWindow(
@@ -158,6 +161,8 @@ export type PasteboardProBridge = Readonly<{
   savePasteStack(state: PasteStackState, expectedShowSeq?: number): Promise<PasteStackState | undefined>;
   setShelfExpanded?(expanded: boolean, extraHeight?: number): void;
   hideShelfWindow?(options?: HideShelfWindowOptions): Promise<boolean>;
+  syncHostSearch?(text: string): void;
+  focusHostSearch?(): void;
   openPanel(panel: AuxiliaryPanel, params?: Readonly<Record<string, string>>): void;
 }>;
 

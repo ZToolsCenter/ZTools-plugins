@@ -5,6 +5,7 @@ import type { PasteItem, PasteStackDirection } from "@pasteboard-pro/core";
 import type { DockEdge } from "@pasteboard-pro/design-tokens";
 
 import { primaryModifierName, resolveShortcutPlatform } from "../platform-shortcuts";
+import { isEmbeddedFloatingActive } from "../ztools-floating";
 import { readModernPalette } from "./modern-palette";
 import { placePopover, type PopupPlacement } from "./popup-position";
 import SearchBar from "./SearchBar.vue";
@@ -103,7 +104,7 @@ function updateMorePlacement(): void {
     moreTrigger.value.getBoundingClientRect(),
     morePanel.value.getBoundingClientRect(),
     { width: window.innerWidth, height: window.innerHeight },
-    { align: props.edge === "left" ? "start" : "end", preferAbove: props.edge !== "top", gap: 10, margin: 10 },
+    { align: props.edge === "left" ? "start" : "end", preferAbove: isEmbeddedFloatingActive() ? false : props.edge !== "top", gap: 10, margin: 10 },
   );
 }
 

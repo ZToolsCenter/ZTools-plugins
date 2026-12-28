@@ -18,7 +18,7 @@ export type { ThemeBackground, ThemeImageLayout, ThemePreferences } from "./wind
 export { isThemeColor, isThemeImageDataUrl } from "./window-theme-preferences";
 export type { SyncedWindowPreferences } from "./window-preferences-sync";
 
-export type ShelfDockEdge = Exclude<DockEdge, "floating">;
+export type ShelfDockEdge = DockEdge;
 export type MultiPasteMode = "batch" | "queue";
 export type ShelfUiVersion = "modern" | "classic";
 
@@ -51,7 +51,7 @@ function isDatabaseStatus(error: unknown, status: number): boolean {
 }
 
 function isShelfDockEdge(value: unknown): value is ShelfDockEdge {
-  return value === "top" || value === "bottom" || value === "left" || value === "right";
+  return value === "top" || value === "bottom" || value === "left" || value === "right" || value === "floating";
 }
 
 function isShelfUiVersion(value: unknown): value is ShelfUiVersion {
@@ -118,7 +118,7 @@ export class ZToolsWindowPreferencesStore {
 
   async put(settings: WindowPreferences): Promise<void> {
     if (!isShelfDockEdge(settings.dockEdge)) {
-      throw new TypeError("Shelf dock edge must be top, bottom, left, or right");
+      throw new TypeError("Shelf dock edge must be top, bottom, left, right, or floating");
     }
     if (!isShelfUiVersion(settings.uiVersion)) {
       throw new TypeError("Shelf UI version must be modern or classic");
