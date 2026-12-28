@@ -52,6 +52,7 @@ import {
   PanelWindowManager,
   ShelfWindowManager,
 } from "./window";
+import { createWindowsTransparentWindowHost } from "./windows-opacity-compat";
 import { createCheckedZToolsDocumentDatabase } from "./clipboard-document-database";
 import { PrimaryConfigCache } from "./primary-config-cache";
 import type { PreloadEnvironment, ZToolsHost } from "./ztools-preload-contracts";
@@ -164,7 +165,10 @@ export function createSupportedPreloadServices(input: Readonly<{
     dataMigration,
   );
 
-  const shelfWindows = new ShelfWindowManager(ztools, "preload.js");
+  const shelfWindows = new ShelfWindowManager(
+    createWindowsTransparentWindowHost(ztools, platform),
+    "preload.js",
+  );
   const panelWindows = new PanelWindowManager(ztools);
   const thumbnailService = new ThumbnailService(store, nativeImage);
   const nativeFileDragService = new NativeFileDragService(store, ztools);
