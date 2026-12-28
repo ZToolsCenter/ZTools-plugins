@@ -312,7 +312,7 @@ export function createZToolsPreloadBridge(input: Readonly<{
         `pasteboard-pro-rotate-${process.pid}-${crypto.randomUUID()}.png`,
       );
       try {
-        await rotateImageFile({ sourcePath: imagePath, destinationPath, quarterTurns });
+        await rotateImageFile({ sourcePath: imagePath, destinationPath, quarterTurns }, { nativeImage });
         const bytes = await readFile(destinationPath);
         const blob = await syncRepository.storeLocalBlob(bytes, "image/png");
         const updated = await store.updateImagePayload(itemId, {

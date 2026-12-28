@@ -14,6 +14,8 @@ export type NativeImageLike = Readonly<{
   getSize?(): { width: number; height: number };
   resize(options: Readonly<{ width?: number; height?: number; quality?: "good" | "better" | "best" }>): NativeImageLike;
   toJPEG(quality: number): Uint8Array;
+  toBitmap?(): Uint8Array;
+  toPNG?(): Uint8Array;
 }>;
 
 export type NativeImageApi = Readonly<{
@@ -22,6 +24,10 @@ export type NativeImageApi = Readonly<{
     size: Readonly<{ width: number; height: number }>,
   ): Promise<NativeImageLike>;
   createFromPath(imagePath: string): NativeImageLike;
+  createFromBitmap?(
+    buffer: Uint8Array,
+    options: Readonly<{ width: number; height: number }>,
+  ): NativeImageLike;
 }>;
 
 export type ThumbnailRecordStore = Readonly<{
