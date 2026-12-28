@@ -45,6 +45,8 @@ function parseProcessCsv(output) {
   const nameIdx = header.indexOf('name')
   const pidIdx = header.indexOf('processid')
   const pathIdx = header.indexOf('executablepath')
+  const memoryIdx = header.indexOf('workingsetsize')
+  const privateIdx = header.indexOf('privatepagecount')
   if (nameIdx === -1 || pidIdx === -1) return []
 
   return lines.slice(1).map(line => {
@@ -52,7 +54,9 @@ function parseProcessCsv(output) {
     return {
       name: (parts[nameIdx] || '').trim(),
       pid: parseInt(parts[pidIdx], 10) || 0,
-      path: (parts[pathIdx] || '').trim()
+      path: (parts[pathIdx] || '').trim(),
+      workingSetSize: memoryIdx === -1 ? 0 : parseInt(parts[memoryIdx], 10) || 0,
+      privatePageCount: privateIdx === -1 ? 0 : parseInt(parts[privateIdx], 10) || 0
     }
   }).filter(p => p.pid > 0)
 }
@@ -64,7 +68,7 @@ const PS_LIST_PROCESSES_ARGS = [
   '-Command',
   '[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; ' +
   'Get-CimInstance Win32_Process | ' +
-  'Select-Object ProcessId,Name,ExecutablePath | ' +
+  'Select-Object ProcessId,Name,ExecutablePath,WorkingSetSize,PrivatePageCount | ' +
   'ConvertTo-Csv -NoTypeInformation'
 ]
 
@@ -292,19 +296,26 @@ window.services = {
     if (psList.length) return psList
 
     // 旧系统兜底：wmic 仍在时优先用它，输出为 GBK
-    const wmicRaw = await execAsync('wmic process get ProcessId,Name,ExecutablePath /FORMAT:CSV', 8000)
+    const wmicRaw = await execAsync('wmic process get ProcessId,Name,ExecutablePath,WorkingSetSize,PrivatePageCount /FORMAT:CSV', 8000)
     if (wmicRaw) {
       const wmicList = parseProcessCsv(wmicRaw)
       if (wmicList.length) return wmicList
     }
 
-    // 最后兜底：tasklist 没有路径列，仅保证进程列表可用
+    // 最后兜底：tasklist 没有路径列，仅保证进程列表可用（Mem Usage 为工作集，单位 KB）
     const raw = await execAsync('tasklist /FO CSV /NH', 5000)
     if (!raw) return []
     return raw.trim().replace(/\r/g, '').split('\n').filter(Boolean)
       .map(line => {
         const parts = parseCsvLine(line)
-        return { name: parts[0] || '', pid: parseInt(parts[1], 10) || 0, path: '' }
+        const kb = parseInt((parts[4] || '').replace(/[^\d]/g, ''), 10) || 0
+        return {
+          name: parts[0] || '',
+          pid: parseInt(parts[1], 10) || 0,
+          path: '',
+          workingSetSize: kb * 1024,
+          privatePageCount: 0
+        }
       }).filter(p => p.pid > 0)
   },
 
