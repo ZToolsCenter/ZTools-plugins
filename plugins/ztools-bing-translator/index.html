@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>必应翻译</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <main id="stage" aria-label="必应翻译">
+      <div id="loading" role="status">正在打开必应翻译…</div>
+      <iframe
+        id="translator"
+        title="必应翻译"
+        allow="clipboard-read; clipboard-write"
+      ></iframe>
+      <button
+        id="settings-toggle"
+        type="button"
+        aria-label="翻译语言设置"
+        aria-controls="language-panel"
+        aria-expanded="false"
+      >
+        语言设置
+      </button>
+      <section
+        id="language-panel"
+        aria-label="翻译语言设置"
+        hidden
+      >
+        <h2>翻译语言</h2>
+        <label class="language-row">
+          <span>输入语言</span>
+          <select id="language-from"></select>
+        </label>
+        <label class="language-row">
+          <span>输出语言</span>
+          <select id="language-to"></select>
+        </label>
+        <label class="url-row" for="url-template">
+          <span>翻译网页地址</span>
+          <textarea
+            id="url-template"
+            rows="3"
+            spellcheck="false"
+            placeholder="https://cn.bing.com/translatorv2/?ref=TThis&amp;text=%s&amp;from=%f&amp;to=%t"
+          ></textarea>
+        </label>
+        <p class="url-hint">
+          %s 替换为翻译文本，%f 替换为输入语言，%t 替换为输出语言。留空恢复默认地址。
+        </p>
+        <p id="url-error" class="url-error" role="alert" hidden></p>
+        <div class="donate-row">
+          <button id="donate-button" type="button">打赏作者</button>
+          <p id="donate-status" class="donate-status" role="status" aria-live="polite"></p>
+        </div>
+        <div class="language-actions">
+          <button id="settings-done" type="button">完成</button>
+        </div>
+      </section>
+    </main>
+    <script src="app.js"></script>
+  </body>
+</html>
