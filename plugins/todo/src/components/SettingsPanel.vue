@@ -52,6 +52,15 @@ const settingEntries: SettingEntry[] = [
   },
 ]
 
+/** 复制类开关。 */
+const copySettingEntries: SettingEntry[] = [
+  {
+    key: 'copySubtreeMultiline',
+    title: '复制子分支时分行输出',
+    hint: '开启：每项待办独占一行（保留原换行）；关闭：多行合并为一行（以「；」分隔）',
+  },
+]
+
 /** 快捷键表；只列出插件真实注册的绑定。 */
 const shortcuts: { label: string; keys: string }[] = [
   { label: '下一个任务', keys: 'J / ↓' },
@@ -106,6 +115,31 @@ function toggle(key: keyof TodoSettings): void {
           <h3>显示</h3>
           <label
             v-for="entry in settingEntries"
+            :key="entry.key"
+            class="setting-row"
+          >
+            <span class="setting-copy">
+              <span class="setting-title">{{ entry.title }}</span>
+              <span class="setting-hint">{{ entry.hint }}</span>
+            </span>
+            <button
+              type="button"
+              class="switch"
+              role="switch"
+              :data-setting="entry.key"
+              :aria-checked="settings[entry.key]"
+              :aria-label="entry.title"
+              @click.prevent.stop="toggle(entry.key)"
+            >
+              <span class="switch-thumb" />
+            </button>
+          </label>
+        </section>
+
+        <section class="settings-section">
+          <h3>复制</h3>
+          <label
+            v-for="entry in copySettingEntries"
             :key="entry.key"
             class="setting-row"
           >

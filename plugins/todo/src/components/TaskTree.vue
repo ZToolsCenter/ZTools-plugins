@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import TaskCard from './TaskCard.vue'
+import { collectSubtreeTexts, formatBranchLabel, formatBranchText } from '../todo/tree'
 import type { TodoTreeNode } from '../todo/tree'
 import type { TodoItem } from '../todo/types'
 
@@ -8,18 +9,28 @@ const props = withDefaults(
   defineProps<{
     node: TodoTreeNode
     depth?: number
+    siblingIndex?: number
     selectedId: string | null
     editingId: string | null
     editingText: string
     renderMarkdownText: boolean
     showCreatedAt: boolean
     showCompletedAt: boolean
+    copySubtreeMultiline?: boolean
     draggingId: string | null
     dragArmedId: string | null
     dropTargetId: string | null
     dropBefore: boolean
+    showHandle?: boolean
+    canDerive?: boolean
   }>(),
-  { depth: 0 },
+  {
+    depth: 0,
+    siblingIndex: 0,
+    copySubtreeMultiline: true,
+    showHandle: true,
+    canDerive: true,
+  },
 )
 
 const emit = defineEmits<{
@@ -40,6 +51,19 @@ const emit = defineEmits<{
 
 /** 当前节点任务。 */
 const current = computed(() => props.node.item)
+
+/** 层级拖拽手柄编号（根节点为空，保留六点图标）。 */
+const handleLabel = computed(() => formatBranchLabel(props.depth, props.siblingIndex))
+
+/** 层级循环色阶：0=数字，1=大写字母，2=小写字母。 */
+const depthCycle = computed(() => (props.depth > 0 ? (props.depth - 1) % 3 : -1))
+
+/** 子分支复制文本；仅在节点存在子节点且非占位时提供。 */
+const branchText = computed(() => {
+  if (props.node.placeholder || props.node.children.length === 0) return ''
+  const texts = collectSubtreeTexts(props.node)
+  return texts.length > 0 ? formatBranchText(texts, props.copySubtreeMultiline) : ''
+})
 
 /**
  * 转发卡片拖动开始事件，并附带当前任务。
@@ -100,8 +124,27 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
 </script>
 
 <template>
-  <div class="tree-node" :data-depth="depth" :data-id="node.item.id">
+  <div
+    class="tree-node"
+    :class="{ 'is-placeholder': Boolean(node.placeholder) }"
+    :data-depth="depth"
+    :data-id="node.item.id"
+    :data-node-index="node.sourceIndex"
+    :data-parent-index="node.parentIndex === null ? '' : node.parentIndex"
+    :data-placeholder="node.placeholder ? 'true' : undefined"
+  >
+    <div
+      v-if="node.placeholder"
+      class="placeholder-node"
+      role="presentation"
+      title="父待办尚未完成，全部完成后显示完整结构"
+      aria-label="未完成的父待办占位"
+    >
+      <span class="placeholder-circle" aria-hidden="true" />
+    </div>
+
     <TaskCard
+      v-else
       :item="node.item"
       :selected="node.item.id === selectedId"
       :editing="node.item.id === editingId"
@@ -109,12 +152,15 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
       :render-markdown-text="renderMarkdownText"
       :show-created-at="showCreatedAt"
       :show-completed-at="showCompletedAt"
-      :draggable="dragArmedId === node.item.id"
+      :draggable="showHandle && dragArmedId === node.item.id"
       :dragging="node.item.id === draggingId"
       :drop-before="node.item.id === dropTargetId && dropBefore"
       :drop-after="node.item.id === dropTargetId && !dropBefore"
-      :show-handle="true"
-      :can-derive="true"
+      :show-handle="showHandle"
+      :can-derive="canDerive"
+      :handle-label="handleLabel"
+      :depth-cycle="depthCycle"
+      :branch-text="branchText"
       @select="emit('select', node.item)"
       @start-edit="emit('startEdit', node.item)"
       @toggle="emit('toggle', node.item)"
@@ -132,20 +178,24 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
 
     <div v-if="node.children.length" class="tree-children">
       <TaskTree
-        v-for="child in node.children"
+        v-for="(child, childIndex) in node.children"
         :key="child.item.id"
         :node="child"
         :depth="depth + 1"
+        :sibling-index="childIndex"
         :selected-id="selectedId"
         :editing-id="editingId"
         :editing-text="editingText"
         :render-markdown-text="renderMarkdownText"
         :show-created-at="showCreatedAt"
         :show-completed-at="showCompletedAt"
+        :copy-subtree-multiline="copySubtreeMultiline"
         :dragging-id="draggingId"
         :drag-armed-id="dragArmedId"
         :drop-target-id="dropTargetId"
         :drop-before="dropBefore"
+        :show-handle="showHandle"
+        :can-derive="canDerive"
         @select="emit('select', $event)"
         @start-edit="emit('startEdit', $event)"
         @toggle="emit('toggle', $event)"
@@ -168,6 +218,28 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
 .tree-node {
   position: relative;
   min-width: 0;
+}
+
+/* 空圈占位：在「已完成」区域表示尚未完成的父级节点结构。 */
+.placeholder-node {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px dashed var(--plugin-border, #e6e8eb);
+  border-radius: var(--plugin-radius, 10px);
+  background: transparent;
+}
+
+.placeholder-circle {
+  display: block;
+  width: 15px;
+  height: 15px;
+  border: 1.6px solid var(--plugin-text-muted, #8a919f);
+  border-radius: 50%;
+  background: transparent;
+  opacity: 0.72;
 }
 
 /* 子节点容器：左侧留出折线通道，层级间缩进一致。 */

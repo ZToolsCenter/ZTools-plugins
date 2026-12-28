@@ -1122,7 +1122,7 @@ test('R5/R6/R7 侧边栏宽度、设置面板与 Ctrl+Enter 行为', async () =>
     const settingKeys = await session.run(
       '[...document.querySelectorAll(".settings-panel button.switch[data-setting]")].map((node) => node.dataset.setting)',
     )
-    expect(settingKeys).toEqual(['renderMarkdown', 'showCreatedAt', 'showCompletedAt', 'groupDoneByDate'])
+    expect(settingKeys).toEqual(['renderMarkdown', 'showCreatedAt', 'showCompletedAt', 'groupDoneByDate', 'copySubtreeMultiline'])
 
     const shortcutText = await session.run(
       '[...document.querySelectorAll(".settings-panel .shortcut-row")].map((row) => row.textContent).join("\\n")',
@@ -1350,7 +1350,11 @@ test('R8/R9 待办树派生、肘形连接线、完成折叠与复制按钮', as
         ' return { hasCopy: Boolean(button), isLast: card.lastElementChild === button, opacity: button ? getComputedStyle(button).opacity : null };' +
         '})',
     )
-    expect(copyButtons.every((entry) => entry.hasCopy && entry.isLast && entry.opacity === '0')).toBe(true)
+    const hoverNone = await session.run('window.matchMedia("(hover: none)").matches')
+    expect(
+      copyButtons.every((entry) => entry.hasCopy && entry.isLast && (hoverNone || entry.opacity === '0')),
+      'copyButtons=' + JSON.stringify(copyButtons),
+    ).toBe(true)
     await session.run(
       '[...document.querySelectorAll(".task-card")].find((card) => (card.querySelector(".task-text")?.textContent || "") === "孙任务").querySelector(".copy-btn").click(); true',
     )
@@ -1392,6 +1396,184 @@ test('R8/R9 待办树派生、肘形连接线、完成折叠与复制按钮', as
     await switchGroup(session, 'pending')
     await expect.poll(() => session.run('document.querySelectorAll(".tree-node").length'), { timeout: 10_000 }).toBe(5)
     expect(await session.run('document.querySelectorAll(".tree-children").length')).toBe(2)
+  } finally {
+    await session.close()
+  }
+})
+
+test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完成树占位与删除保树', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  try {
+    // ---------- F1: 双复制模式与分行设置 ----------
+    const now = Date.now()
+    await seedState(session, {
+      version: 2,
+      items: [
+        { id: 'r1', text: '父任务', done: false, createdAt: now - 5000, completedAt: null, parentId: null },
+        { id: 'c1', text: '子任务一', done: false, createdAt: now - 4000, completedAt: null, parentId: 'r1' },
+        { id: 'g1', text: '孙任务\n第二行', done: false, createdAt: now - 3000, completedAt: null, parentId: 'c1' },
+        { id: 'c2', text: '子任务二', done: false, createdAt: now - 2000, completedAt: null, parentId: 'r1' },
+      ],
+      settings: { renderMarkdown: false, showCreatedAt: false, showCompletedAt: true, groupDoneByDate: true },
+    })
+    await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-btn\').click(); true')
+    await expect
+      .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
+      .toBe('父任务')
+    await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-branch-btn\').click(); true')
+    await expect
+      .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
+      .toBe('父任务\n子任务一\n孙任务\n第二行\n子任务二')
+    await session.run('window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true })); true')
+    await expect.poll(() => session.run('Boolean(document.querySelector(".settings-panel"))'), { timeout: 10_000 }).toBe(true)
+    expect(
+      await session.run(
+        '[...document.querySelectorAll(".settings-panel button.switch[data-setting]")].map((node) => node.dataset.setting)',
+      ),
+    ).toEqual(['renderMarkdown', 'showCreatedAt', 'showCompletedAt', 'groupDoneByDate', 'copySubtreeMultiline'])
+    const copySwitch = 'document.querySelector(".settings-panel .switch[data-setting=\\"copySubtreeMultiline\\"]")'
+    expect(await session.run(copySwitch + '.getAttribute("aria-checked")')).toBe('true')
+    await session.run(copySwitch + '.click(); true')
+    await expect.poll(() => session.run(copySwitch + '.getAttribute("aria-checked")'), { timeout: 10_000 }).toBe('false')
+    await waitForStored(session, (state) => state?.settings?.copySubtreeMultiline === false, '普通开关持久化')
+    await session.run('document.querySelector(".settings-close").click(); true')
+    await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-branch-btn\').click(); true')
+    await expect
+      .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
+      .toBe('父任务；子任务一；孙任务 第二行；子任务二')
+
+    // ---------- F2: 滚动定位（点击靠后子项 / Enter 新增子项 / Enter 新增根项） ----------
+    const scrollItems = []
+    for (let i = 0; i < 35; i += 1) {
+      scrollItems.push({ id: 't-' + i, text: '列表任务 ' + i, done: false, createdAt: now - (35 - i) * 1000, completedAt: null, parentId: null })
+    }
+    scrollItems.push({ id: 't-28-c', text: '靠后子任务', done: false, createdAt: now, completedAt: null, parentId: 't-28' })
+    await seedState(session, { version: 2, items: scrollItems, settings: { renderMarkdown: false, showCreatedAt: false, showCompletedAt: true, groupDoneByDate: true, copySubtreeMultiline: true } })
+    const scrollCheck = await session.run(
+      '(async () => {' +
+        ' const list = document.querySelector(".task-list");' +
+        ' list.scrollTop = list.scrollHeight;' +
+        ' await new Promise((r) => setTimeout(r, 80));' +
+        ' const child = document.querySelector(\'.task-card[data-id="t-28-c"]\');' +
+        ' child.click();' +
+        ' await new Promise((r) => setTimeout(r, 160));' +
+        ' const lr = list.getBoundingClientRect();' +
+        ' const cr = child.getBoundingClientRect();' +
+        ' const afterClick = { scrollTop: list.scrollTop, visible: cr.top >= lr.top - 1 && cr.bottom <= lr.bottom + 1 };' +
+        ' document.querySelector(\'.task-card[data-id="t-28"] .derive-btn\').click();' +
+        ' await new Promise((r) => setTimeout(r, 80));' +
+        ' const input = document.querySelector(".new-task-input");' +
+        ' const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;' +
+        ' setter.call(input, "Enter新增子待办");' +
+        ' input.dispatchEvent(new Event("input", { bubbles: true }));' +
+        ' input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));' +
+        ' await new Promise((r) => setTimeout(r, 160));' +
+        ' const newChild = [...document.querySelectorAll(".task-card")].find((c) => (c.querySelector(".task-text")?.textContent || "") === "Enter新增子待办");' +
+        ' const ncr = newChild?.getBoundingClientRect();' +
+        ' const afterChild = { exists: Boolean(newChild), scrollTop: list.scrollTop, visible: Boolean(ncr && ncr.top >= lr.top - 1 && ncr.bottom <= lr.bottom + 1) };' +
+        ' setter.call(input, "Enter新增根待办");' +
+        ' input.dispatchEvent(new Event("input", { bubbles: true }));' +
+        ' input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));' +
+        ' await new Promise((r) => setTimeout(r, 160));' +
+        ' const newRoot = [...document.querySelectorAll(".task-card")].find((c) => (c.querySelector(".task-text")?.textContent || "") === "Enter新增根待办");' +
+        ' const rcr = newRoot?.getBoundingClientRect();' +
+        ' const afterRoot = { exists: Boolean(newRoot), scrollTop: list.scrollTop, visible: Boolean(rcr && rcr.top >= lr.top - 1 && rcr.bottom <= lr.bottom + 1) };' +
+        ' return { afterClick, afterChild, afterRoot, scrollHeight: list.scrollHeight };' +
+        '})()',
+    )
+    expect(scrollCheck.afterClick.visible).toBe(true)
+    expect(scrollCheck.afterClick.scrollTop).toBeGreaterThan(200)
+    expect(scrollCheck.afterChild.exists).toBe(true)
+    expect(scrollCheck.afterChild.visible).toBe(true)
+    expect(scrollCheck.afterChild.scrollTop).toBeGreaterThan(200)
+    expect(scrollCheck.afterRoot.exists).toBe(true)
+    expect(scrollCheck.afterRoot.visible).toBe(true)
+
+    // ---------- F3: 拖拽按钮循环层级编号 ----------
+    const deepItems = [
+      { id: 'd0', text: '根', done: false, createdAt: now, completedAt: null, parentId: null },
+      { id: 'd1-a', text: 'L1-1', done: false, createdAt: now, completedAt: null, parentId: 'd0' },
+      { id: 'd1-b', text: 'L1-2', done: false, createdAt: now, completedAt: null, parentId: 'd0' },
+      { id: 'd2-a', text: 'L2-A', done: false, createdAt: now, completedAt: null, parentId: 'd1-a' },
+      { id: 'd2-b', text: 'L2-B', done: false, createdAt: now, completedAt: null, parentId: 'd1-a' },
+      { id: 'd3-a', text: 'L3-a', done: false, createdAt: now, completedAt: null, parentId: 'd2-a' },
+      { id: 'd4-a', text: 'L4-1', done: false, createdAt: now, completedAt: null, parentId: 'd3-a' },
+      { id: 'd5-a', text: 'L5-A', done: false, createdAt: now, completedAt: null, parentId: 'd4-a' },
+      { id: 'd6-a', text: 'L6-a', done: false, createdAt: now, completedAt: null, parentId: 'd5-a' },
+    ]
+    await seedState(session, { version: 2, items: deepItems, settings: { renderMarkdown: false, showCreatedAt: false, showCompletedAt: true, groupDoneByDate: true, copySubtreeMultiline: true } })
+    const handles = await session.run(
+      '(() => { const out = {}; for (const card of document.querySelectorAll(".task-card")) {' +
+        ' const h = card.querySelector(".drag-handle"); out[card.dataset.id] = { label: h?.dataset.handleLabel || "", cycle: h?.dataset.depthCycle || "", svg: Boolean(h?.querySelector("svg")) };' +
+        ' } return out; })()',
+    )
+    expect(handles.d0).toEqual({ label: '', cycle: '', svg: true })
+    expect(handles['d1-a'].label).toBe('1')
+    expect(handles['d1-b'].label).toBe('2')
+    expect(handles['d2-a'].label).toBe('A')
+    expect(handles['d2-b'].label).toBe('B')
+    expect(handles['d3-a'].label).toBe('a')
+    expect(handles['d4-a'].label).toBe('1')
+    expect(handles['d5-a'].label).toBe('A')
+    expect(handles['d6-a'].label).toBe('a')
+
+    // ---------- F4: 已完成树索引绑定、空圈占位、删除保树、全部完成后恢复完整结构 ----------
+    await seedState(session, {
+      version: 2,
+      items: [
+        { id: 'p', text: '总任务P', done: false, createdAt: now - 5000, completedAt: null, parentId: null },
+        { id: 'm', text: '中间子任务M', done: true, createdAt: now - 4000, completedAt: now - 2000, parentId: 'p' },
+        { id: 'g', text: '孙任务G', done: true, createdAt: now - 3000, completedAt: now - 1000, parentId: 'm' },
+        { id: 's', text: '未完成兄弟S', done: false, createdAt: now - 2500, completedAt: null, parentId: 'p' },
+      ],
+      settings: { renderMarkdown: false, showCreatedAt: false, showCompletedAt: true, groupDoneByDate: true, copySubtreeMultiline: true },
+    })
+    await switchGroup(session, 'done')
+    const snapDone = '(() => {' +
+      ' const p = document.querySelector(\'.tree-node[data-id="p"]\');' +
+      ' const m = document.querySelector(\'.tree-node[data-id="m"]\');' +
+      ' const g = document.querySelector(\'.tree-node[data-id="g"]\');' +
+      ' const s = document.querySelector(\'.tree-node[data-id="s"]\');' +
+      ' return {' +
+      '   pPlaceholder: p?.dataset.placeholder || null,' +
+      '   pHasCircle: Boolean(p?.querySelector(":scope > .placeholder-node .placeholder-circle")),' +
+      '   pIndex: p?.dataset.nodeIndex ?? null,' +
+      '   pText: p?.querySelector(":scope > .task-card .task-text")?.textContent || null,' +
+      '   mExists: Boolean(m),' +
+      '   gDepth: g?.dataset.depth ?? null,' +
+      '   gParentIndex: g?.dataset.parentIndex ?? null,' +
+      '   gInsideP: Boolean(p?.contains(g)),' +
+      '   sVisible: Boolean(s),' +
+      '   placeholders: document.querySelectorAll(".placeholder-node").length,' +
+      '   pBranchBtn: Boolean(p?.querySelector(":scope > .task-card .copy-branch-btn"))' +
+      ' };' +
+      '})()'
+    const beforeDelete = await session.run(snapDone)
+    expect(beforeDelete.pPlaceholder).toBe('true')
+    expect(beforeDelete.pHasCircle).toBe(true)
+    expect(beforeDelete.pIndex).toBe('0')
+    expect(beforeDelete.gDepth).toBe('2')
+    expect(beforeDelete.gParentIndex).toBe(beforeDelete.pIndex === '0' ? '1' : '1')
+    expect(beforeDelete.sVisible).toBe(false)
+    await session.run('document.querySelector(\'.task-card[data-id="m"] .delete-btn\').click(); true')
+    await expect.poll(() => session.run(snapDone + '.mExists'), { timeout: 10_000 }).toBe(false)
+    const afterDelete = await session.run(snapDone)
+    expect(afterDelete.pPlaceholder).toBe('true')
+    expect(afterDelete.pHasCircle).toBe(true)
+    expect(afterDelete.gInsideP).toBe(true)
+    expect(afterDelete.gDepth).toBe('1')
+    expect(afterDelete.gParentIndex).toBe(afterDelete.pIndex)
+    await switchGroup(session, 'pending')
+    await session.run('document.querySelector(\'.task-card[data-id="p"] .check\').click(); true')
+    await switchGroup(session, 'done')
+    await expect.poll(() => session.run(snapDone + '.pText'), { timeout: 10_000 }).toBe('总任务P')
+    const afterComplete = await session.run(snapDone)
+    expect(afterComplete.pPlaceholder).toBeNull()
+    expect(afterComplete.placeholders).toBe(0)
+    expect(afterComplete.gInsideP).toBe(true)
+    expect(afterComplete.gDepth).toBe('1')
+    expect(afterComplete.pBranchBtn).toBe(true)
   } finally {
     await session.close()
   }

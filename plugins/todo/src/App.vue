@@ -2,8 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GroupSidebar from './components/GroupSidebar.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
-import TaskCard from './components/TaskCard.vue'
 import TaskTree from './components/TaskTree.vue'
+import { flattenTree } from './todo/tree'
 import type { GroupId, TodoItem, TodoSettings } from './todo/types'
 import { useTodoList } from './todo/useTodoList'
 
@@ -25,7 +25,9 @@ const {
   pendingTree,
   pendingItems,
   recentDone,
-  olderDone,
+  recentDoneTree,
+  olderDoneTree,
+  allDoneTree,
   hasMoreRecent,
   hasMoreOlder,
   doneByDate,
@@ -82,7 +84,10 @@ const deriveParent = computed<TodoItem | null>(() => {
  */
 const navList = computed<TodoItem[]>(() => {
   if (activeGroup.value === 'pending') return pendingItems.value
-  return [...recentDone.value, ...olderDone.value]
+  if (doneByDate.value) {
+    return [...flattenTree(recentDoneTree.value), ...flattenTree(olderDoneTree.value)]
+  }
+  return flattenTree(allDoneTree.value)
 })
 
 /**
@@ -160,11 +165,17 @@ function scrollSelectedIntoView(): void {
   if (!id || !container) return
   const card = container.querySelector<HTMLElement>(`.task-card[data-id="${id}"]`)
   if (!card) return
-  const top = card.offsetTop
-  const bottom = top + card.offsetHeight
-  if (top < container.scrollTop) container.scrollTop = Math.max(0, top - 8)
-  else if (bottom > container.scrollTop + container.clientHeight) {
-    container.scrollTop = bottom - container.clientHeight + 8
+  const cardRect = card.getBoundingClientRect()
+  const containerRect = container.getBoundingClientRect()
+  const top = cardRect.top - containerRect.top + container.scrollTop
+  const bottom = cardRect.bottom - containerRect.top + container.scrollTop
+  const viewTop = container.scrollTop
+  const viewBottom = viewTop + container.clientHeight
+  if (top < viewTop) {
+    container.scrollTop = Math.max(0, top - 8)
+  } else if (bottom > viewBottom) {
+    const targetTop = Math.min(top - 8, bottom - container.clientHeight + 8)
+    container.scrollTop = Math.max(0, targetTop)
   }
 }
 
@@ -208,7 +219,7 @@ function switchGroup(delta: number): void {
  * @returns 无返回值。
  */
 function focusNewTask(): void {
-  newTaskInput.value?.focus()
+  newTaskInput.value?.focus({ preventScroll: true })
 }
 
 /**
@@ -679,15 +690,17 @@ onBeforeUnmount(() => {
 
         <template v-if="activeGroup === 'pending'">
           <TaskTree
-            v-for="node in pendingTree"
+            v-for="(node, idx) in pendingTree"
             :key="node.item.id"
             :node="node"
+            :sibling-index="idx"
             :selected-id="selectedId"
             :editing-id="editingId"
             :editing-text="editingText"
             :render-markdown-text="state.settings.renderMarkdown"
             :show-created-at="state.settings.showCreatedAt"
             :show-completed-at="state.settings.showCompletedAt"
+            :copy-subtree-multiline="state.settings.copySubtreeMultiline"
             :dragging-id="draggingId"
             :drag-armed-id="dragArmedId"
             :drop-target-id="dropTargetId"
@@ -710,29 +723,32 @@ onBeforeUnmount(() => {
 
         <template v-else>
           <template v-if="doneByDate">
-            <section v-if="recentDone.length" class="done-section" data-section="recent">
+            <section v-if="recentDoneTree.length" class="done-section" data-section="recent">
               <h2 class="done-section-title">
                 近三天<span class="done-section-count">{{ recentDoneCount }}</span>
               </h2>
-              <TaskCard
-                v-for="item in recentDone"
-                :key="item.id"
-                :item="item"
-                :selected="item.id === selectedId"
-                :editing="item.id === editingId"
+              <TaskTree
+                v-for="(node, idx) in recentDoneTree"
+                :key="node.item.id"
+                :node="node"
+                :sibling-index="idx"
+                :selected-id="selectedId"
+                :editing-id="editingId"
                 :editing-text="editingText"
                 :render-markdown-text="state.settings.renderMarkdown"
                 :show-created-at="state.settings.showCreatedAt"
                 :show-completed-at="state.settings.showCompletedAt"
-                :draggable="false"
-                :dragging="false"
+                :copy-subtree-multiline="state.settings.copySubtreeMultiline"
+                :dragging-id="null"
+                :drag-armed-id="null"
+                :drop-target-id="null"
                 :drop-before="false"
-                :drop-after="false"
                 :show-handle="false"
-                @select="selectTask(item)"
-                @start-edit="beginEdit(item)"
-                @toggle="toggleDone(item)"
-                @remove="removeTask(item.id)"
+                :can-derive="false"
+                @select="selectTask"
+                @start-edit="beginEdit"
+                @toggle="toggleDone"
+                @remove="removeTask($event.id)"
                 @update:editing-text="editingText = $event"
                 @commit-edit="finishEdit"
               />
@@ -741,29 +757,32 @@ onBeforeUnmount(() => {
               </button>
             </section>
 
-            <section v-if="olderDone.length" class="done-section" data-section="older">
+            <section v-if="olderDoneTree.length" class="done-section" data-section="older">
               <h2 class="done-section-title">
                 更早<span class="done-section-count">{{ doneTotal - recentDoneCount }}</span>
               </h2>
-              <TaskCard
-                v-for="item in olderDone"
-                :key="item.id"
-                :item="item"
-                :selected="item.id === selectedId"
-                :editing="item.id === editingId"
+              <TaskTree
+                v-for="(node, idx) in olderDoneTree"
+                :key="node.item.id"
+                :node="node"
+                :sibling-index="idx"
+                :selected-id="selectedId"
+                :editing-id="editingId"
                 :editing-text="editingText"
                 :render-markdown-text="state.settings.renderMarkdown"
                 :show-created-at="state.settings.showCreatedAt"
                 :show-completed-at="state.settings.showCompletedAt"
-                :draggable="false"
-                :dragging="false"
+                :copy-subtree-multiline="state.settings.copySubtreeMultiline"
+                :dragging-id="null"
+                :drag-armed-id="null"
+                :drop-target-id="null"
                 :drop-before="false"
-                :drop-after="false"
                 :show-handle="false"
-                @select="selectTask(item)"
-                @start-edit="beginEdit(item)"
-                @toggle="toggleDone(item)"
-                @remove="removeTask(item.id)"
+                :can-derive="false"
+                @select="selectTask"
+                @start-edit="beginEdit"
+                @toggle="toggleDone"
+                @remove="removeTask($event.id)"
                 @update:editing-text="editingText = $event"
                 @commit-edit="finishEdit"
               />
@@ -774,25 +793,28 @@ onBeforeUnmount(() => {
           </template>
 
           <template v-else>
-            <TaskCard
-              v-for="item in recentDone.concat(olderDone)"
-              :key="item.id"
-              :item="item"
-              :selected="item.id === selectedId"
-              :editing="item.id === editingId"
+            <TaskTree
+              v-for="(node, idx) in allDoneTree"
+              :key="node.item.id"
+              :node="node"
+              :sibling-index="idx"
+              :selected-id="selectedId"
+              :editing-id="editingId"
               :editing-text="editingText"
               :render-markdown-text="state.settings.renderMarkdown"
               :show-created-at="state.settings.showCreatedAt"
               :show-completed-at="state.settings.showCompletedAt"
-              :draggable="false"
-              :dragging="false"
+              :copy-subtree-multiline="state.settings.copySubtreeMultiline"
+              :dragging-id="null"
+              :drag-armed-id="null"
+              :drop-target-id="null"
               :drop-before="false"
-              :drop-after="false"
               :show-handle="false"
-              @select="selectTask(item)"
-              @start-edit="beginEdit(item)"
-              @toggle="toggleDone(item)"
-              @remove="removeTask(item.id)"
+              :can-derive="false"
+              @select="selectTask"
+              @start-edit="beginEdit"
+              @toggle="toggleDone"
+              @remove="removeTask($event.id)"
               @update:editing-text="editingText = $event"
               @commit-edit="finishEdit"
             />
