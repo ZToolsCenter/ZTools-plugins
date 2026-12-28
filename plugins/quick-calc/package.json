@@ -1,0 +1,10 @@
+{
+  "name": "quick-calc",
+  "version": "1.0.1",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test",
+    "build": "bash build-plugin.sh"
+  }
+}

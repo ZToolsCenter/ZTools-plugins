@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>快捷算式计算器</title>
+  <link rel="icon" href="logo.png" type="image/png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="calc-shell">
+    <h1 class="visually-hidden">快捷算式计算器</h1>
+
+    <section class="composer-panel" aria-label="算式输入与实时结果">
+      <form id="calc-form" class="composer-form" novalidate>
+        <div class="input-row">
+          <label for="expr-input" class="visually-hidden">当前算式或数字</label>
+          <input
+            id="expr-input"
+            class="expr-input"
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="输入算式或数字，如 200 - 15% 或 (1280 + 320) × 0.85"
+          >
+        </div>
+
+        <div class="result-row">
+          <output id="live-result" class="live-result" for="expr-input" aria-live="polite" data-state="empty">
+            <span class="eq-prefix" aria-hidden="true">=</span>
+            <span id="live-result-value" class="result-value">等待输入算式</span>
+          </output>
+
+          <div class="result-actions">
+            <span class="copy-wrap">
+              <button
+                type="button"
+                id="copy-main-btn"
+                class="copy-button action-btn"
+                command="--copy"
+                commandfor="live-result-value"
+                aria-label="复制当前计算结果"
+                aria-disabled="true"
+                title="复制计算结果"
+              >
+                <svg class="icon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" stroke="currentColor" stroke-width="1.35"/>
+                  <path d="M10.5 5.5V3.8A1.3 1.3 0 0 0 9.2 2.5H3.8A1.3 1.3 0 0 0 2.5 3.8v5.4a1.3 1.3 0 0 0 1.3 1.3h1.7" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+                </svg>
+                <svg class="icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                  <path d="M3.5 8.5L6.5 11.5L12.5 4.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+                <span>复制</span>
+              </button>
+              <span class="copy-tip" role="status"></span>
+            </span>
+
+            <button type="submit" id="commit-btn" class="btn-equals" title="记录当前计算 (Enter)">
+              <span>=</span>
+              <span class="btn-equals-label">记录</span>
+            </button>
+          </div>
+        </div>
+      </form>
+    </section>
+
+    <section class="toolbar-section" aria-label="快捷算术符号编写">
+      <div
+        id="symbol-toolbar"
+        class="symbol-bar"
+        role="toolbar"
+        focusgroup="toolbar wrap"
+        aria-label="快捷算术符号"
+        aria-controls="expr-input"
+      >
+        <div role="group" class="symbol-group" aria-label="四则运算">
+          <button type="button" class="sym-btn sym-op" data-insert=" + " data-kind="binary" aria-label="加号" title="加 (+)">+</button>
+          <button type="button" class="sym-btn sym-op" data-insert=" - " data-kind="binary" aria-label="减号" title="减 (-)">−</button>
+          <button type="button" class="sym-btn sym-op" data-insert=" × " data-kind="binary" aria-label="乘号" title="乘 (×)">×</button>
+          <button type="button" class="sym-btn sym-op" data-insert=" ÷ " data-kind="binary" aria-label="除号" title="除 (÷)">÷</button>
+        </div>
+
+        <span role="separator" class="toolbar-sep" aria-orientation="vertical"></span>
+
+        <div role="group" class="symbol-group" aria-label="括号与进阶符号">
+          <button type="button" class="sym-btn" data-insert="(" data-kind="lparen" aria-label="左括号" title="左括号 ( 选中内容时自动包裹">(</button>
+          <button type="button" class="sym-btn" data-insert=")" data-kind="symbol" aria-label="右括号" title="右括号 )">)</button>
+          <button type="button" class="sym-btn" data-insert="%" data-kind="symbol" aria-label="百分号" title="百分号 %（加减按商业折扣/加价）">%</button>
+          <button type="button" class="sym-btn" data-insert="^" data-kind="binary-tight" aria-label="幂运算" title="次方 (^)">^</button>
+          <button type="button" class="sym-btn" data-insert="√(" data-kind="prefix" aria-label="平方根" title="平方根 √(">√</button>
+          <button type="button" class="sym-btn" data-insert="." data-kind="symbol" aria-label="小数点" title="小数点 (.)">.</button>
+        </div>
+
+        <span role="separator" class="toolbar-sep" aria-orientation="vertical"></span>
+
+        <div role="group" class="symbol-group" aria-label="编辑与历史接力">
+          <button type="button" id="ans-btn" class="sym-btn sym-text" data-action="ans" aria-label="插入上一条计算结果" title="插入最近一条计算结果">ANS</button>
+          <button type="button" class="sym-btn" data-action="backspace" aria-label="退格删除" title="删除光标前一位 (Backspace)">
+            <svg aria-hidden="true" viewBox="0 0 18 14" fill="none">
+              <path d="M6.2 2H15.5A1.5 1.5 0 0 1 17 3.5V10.5A1.5 1.5 0 0 1 15.5 12H6.2L1.8 7L6.2 2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              <path d="M9.5 5L13 9M13 5L9.5 9" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+            </svg>
+          </button>
+          <button type="button" class="sym-btn sym-danger" data-action="clear" aria-label="清空输入框" title="清空当前输入 (Esc 或 C)">C</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="history-section" aria-labelledby="history-heading">
+      <div class="history-header">
+        <div class="history-title-wrap">
+          <h2 id="history-heading" class="history-heading">最近计算记录</h2>
+          <span id="history-count" class="history-count">0 / 6</span>
+        </div>
+        <button type="button" id="clear-history-btn" class="clear-history-btn" aria-disabled="true">清空</button>
+      </div>
+
+      <ol id="history-list" class="history-list"></ol>
+
+      <div id="history-empty" class="history-empty">
+        <p class="empty-primary">暂无计算记录，在顶部输入算式后按 Enter 即可保存最近 6 条。</p>
+        <p class="empty-hints">支持商业百分号（如 200 - 15% = 170） · Ctrl+Enter 复制结果并关闭 · ↑/↓ 切换历史</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="lib/calculator.js"></script>
+  <script src="lib/matcher.js"></script>
+  <script src="lib/history.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
