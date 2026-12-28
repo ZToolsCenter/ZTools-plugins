@@ -9,7 +9,9 @@ import StructuredResult from '../components/StructuredResult.vue'
 import CopyFormatButton from '../components/CopyFormatButton.vue'
 import { useNativeEngine } from '../composables/useNativeEngine'
 import { useLatexEngine } from '../composables/useLatexEngine'
+import { useRapidOcrEngine } from '../composables/useRapidOcrEngine'
 import { usePluginSettings } from '../composables/usePluginSettings'
+import { onEditorFontWheel } from '../composables/useEditorFontWheel'
 import { assembleOcrText } from '../utils/ocrText'
 import { buildMarkdownTable, normalizeRecognizedTables } from '../utils/markdownTable'
 import { splitOcrRegions } from '../utils/ocrTable'
@@ -21,15 +23,33 @@ const emit = defineEmits<{ history: [item: HistoryEmitItem]; translate: [text: s
 const { success, error } = useToast()
 const { nativeReady, checkNative } = useNativeEngine()
 const { latexReady, checkLatex } = useLatexEngine()
+const { rapidReady, checkRapid } = useRapidOcrEngine()
 const { settings } = usePluginSettings()
 const mode = ref<Mode>(props.initialMode || 'text')
 const ai = ref(false)
-const recognitionOptions = [{ value: false, label: '本机识别' }, { value: true, label: 'AI 识别' }]
+const localEngine = ref<'wechat' | 'rapid'>('wechat')
+const recognitionOptions = computed(() => mode.value === 'formula'
+  ? [{ value: 'local', label: '本机识别' }, { value: 'ai', label: 'AI 识别' }]
+  : [{ value: 'wechat', label: '微信 OCR' }, { value: 'rapid', label: 'RapidOCR' }, { value: 'ai', label: 'AI 识别' }])
+/** 识别方式下拉：公式模式只有本机/AI，文字与表格可选微信 OCR、RapidOCR 或 AI。 */
+const recognition = computed({
+  get: () => ai.value ? 'ai' : mode.value === 'formula' ? 'local' : localEngine.value,
+  set: (value: string) => {
+    if (value === 'ai') { ai.value = true; return }
+    ai.value = false
+    if (value === 'wechat' || value === 'rapid') {
+      localEngine.value = value
+      try { window.ztools.dbStorage.setItem(localEngineKey, value) } catch { /* 仅本次会话生效 */ }
+    }
+  }
+})
 const model = ref('')
 const viaHost = ref(true)
 const approvedRoute = ref('')
 const route = computed(() => JSON.stringify([model.value, viaHost.value]))
-const ready = computed(() => ai.value ? !!model.value : mode.value === 'formula' ? latexReady.value : nativeReady.value)
+const ready = computed(() => ai.value ? !!model.value
+  : mode.value === 'formula' ? latexReady.value
+  : localEngine.value === 'rapid' ? rapidReady.value : nativeReady.value)
 const needsConsent = computed(() => ai.value && ready.value && route.value !== approvedRoute.value)
 const source = ref('')
 const image = ref('')
@@ -52,6 +72,7 @@ const pendingTranslation = ref(false)
 const platformKey = /Mac/.test(navigator.platform) ? '⌘' : 'Ctrl'
 const inHost = !!window.services
 const aiKey = 'ocr.aiEnabled'
+const localEngineKey = 'ocr.localEngine'
 let disposed = false
 let imageRequest = 0
 
@@ -60,7 +81,10 @@ function blankResult() {
   return { lines: [] as OcrLine[], value: '', loading: false, done: false, error: '' }
 }
 const results = ref<Record<string, ReturnType<typeof blankResult>>>({})
-const resultKey = computed(() => `${ai.value ? route.value : 'local'}:${mode.value}`)
+const resultKey = computed(() => {
+  const engine = ai.value ? route.value : mode.value === 'formula' ? 'latex' : localEngine.value
+  return `${engine}:${mode.value}`
+})
 /** 先于渲染和识别请求创建当前槽，其他模式缓存保持不变。 */
 watch(resultKey, key => { results.value[key] ??= blankResult() }, { immediate: true, flush: 'sync' })
 const current = computed(() => results.value[resultKey.value])
@@ -75,12 +99,14 @@ function loadPreference() {
     const store = window.ztools.dbStorage
     const last = store.getItem(aiKey)
     ai.value = typeof last === 'boolean' ? last : store.getItem('ocr.textProvider') === 'ai-ocr' || store.getItem('ocr.formulaProvider') === 'ai-latex-ocr'
-  } catch { ai.value = false }
+    localEngine.value = store.getItem(localEngineKey) === 'rapid' ? 'rapid' : 'wechat'
+  } catch { ai.value = false; localEngine.value = 'wechat' }
 }
 
 /** 配置异常时禁止外发图片。每次激活检查传输路径，路径变化需重新确认。 */
 function refreshServices() {
   checkNative()
+  checkRapid()
   checkLatex()
   try {
     viaHost.value = window.services.getImageHostSettings().enabled !== false
@@ -166,7 +192,9 @@ async function readResult(kind: Mode, useAi: boolean, src: string) {
       rows = value.split(/\r?\n/).map(text => ({ text, rate: 1, left: 0, top: 0, right: 0, bottom: 0, boxPoints: [] }))
     }
   } else {
-    const data = await window.services.ocrImageDetail(src)
+    const data = localEngine.value === 'rapid'
+      ? await window.services.rapidImageDetail(src)
+      : await window.services.ocrImageDetail(src)
     if (!data.ok) throw new Error(data.error || '文字识别失败')
     rows = data.lines || []
     value = kind === 'text' ? assembleOcrText(rows, true) : (splitOcrRegions(rows)?.tables || [])
@@ -217,6 +245,14 @@ watch(ai, enabled => {
 watch(() => settings.ocrMergeParagraphs, enabled => { paragraph.value = enabled })
 watch([resultKey, paragraph], () => { selection.value = ''; hovered.value = -1 })
 
+/** 已选 RapidOCR 且引擎就绪时后台预热模型，摊薄首次识别耗时；失败静默，实际识别会自行给出错误提示。 */
+function prewarmRapid() {
+  if (!visible.value || mode.value === 'formula' || ai.value || localEngine.value !== 'rapid' || !rapidReady.value) return
+  if (!window.services || typeof window.services.rapidWarmup !== 'function') return
+  window.services.rapidWarmup().catch(() => {})
+}
+watch([visible, mode, ai, localEngine, rapidReady], prewarmRapid, { flush: 'post' })
+
 /** 仅捕获当前编辑框中的选区，点击工具栏时不依赖浏览器全局焦点。 */
 function updateSelection() {
   const el = editor.value
@@ -263,6 +299,7 @@ onUnmounted(() => {
   disposed = true
   window.removeEventListener('paste', paste)
   window.services?.ocrDispose?.()
+  // RapidOCR Session 常驻 preload，不随 KeepAlive 重建或退出重进释放；仅由覆盖安装、删除引擎或显式释放回收。
   window.services?.latexDispose?.()
 })
 </script>
@@ -273,7 +310,7 @@ onUnmounted(() => {
     @dragover.prevent="dragOver = true" @dragleave.self="dragOver = false"
     @drop.prevent="dragOver = false; loadFile($event.dataTransfer?.files[0])">
     <input ref="fileInput" type="file" hidden accept="image/*" @change="choose">
-    <section v-show="showImage" ref="original" class="original fp-sheet" aria-label="原图区">
+    <section v-show="showImage" ref="original" class="original fp-sheet" aria-label="原图区" data-tour="recognize-source">
       <OcrImageViewer v-if="image" :image-src="image" :lines="mode === 'text' && !ai ? current.lines : []" :active-line="hovered"
         hide-result @hover="hovered = $event" @copy="copy" />
       <div v-else class="dropzone">
@@ -296,7 +333,7 @@ onUnmounted(() => {
       </div>
     </section>
 
-    <div class="fp-bridge">
+    <div class="fp-bridge" data-tour="recognize-modes">
       <div class="modes">
         <div class="fp-segment" role="group" aria-label="识别内容">
           <button v-for="(name, id) in modes" :key="id" class="fp-btn" :aria-pressed="mode === id" @click="mode = id">{{ name }}</button>
@@ -308,12 +345,12 @@ onUnmounted(() => {
           :title="showImage ? '收起原图' : '显示原图'" @click="showImage = !showImage">
           <UiIcon name="image" /><span>{{ showImage ? '收起原图' : '显示原图' }}</span>
         </button>
-        <UiSelect v-model="ai" label="识别方式" align-end :options="recognitionOptions"
+        <UiSelect v-model="recognition" label="识别方式" align-end :options="recognitionOptions"
           :title="ai ? model ? `${model} · ${viaHost ? '经图床上传，失败后直传模型' : '图片直传模型'}` : '尚未配置视觉模型' : undefined" />
       </div>
     </div>
 
-    <section ref="resultPanel" class="result fp-sheet fp-result" aria-label="识别结果" :aria-busy="current.loading">
+    <section ref="resultPanel" class="result fp-sheet fp-result" aria-label="识别结果" :aria-busy="current.loading" data-tour="recognize-result">
       <div class="result-body">
         <div v-if="showGuide || needsConsent" class="guide">
           <div v-if="!inHost" class="fp-meta">浏览器预览 · 请在 ZTools 中使用截图和识别功能</div>
@@ -322,22 +359,15 @@ onUnmounted(() => {
             <button class="fp-btn secondary" @click="ai = false">使用本机</button><button class="fp-btn primary" @click="approve">允许并继续</button>
           </div>
           <button v-else-if="ai" class="fp-btn secondary" @click="emit('settings')">选择视觉模型</button>
-          <EngineStatusCard v-else :show-actions="false" :engine-kind="mode === 'formula' ? 'latex' : 'wechat'" />
+          <EngineStatusCard v-else :show-actions="false" :engine-kind="mode === 'formula' ? 'latex' : localEngine === 'rapid' ? 'rapid' : 'wechat'" />
         </div>
         <div v-else-if="!image" class="fp-message">{{ modes[mode] }}识别结果将显示在这里</div>
         <div v-else-if="current.loading" class="fp-message" role="status">正在识别{{ modes[mode] }}…</div>
         <div v-else-if="current.error" class="fp-message fp-error" role="alert">{{ current.error }}<br><button class="fp-btn secondary" @click="recognize">重试</button></div>
         <div v-else-if="!current.done" class="fp-message">准备就绪后将自动识别</div>
         <template v-else-if="mode === 'text'">
-          <div class="fp-bar">
-            <div class="fp-segment" role="group" aria-label="文字显示方式">
-              <button class="fp-btn" :aria-pressed="paragraph" @click="paragraph = true">{{ ai ? '编辑' : '段落' }}</button>
-              <button class="fp-btn" :aria-pressed="!paragraph" @click="paragraph = false">逐行校对</button>
-            </div>
-            <span class="fp-meta fp-end">{{ paragraph ? `${current.value.length} 字符` : `${lines.length} 行` }}</span>
-          </div>
           <textarea v-if="paragraph" ref="editor" v-model="current.value" aria-label="识别文字" class="fp-editor" spellcheck="false" dir="auto"
-            @select="updateSelection" @keyup="updateSelection" @mouseup="updateSelection" @input="updateSelection" />
+            @wheel="onEditorFontWheel" @select="updateSelection" @keyup="updateSelection" @mouseup="updateSelection" @input="updateSelection" />
           <div v-else class="lines">
             <div class="fp-meta">{{ ai ? '点击一行复制' : '原始分行 · 点击复制，段落修改单独保留' }}</div>
             <button v-for="(line, i) in lines" :key="i" class="line" :class="{ 'fp-locator': hovered === i }" @mouseenter="hovered = i" @mouseleave="hovered = -1"
@@ -351,12 +381,16 @@ onUnmounted(() => {
       <footer v-if="image" class="paper-tools fp-footer">
         <button v-if="canCapture" class="fp-btn replace" title="重新截图" aria-label="重新截图" @click="capture"><UiIcon name="recognize" /><span>重新截图</span></button>
         <button class="fp-btn replace" title="更换图片" aria-label="更换图片" @click="fileInput?.click()"><UiIcon name="image" /><span>更换图片</span></button>
-        <div class="fp-end"></div>
-        <template v-if="current.done && mode === 'text'">
+        <div v-if="current.done && mode === 'text'" class="fp-end result-actions">
+          <span class="fp-meta count">{{ paragraph ? `${current.value.length} 字符` : `${lines.length} 行` }}</span>
+          <div class="fp-segment" role="group" aria-label="文字显示方式">
+            <button class="fp-btn" :aria-pressed="paragraph" @click="paragraph = true">{{ ai ? '编辑' : '段落' }}</button>
+            <button class="fp-btn" :aria-pressed="!paragraph" @click="paragraph = false">逐行校对</button>
+          </div>
           <button class="fp-btn secondary" :disabled="!fullText.trim()" @click="emit('translate', selection.trim() ? selection : fullText)"><UiIcon name="translate" />{{ selection.trim() ? '翻译选中' : '翻译全文' }}</button>
           <button class="fp-btn primary" :disabled="!fullText" @click="copy(fullText)"><UiIcon name="copy" />复制全部</button>
-        </template>
-        <CopyFormatButton v-else-if="current.done && mode !== 'text'" :kind="mode" :value="current.value" />
+        </div>
+        <CopyFormatButton v-else-if="current.done && mode !== 'text'" class="fp-end" :kind="mode" :value="current.value" />
       </footer>
     </section>
   </div>
@@ -386,7 +420,7 @@ h2 { font-size: 16px; font-weight: 500; margin: 4px 0 0; }
 .start-actions { display: flex; gap: 8px; margin-top: 8px; }
 .modes, .consent { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .modes .fp-segment { margin-inline-end: auto; }
-.modes .fp-select { height: 36px; width: 108px; }
+.modes .fp-select { height: 36px; width: 128px; }
 .consent span { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .divider { display: grid; place-items: center; flex: 1; height: 32px; cursor: row-resize; touch-action: none; border-radius: var(--fp-radius); }
 .divider::before { content: ''; width: min(40px, 100%); height: 4px; border-radius: 2px; background: var(--fp-line); transition: background-color var(--fp-ease); }
@@ -395,33 +429,42 @@ h2 { font-size: 16px; font-weight: 500; margin: 4px 0 0; }
 .result-body { flex: 1; min-height: 0; overflow: auto; }
 .guide { margin: auto; padding: 16px; text-align: center; max-width: 100%; }
 .consent { text-align: left; }
-.result-body > .fp-bar { padding: 8px 16px 4px; border: 0; }
-.result-body > .fp-editor { padding: 8px 20px; font-size: 16px; }
+.result-body > .fp-editor { padding: 12px 20px; }
 .result-body > :is(.fp-editor, .lines) { animation: fp-reveal var(--fp-enter); }
-@media (max-width: 600px) { .paper-tools { gap: 4px; } }
+.result-actions { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.result-actions .fp-segment .fp-btn { padding-inline: 8px; }
+.result-actions .fp-btn { padding-inline: 8px; }
+.count { white-space: nowrap; }
 .replace { color: var(--fp-sub); padding-inline: 8px; }
-.lines { overflow: auto; padding: 8px; }
+.lines { overflow: auto; padding: 12px 8px 8px; }
 .lines > div { margin: 0 8px 8px; }
-.line { display: flex; width: 100%; text-align: left; gap: 8px; border: 0; padding: 8px; border-radius: 8px; color: var(--fp-ink); font: inherit; font-size: 14px; overflow-wrap: anywhere; background: transparent; }
+.line { display: flex; width: 100%; text-align: left; gap: 8px; border: 0; padding: 8px; border-radius: 8px; color: var(--fp-ink); font: inherit; font-size: max(12px, calc(var(--fp-editor-size, 16px) - 2px)); overflow-wrap: anywhere; background: transparent; }
 .line { transition: background-color var(--fp-ease); }
 .line:hover { background: var(--fp-hover); }
 .line:active { background: var(--fp-down); }
 .line.fp-locator:not(:active) { background: var(--fp-selected); transition-duration: 0s; }
 .line.fp-locator .fp-meta { color: var(--fp-mark); }
 .line span { min-width: 36px; text-align: right; }
+@media (max-width: 680px) {
+  .replace span { display: none; }
+  .replace { width: var(--fp-control); padding-inline: 0; }
+}
 @media (max-width: 560px) {
   .original:has(.dropzone) { padding: 8px; }
   .modes { gap: 4px; }
-  .preview-toggle span, .replace span { display: none; }
-  .preview-toggle, .replace { width: var(--fp-control); padding-inline: 0; }
-  .paper-tools, .result-body > .fp-bar { padding-inline: 8px; }
+  .preview-toggle span { display: none; }
+  .preview-toggle { width: var(--fp-control); padding-inline: 0; }
+  .paper-tools { padding-inline: 8px; }
   .result-body > .fp-editor { padding-inline: 12px; }
 }
+@media (max-width: 520px) { .result-actions { gap: 4px; } }
+@media (max-width: 480px) { .count { display: none; } }
 @media (max-width: 380px) {
   .modes .fp-segment .fp-btn { padding-inline: 6px; }
-  .modes .fp-select { width: 88px; padding-inline: 6px 4px; gap: 4px; }
+  .modes .fp-select { width: 108px; padding-inline: 6px 4px; gap: 4px; }
   .paper-tools { padding-inline: 4px; }
-  .paper-tools > .fp-btn:not(.replace) { padding-inline: 4px; }
+  .paper-tools > .fp-btn:not(.replace), .result-actions .fp-btn { padding-inline: 4px; }
+  .result-actions .fp-segment .fp-btn { padding-inline: 4px; }
 }
 @media (max-height: 420px) {
   .workspace { gap: 4px; }

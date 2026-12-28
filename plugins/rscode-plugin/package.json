@@ -1,0 +1,11 @@
+{
+  "name": "rscode-plugin",
+  "version": "1.0.0",
+  "description": "打开 RSCode 最近项目与文件，支持模糊搜索与一键启动",
+  "author": "zl",
+  "license": "MIT",
+  "type": "commonjs",
+  "devDependencies": {
+    "@ztools-center/ztools-api-types": "^1.0.1"
+  }
+}

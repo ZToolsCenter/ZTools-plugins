@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1 - 2026-12-12
+
+### 修复
+
+- 用 Node 递归定位 ffmpeg.exe，取代会被 CRLF 破坏的 `dir /s /b`。
+- manifest 补齐 `platform` 三平台声明（根目录与 src-ztools 两份同步）。
+
 ## 1.0.0 - 2026-10-20
 
 ### 🎉 初始发布

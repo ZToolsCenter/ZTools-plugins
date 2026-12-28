@@ -43,7 +43,7 @@ describe("preload ztools-floating controller", () => {
     } as unknown as ZToolsHost;
     const shelfWindows = { close: vi.fn() };
     const cancelStartupMirror = vi.fn();
-    const cancelDeferredMirror = vi.fn();
+    const onShelfHidden = vi.fn();
     const requestHistoryMirror = vi.fn();
 
     const controller = createZToolsFloatingController({ ztools, window: fakeWindow, shelfWindows });
@@ -53,11 +53,12 @@ describe("preload ztools-floating controller", () => {
     const handled = controller.handlePluginEnter({
       edge: "floating",
       cancelStartupMirror,
-      cancelDeferredMirror,
+      onShelfHidden,
       requestHistoryMirror,
     });
     expect(handled).toBe(true);
     expect(shelfWindows.close).toHaveBeenCalledTimes(1);
+    expect(onShelfHidden).toHaveBeenCalledTimes(1);
     expect(ztools.setExpendHeight).toHaveBeenCalledWith(EMBEDDED_FLOATING_HEIGHT);
     expect(ztools.setSubInput).toHaveBeenCalledWith(expect.any(Function), "搜索剪贴板历史", true);
     expect(requestHistoryMirror).toHaveBeenCalledTimes(1);
@@ -84,7 +85,7 @@ describe("preload ztools-floating controller", () => {
     expect(controller.handlePluginEnter({
       edge: "bottom",
       cancelStartupMirror: vi.fn(),
-      cancelDeferredMirror: vi.fn(),
+      onShelfHidden: vi.fn(),
       requestHistoryMirror: vi.fn(),
     })).toBe(false);
     expect(controller.handleEdgeSwitch("bottom")).toBe(false);

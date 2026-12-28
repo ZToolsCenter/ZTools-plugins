@@ -5,6 +5,7 @@
   "type": "commonjs",
   "license": "MIT",
   "dependencies": {
+    "heic-decode": "2.1.0",
     "iconv-lite": "0.6.3"
   }
 }

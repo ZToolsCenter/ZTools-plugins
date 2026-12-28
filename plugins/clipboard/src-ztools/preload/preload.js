@@ -22,12 +22,6 @@ function normalizeLimit(limit) {
     return Math.min(100, Math.max(1, Math.floor(parsed)));
 }
 
-function matchesType(item, type) {
-    if (type === 'all') return true;
-    if (type === 'files') return item.type === 'file';
-    return item.type === type;
-}
-
 async function getImageSize(imagePath) {
     if (!imagePath) return undefined;
     try {
@@ -107,22 +101,26 @@ window.ztools.registerTool('search_history', async (params = {}) => {
     const type = normalizeToolType(params.type);
     const limit = normalizeLimit(params.limit);
 
-    const rawItems = query
-        ? await window.ztools.clipboard.search(query)
-        : (await window.ztools.clipboard.getHistory(1, 1000)).items;
+    const filterType = type === 'files' ? 'file' : type;
+    const options = type === 'all' ? undefined : { type: filterType };
+    const items = [];
+    let total = 0;
 
-    const matchedItems = rawItems.filter(item => matchesType(item, type));
-    const mappedItems = [];
-
-    for (const item of matchedItems.slice(0, limit)) {
-        const mapped = await mapHistoryItem(item);
-        if (mapped) {
-            mappedItems.push(mapped);
+    // 新宿主直接给出分类总数，旧宿主按混合页遍历，最多保留 limit 条结果。
+    const pageSize = 100;
+    for (let page = 1; ; page++) {
+        const result = await window.ztools.clipboard.getHistory(page, pageSize, query || undefined, options);
+        for (const item of result.items) {
+            if (options && item.type !== filterType) continue;
+            total++;
+            if (items.length < limit) items.push(item);
         }
+        if (!options || result.type === filterType) {
+            total = result.total;
+            break;
+        }
+        if (!result.items.length || page * pageSize >= result.total) break;
     }
-
-    return {
-        items: mappedItems,
-        total: matchedItems.length
-    };
+    const mappedItems = await Promise.all(items.map(mapHistoryItem));
+    return { items: mappedItems.filter(Boolean), total };
 });

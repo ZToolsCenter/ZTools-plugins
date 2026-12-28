@@ -10,7 +10,7 @@ const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
 test('manifest defines the fixed plugin identity and entry points', () => {
   assert.equal(manifest.name, 'system-diagnostic-report')
   assert.equal(manifest.title, '系统诊断报告')
-  assert.equal(manifest.version, '0.1.0')
+  assert.equal(manifest.version, '0.1.1')
   assert.equal(manifest.main, 'index.html')
   assert.equal(manifest.preload, 'preload/services.js')
   assert.equal(manifest.logo, 'logo.svg')

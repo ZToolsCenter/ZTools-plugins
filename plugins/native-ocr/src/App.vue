@@ -3658,14 +3658,53 @@ function onPaste(event) {
   reader.readAsDataURL(file)
 }
 
+// 宿主 ztools.screenCapture 会隐藏主窗口，并在截图结束后「保持隐藏」
+//（见 ZTools resources/preload.js: screenCapture 注释「结束后保持主窗口隐藏」）。
+// 这会让用户截完图看不到 OCR 结果，必须重新唤起插件。这里在回调里立刻
+// showMainWindow 把主界面恢复，识别结果随之直接可见。取消截图（image 为空）
+// 也要恢复，否则窗口一隐藏就找不回来了。
+function restoreMainWindowAfterCapture() {
+  try {
+    window.ztools?.showMainWindow?.()
+  } catch (_) {
+    // 宿主未提供该 API 或窗口已销毁时忽略，不影响识别主流程。
+  }
+}
+
+// 隐藏主窗口后再启动截图的等待时长：要足够让宿主完成隐藏（macOS 关阴影、
+// 改透明度），又必须小于宿主判「刚隐藏、需重新取帧」的 250ms 窗口，否则
+// 宿主可能复用隐藏前的预抓帧，截出来的图上仍带着主界面。
+const CAPTURE_HIDE_DELAY_MS = 130
+
+// 命令「截图并 OCR 识别」进来时，ZTools 会先把主界面弹出来盖住要截的区域。
+// 立刻主动隐藏，不等 screenCapture 内部再隐藏。
+function hideMainWindowForCapture() {
+  try {
+    const pending = window.ztools?.hideMainWindow?.()
+    if (pending && typeof pending.catch === "function") pending.catch(() => {})
+  } catch (_) {
+    // 宿主没有 hideMainWindow 时由 screenCapture 自行隐藏，忽略即可。
+  }
+}
+
 function captureScreen() {
   if (!window.ztools?.screenCapture) {
     showToast('当前环境不支持截图')
     return
   }
-  window.ztools.screenCapture((image) => {
+  const restore = (image) => {
+    restoreMainWindowAfterCapture()
     if (image) recognizeSource(image, image)
-  })
+  }
+  try {
+    const pending = window.ztools.screenCapture(restore)
+    // 宿主截图失败会 reject；此时窗口同样可能已被隐藏，补一次恢复。
+    if (pending && typeof pending.catch === "function") {
+      pending.catch(() => restoreMainWindowAfterCapture())
+    }
+  } catch (_) {
+    restoreMainWindowAfterCapture()
+  }
 }
 
 function clearAll() {
@@ -3690,7 +3729,12 @@ function clearAll() {
 
 async function consumeAction(action) {
   if (action?.code === OCR_CAPTURE_CODE) {
-    window.setTimeout(captureScreen, 50)
+    // 「截图并 OCR 识别」命令一进来，ZTools 会先把主界面弹出来；若直接进截图，
+    // 这块界面会盖住用户要截的区域。先立刻隐藏主窗口，等宿主合成器完成隐藏
+    // （且仍在宿主 250ms 的「刚隐藏」时间窗内，截图会重新取帧）后再启动选区。
+    // 截图结束（成功/取消）由 restoreMainWindowAfterCapture() 恢复主界面。
+    hideMainWindowForCapture()
+    window.setTimeout(captureScreen, CAPTURE_HIDE_DELAY_MS)
     return
   }
   const image = window.nativeOcr?.getImageFromAction?.(action)

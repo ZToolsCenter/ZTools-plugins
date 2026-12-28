@@ -16,6 +16,8 @@ export interface TodoItem {
   createdAt: number
   /** 完成时间戳（毫秒）；未完成或旧版本遗留数据为 null。 */
   completedAt: number | null
+  /** 父待办 id；根节点与旧版本遗留数据为 null。 */
+  parentId: string | null
 }
 
 /** 用户可调整的显示设置。 */

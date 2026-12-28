@@ -31,7 +31,8 @@ SOFTWARE.
 
 ## 说明
 
-- 本仓库**不含**任何编译产物：`keeweb-bundle.js` 与 `keeweb.css` 由 `build-plugin.sh` 在构建时从 KeeWeb 官方 release 下载（pinned `v1.18.7`，资产 `KeeWeb-1.18.7.html.zip`），再由 `scripts/extract-keeweb.js` 按字节精确提取并应用 WebDAV 兼容补丁后输出到 `dist/`，整个过程可复现。
-- WebDAV 兼容补丁：将 KeeWeb 设置开关 `webdavStatReload` 钉为 true（极空间等 NAS 的 WebDAV 服务不返回 `Last-Modified` 头），共 4 处替换，补丁逻辑源码化于 `scripts/extract-keeweb.js`。
+- 本仓库**不含**任何编译产物：`keeweb-bundle.js` 与 `keeweb.css` 由 `build-plugin.sh` 在构建时从 KeeWeb 官方 release 下载（pinned `v1.18.7`，资产 `KeeWeb-1.18.7.html.zip`），再由 `scripts/extract-keeweb.cjs` 按字节精确提取并应用 WebDAV 兼容补丁后输出到 `dist/`，整个过程可复现。
+- WebDAV 兼容补丁：将 KeeWeb 设置开关 `webdavStatReload` 钉为 true（极空间等 NAS 的 WebDAV 服务不返回 `Last-Modified` 头），共 4 处替换，补丁逻辑源码化于 `scripts/extract-keeweb.cjs`。
+- 简体中文语言包：`locales/zh-CN.json` 取自 [keeweb/keeweb-plugins](https://github.com/keeweb/keeweb-plugins) 仓库 `docs/translations/zh-CN/zh-CN.json`（commit `d94e1fb10e`，2021-07-18，与 KeeWeb 1.18.7 发布同日；MIT License，版权归 KeeWeb 贡献者）。`scripts/inject-zh-locale.cjs` 在构建时将其注入 `keeweb-bundle.js`（webpack 模块 6847 + 语言上下文映射 + 设置页语言列表 + 默认语言 zh-CN）。
 - KeeWeb 发行版内含 kdbxweb（MIT）等依赖，其许可随 KeeWeb 发行版一并适用。
 - 本插件的包装层代码（`index.js`、`preload.js`、`scripts/`、`build-plugin.sh`）按 ZTools 插件中心仓库声明的开源协议发布。

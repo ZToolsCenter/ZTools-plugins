@@ -1,0 +1,671 @@
+/* 配色变量
+   - 主体透明，继承 ZTools 默认背景色
+   - 深/浅色：prefers-color-scheme 兜底 + JS 通过 matchMedia 写入 data-theme
+   - 强调色用低饱和的钢蓝，和 ZTools 原生中性色协调，不跟随宿主主题色（避免亮绿等高饱和色）
+   - 其余颜色对齐 ZTools 原生调色板（#f4f4f4/#303133 背景、#333/#f3f4f6 文字等）
+   ============================================================ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 强调色：低调的钢蓝，克制使用 */
+  --ad-primary: #46627d;
+  --ad-on-primary: #ffffff;
+
+  /* 文本（对齐 ZTools 原生） */
+  --ad-text: #333333;
+  --ad-text-secondary: #616161;
+
+  /* 边框与填充（对齐 ZTools 原生，半透明叠在宿主背景上，不改变底色） */
+  --ad-border: #e5e7eb;
+  --ad-border-strong: #d1d5db;
+  --ad-surface: rgba(0, 0, 0, 0.035);
+  --ad-surface-hover: rgba(0, 0, 0, 0.06);
+
+  /* 浮层（历史面板）需要不透明表面保证可读性 */
+  --ad-overlay: #ffffff;
+  --ad-overlay-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+
+  /* 语义色（取自 ZTools 原生红/橙强调色） */
+  --ad-danger: #dc2626;
+  --ad-warning: #ea580c;
+  --ad-toast-bg: rgba(28, 30, 34, 0.9);
+  --ad-toast-text: #ffffff;
+}
+
+/* 深色：JS 尚未运行时先按媒体查询生效 */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --ad-primary: #8aa3ba;
+    --ad-on-primary: #10151c;
+    --ad-text: #f3f4f6;
+    --ad-text-secondary: #bfc0c3;
+    --ad-border: #374151;
+    --ad-border-strong: #4b5563;
+    --ad-surface: rgba(255, 255, 255, 0.04);
+    --ad-surface-hover: rgba(255, 255, 255, 0.08);
+    --ad-overlay: #3a3a3c;
+    --ad-overlay-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+    --ad-danger: #f87171;
+    --ad-warning: #fb923c;
+    --ad-toast-bg: rgba(12, 13, 15, 0.92);
+  }
+}
+
+/* JS 通过 matchMedia 主动切换时使用的选择器 */
+:root[data-theme='dark'] {
+  --ad-primary: #8aa3ba;
+  --ad-on-primary: #10151c;
+  --ad-text: #f3f4f6;
+  --ad-text-secondary: #bfc0c3;
+  --ad-border: #374151;
+  --ad-border-strong: #4b5563;
+  --ad-surface: rgba(255, 255, 255, 0.04);
+  --ad-surface-hover: rgba(255, 255, 255, 0.08);
+  --ad-overlay: #3a3a3c;
+  --ad-overlay-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+  --ad-danger: #f87171;
+  --ad-warning: #fb923c;
+  --ad-toast-bg: rgba(12, 13, 15, 0.92);
+}
+
+:root[data-theme='light'] {
+  --ad-primary: #46627d;
+  --ad-on-primary: #ffffff;
+  --ad-text: #333333;
+  --ad-text-secondary: #616161;
+  --ad-border: #e5e7eb;
+  --ad-border-strong: #d1d5db;
+  --ad-surface: rgba(0, 0, 0, 0.035);
+  --ad-surface-hover: rgba(0, 0, 0, 0.06);
+  --ad-overlay: #ffffff;
+  --ad-overlay-shadow: 0 8px 28px rgba(0, 0, 0, 0.16);
+  --ad-danger: #dc2626;
+  --ad-warning: #ea580c;
+  --ad-toast-bg: rgba(28, 30, 34, 0.9);
+}
+
+
+/* ============================================================
+   基础布局
+   ============================================================ */
+
+.anydoc {
+  box-sizing: border-box;
+  height: 100vh;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--ad-text);
+  font-size: 14px;
+  position: relative;
+  overflow: hidden;
+  background: transparent;
+}
+
+.anydoc *,
+.anydoc *::before,
+.anydoc *::after {
+  box-sizing: border-box;
+}
+
+.anydoc button:focus-visible,
+.anydoc .anydoc-drop:focus-visible,
+.anydoc .anydoc-history-item:focus-visible {
+  outline: 2px solid var(--ad-primary);
+  outline-offset: 2px;
+}
+
+/* ============================================================
+   上方：上传内容
+   ============================================================ */
+
+.anydoc-upload {
+  flex: 0 0 auto;
+}
+
+.anydoc-drop {
+  border: 1.5px dashed var(--ad-border-strong);
+  border-radius: 10px;
+  padding: 16px 14px;
+  text-align: center;
+  cursor: pointer;
+  background: transparent;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.anydoc-drop:hover {
+  border-color: var(--ad-primary);
+  background: color-mix(in srgb, var(--ad-primary) 8%, transparent);
+}
+
+.anydoc.anydoc-dragover .anydoc-drop {
+  border-color: var(--ad-primary);
+  background: color-mix(in srgb, var(--ad-primary) 12%, transparent);
+}
+
+.anydoc-drop-overlay {
+  position: absolute;
+  inset: 10px;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px dashed var(--ad-primary);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ad-overlay) 82%, transparent);
+  color: var(--ad-text);
+  font-size: 15px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.anydoc-drop-icon {
+  font-size: 22px;
+  line-height: 1;
+  color: var(--ad-primary);
+  margin-bottom: 6px;
+}
+
+.anydoc-drop-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ad-text);
+}
+
+.anydoc-drop-sub {
+  font-size: 12px;
+  color: var(--ad-text-secondary);
+  margin-top: 4px;
+}
+
+.anydoc-card {
+  border: 1px solid var(--ad-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  background: var(--ad-surface);
+}
+
+.anydoc-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.anydoc-file {
+  font-weight: 600;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anydoc-card-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.anydoc-btn {
+  padding: 6px 16px;
+  border-radius: 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ad-text);
+  background: var(--ad-surface);
+  border: 1px solid var(--ad-border);
+  transition: background-color 0.15s, border-color 0.15s, opacity 0.15s;
+}
+
+.anydoc-btn.small {
+  padding: 2px 10px;
+  font-size: 12px;
+}
+
+.anydoc-btn.primary {
+  background: var(--ad-primary);
+  color: var(--ad-on-primary);
+  border-color: transparent;
+  font-weight: 500;
+}
+
+.anydoc-btn:not(:disabled):hover {
+  background: var(--ad-surface-hover);
+}
+
+.anydoc-btn.primary:not(:disabled):hover {
+  background: var(--ad-primary);
+  opacity: 0.88;
+}
+
+.anydoc-btn:disabled {
+  opacity: 0.45;
+}
+
+.anydoc-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.anydoc-stage {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 13px;
+}
+
+.anydoc-stage-name {
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.anydoc-stage-msg {
+  color: var(--ad-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anydoc-progress {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--ad-surface-hover);
+  overflow: hidden;
+  position: relative;
+}
+
+.anydoc-progress-bar {
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ad-primary);
+  transition: width 0.2s;
+}
+
+.anydoc-progress-bar.indeterminate {
+  width: 35%;
+  position: absolute;
+  animation: anydoc-slide 1.2s ease-in-out infinite;
+}
+
+@keyframes anydoc-slide {
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
+}
+
+.anydoc-meta {
+  display: flex;
+  justify-content: space-between;
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.anydoc-components {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.anydoc-components li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: var(--ad-surface);
+  font-size: 13px;
+}
+
+.anydoc-size {
+  color: var(--ad-text-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.anydoc-note {
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.anydoc-note.strong {
+  color: var(--ad-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.anydoc-tags {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.anydoc-tag {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--ad-surface);
+  color: var(--ad-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.anydoc-error-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.anydoc-error-msg {
+  color: var(--ad-danger);
+  line-height: 1.6;
+  word-break: break-word;
+  margin: 0;
+  font-size: 13px;
+}
+
+/* ============================================================
+   下方：解析结果
+   ============================================================ */
+
+.anydoc-result-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ad-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.anydoc-placeholder {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--ad-text-secondary);
+  font-size: 13px;
+  text-align: center;
+}
+
+
+.anydoc-result {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.anydoc-result .anydoc-actions.result-actions {
+  margin-top: 2px;
+}
+
+.anydoc-warnings {
+  font-size: 12px;
+  color: var(--ad-warning);
+  line-height: 1.5;
+  flex: 0 0 auto;
+}
+
+.anydoc-preview {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--ad-surface);
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.6;
+  user-select: text;
+}
+
+.anydoc-preview-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ad-text-secondary);
+}
+
+.anydoc-manage {
+  margin-top: 4px;
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  align-items: center;
+  max-width: 90%;
+}
+
+.anydoc-link {
+  color: var(--ad-primary);
+  font-size: 12px;
+  line-height: 1.6;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.anydoc-link:disabled {
+  opacity: 0.4;
+  text-decoration: none;
+}
+
+.anydoc-link:not(:disabled):hover {
+  opacity: 0.8;
+}
+
+/* ============================================================
+   右下角：解析历史
+   ============================================================ */
+
+.anydoc-history-fab {
+  position: absolute;
+  right: 16px;
+  bottom: 12px;
+  z-index: 6;
+  padding: 4px 12px;
+  border-radius: 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ad-text-secondary);
+  background: var(--ad-surface-hover);
+  border: 1px solid var(--ad-border);
+  transition: color 0.15s, border-color 0.15s, transform 0.15s;
+}
+
+.anydoc-history-fab:hover {
+  color: var(--ad-text);
+  border-color: var(--ad-primary);
+}
+
+.anydoc-history-fab:active {
+  transform: scale(0.97);
+}
+
+.anydoc-history-panel {
+  position: absolute;
+  right: 16px;
+  bottom: 52px;
+  z-index: 7;
+  width: 320px;
+  max-width: calc(100% - 32px);
+  max-height: 62vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  border: 1px solid var(--ad-border-strong);
+  background: var(--ad-overlay);
+  color: var(--ad-text);
+  box-shadow: var(--ad-overlay-shadow);
+  overflow: hidden;
+}
+
+.anydoc-history-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+  font-weight: 600;
+  font-size: 13px;
+  border-bottom: 1px solid var(--ad-border);
+  flex: 0 0 auto;
+}
+
+.anydoc-history-head-actions {
+  display: flex;
+  gap: 10px;
+}
+
+.anydoc-history-head-actions .anydoc-link {
+  font-weight: 400;
+}
+
+.anydoc-history-empty {
+  padding: 26px 12px;
+  text-align: center;
+  color: var(--ad-text-secondary);
+  font-size: 12px;
+}
+
+.anydoc-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  overflow: auto;
+  flex: 1;
+}
+
+.anydoc-history-item {
+  position: relative;
+  padding: 7px 26px 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background-color 0.15s;
+}
+
+.anydoc-history-item:hover {
+  background: var(--ad-surface-hover);
+}
+
+.anydoc-history-item.active {
+  background: color-mix(in srgb, var(--ad-primary) 12%, transparent);
+}
+
+.anydoc-history-name {
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.anydoc-history-meta {
+  display: flex;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ad-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.anydoc-history-del {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  color: var(--ad-text-secondary);
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+}
+
+.anydoc-history-item:hover .anydoc-history-del,
+.anydoc-history-del:focus-visible {
+  opacity: 1;
+}
+
+.anydoc-history-del:hover {
+  background: color-mix(in srgb, var(--ad-danger) 16%, transparent);
+  color: var(--ad-danger);
+}
+
+.anydoc-toast {
+  position: absolute;
+  left: 50%;
+  bottom: 48px;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--ad-toast-bg);
+  color: var(--ad-toast-text);
+  font-size: 13px;
+  max-width: 80%;
+  word-break: break-all;
+  z-index: 10;
+}
+
+/* 应用内确认弹窗（替代浏览器原生 window.confirm） */
+.anydoc-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.anydoc-modal {
+  width: 100%;
+  max-width: 320px;
+  padding: 16px;
+  border-radius: 10px;
+  border: 1px solid var(--ad-border-strong);
+  background: var(--ad-overlay);
+  color: var(--ad-text);
+  box-shadow: var(--ad-overlay-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.anydoc-modal-message {
+  font-size: 14px;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.anydoc-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}

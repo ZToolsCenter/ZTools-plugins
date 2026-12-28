@@ -94,6 +94,7 @@ export async function mirrorHostHistory(
   const clearedIdentities = savedClearBoundary?.clearedIdentities ?? [];
   const savedImageBoundary = await store.getImageRetryBoundary();
   let newestCursor: HostCursor | undefined = savedCursor;
+  let newestHostCursor: HostCursor | undefined;
   let imported = 0;
   let skipped = 0;
   let pages = 0;
@@ -161,6 +162,9 @@ export async function mirrorHostHistory(
       if (cursor === undefined) {
         skipped += 1;
         continue;
+      }
+      if (newestHostCursor === undefined || compareCursor(cursor, newestHostCursor) > 0) {
+        newestHostCursor = cursor;
       }
       seenHostIdentities.add(historyClearIdentity(cursor));
 
@@ -414,6 +418,10 @@ export async function mirrorHostHistory(
     if (page === maxPages) {
       throw new RangeError("Clipboard history exceeded the configured page limit");
     }
+  }
+
+  if (newestHostCursor !== undefined) {
+    options.onCursorObserved?.(newestHostCursor);
   }
 
   const retriesWithUnavailable = store.imageRetries as

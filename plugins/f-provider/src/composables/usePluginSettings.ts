@@ -19,6 +19,10 @@ const STORAGE_KEY = 'plugin.settings'
 export const PLUGIN_HEIGHT_MIN = 420
 export const PLUGIN_HEIGHT_MAX = 1200
 
+/** 识别与翻译编辑框内的文字字号范围，默认 16px 与原有排版一致。 */
+export const EDITOR_FONT_SIZE_MIN = 12
+export const EDITOR_FONT_SIZE_MAX = 24
+
 /** 历史条数设置的下限（0 会让历史记录不可用，故至少 1 条）。 */
 export const HISTORY_MAX_ITEMS_MIN = 1
 
@@ -38,6 +42,7 @@ export const HISTORY_RETENTION_OPTIONS: { label: string; value: number }[] = [
 /** 默认进入识别，开启段落聚合，保留最近 100 条且不按日期过期。 */
 export const DEFAULT_PLUGIN_SETTINGS: PluginSettings = {
   pluginHeight: 660,
+  editorFontSize: 16,
   dockAlwaysVisible: false,
   rememberWorkPage: false,
   ocrMergeParagraphs: true,
@@ -48,8 +53,11 @@ export const DEFAULT_PLUGIN_SETTINGS: PluginSettings = {
 /** 设置单例：全局唯一，读写同一对象，改动对所有读取方即时可见。 */
 const settings = reactive<PluginSettings>({ ...DEFAULT_PLUGIN_SETTINGS })
 
-/** 滑杆预览只参与宿主调高，不随其它偏好一起写入存储。 */
+/** 高度滑杆预览只参与宿主调高，不随其它偏好一起写入存储。 */
 const previewHeight = ref<number | null>(null)
+
+/** 字号滑杆预览只驱动编辑框实时排版，松开后写入设置。 */
+const previewFontSize = ref<number | null>(null)
 
 /**
  * 把历史条数夹到合法范围。
@@ -74,6 +82,14 @@ export function clampPluginHeight(value: unknown, fallback = DEFAULT_PLUGIN_SETT
   return Math.min(PLUGIN_HEIGHT_MAX, Math.max(PLUGIN_HEIGHT_MIN, height))
 }
 
+/** 将输入或旧配置转成整数像素，空值和非数值沿用指定的字号。 */
+export function clampEditorFontSize(value: unknown, fallback = DEFAULT_PLUGIN_SETTINGS.editorFontSize): number {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return fallback
+  const size = Math.round(Number(value))
+  if (!Number.isFinite(size)) return fallback
+  return Math.min(EDITOR_FONT_SIZE_MAX, Math.max(EDITOR_FONT_SIZE_MIN, size))
+}
+
 /** 存留天数：仅接受 >= 0 的整数（0 = 永久），非法输入回落默认值。 */
 function normalizeRetentionDays(value: unknown): number {
   const n = Math.round(Number(value))
@@ -89,6 +105,7 @@ function normalize(raw: unknown): PluginSettings {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Partial<PluginSettings>
   return {
     pluginHeight: clampPluginHeight(r.pluginHeight),
+    editorFontSize: clampEditorFontSize(r.editorFontSize),
     dockAlwaysVisible:
       typeof r.dockAlwaysVisible === 'boolean'
         ? r.dockAlwaysVisible
@@ -140,6 +157,7 @@ export function usePluginSettings() {
   return {
     settings,
     previewHeight,
+    previewFontSize,
     saveSettings,
     resetSettings
   }

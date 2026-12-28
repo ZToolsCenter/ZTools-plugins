@@ -703,7 +703,7 @@ test('可在隔离的真实 ZTools 中安装并显示生产插件，基础交互
     // ? 打开设置面板，切换 Markdown 开关，Esc 关闭。
     await session.run('window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true })); true')
     await expect
-      .poll(() => session.run('document.body.innerText.includes("Vim 快捷键")'), { timeout: 10_000 })
+      .poll(() => session.run('document.body.innerText.includes("快捷键")'), { timeout: 10_000 })
       .toBe(true)
     await session.run('document.querySelector(".settings-panel .switch").click(); true')
     await expect
@@ -1130,6 +1130,32 @@ test('R5/R6/R7 侧边栏宽度、设置面板与 Ctrl+Enter 行为', async () =>
     expect(shortcutText).toContain('Alt+↑')
     expect(shortcutText).toContain('Ctrl+Enter')
     expect(shortcutText).toContain('Enter')
+    const shortcutRows = await session.run(
+      '[...document.querySelectorAll(".settings-panel .shortcut-row")].map((row) => ({ label: row.querySelector("dt")?.textContent ?? "", keys: row.querySelector("dd")?.textContent ?? "" }))',
+    )
+    expect(shortcutRows).toEqual([
+      { label: '下一个任务', keys: 'J / ↓' },
+      { label: '上一个任务', keys: 'K / ↑' },
+      { label: '上一个分组', keys: 'H / ←' },
+      { label: '下一个分组', keys: 'L / →' },
+      { label: '完成 / 取消完成', keys: 'Space' },
+      { label: '编辑任务', keys: 'Enter 或 I' },
+      { label: '进入编辑', keys: '双击' },
+      { label: '新建任务', keys: 'Tab 或 Ctrl+N' },
+      { label: '搜索', keys: '/' },
+      { label: '取消编辑 / 关闭设置 / 失焦', keys: 'Esc' },
+      { label: '删除任务', keys: 'DD 或 Delete' },
+      { label: '跳到顶部', keys: 'GG' },
+      { label: '跳到底部', keys: 'G' },
+      { label: '打开设置', keys: '?' },
+      { label: '上移 / 下移待处理任务', keys: 'Alt+↑ / Alt+↓' },
+      { label: '新建 / 编辑框内换行', keys: 'Ctrl+Enter（或 Cmd+Enter）' },
+    ])
+    expect(
+      await session.run(
+        '[...document.querySelectorAll(".settings-panel h3")].some((node) => node.textContent.trim() === "快捷键") && !document.querySelector(".settings-panel").textContent.includes("Vim 快捷键")',
+      ),
+    ).toBe(true)
 
     // 切换 showCompletedAt：aria-checked 变化并持久化。
     const switchSelector = 'document.querySelector(".settings-panel .switch[data-setting=\\"showCompletedAt\\"]")'
@@ -1227,6 +1253,145 @@ test('R5/R6/R7 侧边栏宽度、设置面板与 Ctrl+Enter 行为', async () =>
     const valueAfterRealKey = await session.run('document.querySelector(".new-task-input").value')
     expect(valueAfterRealKey.replace(/\n/g, '')).toBe('第一行')
     expect(await session.run('document.querySelectorAll(".task-card").length')).toBe(countBefore + 1)
+  } finally {
+    await session.close()
+  }
+})
+
+test('R8/R9 待办树派生、肘形连接线、完成折叠与复制按钮', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  try {
+    await addTask(session, '旁支任务')
+    await addTask(session, '父任务')
+
+    /**
+     * 点击指定待办的派生按钮，并通过底部输入框提交子待办。
+     * @param {string} parentText 父待办文字。
+     * @param {string} childText 子待办文字。
+     * @returns {Promise<void>} 无返回值。
+     */
+    async function deriveChild(parentText, childText) {
+      const clicked = await session.run(
+        '(() => {' +
+          ' const card = [...document.querySelectorAll(".task-card")].find((node) => (node.querySelector(".task-text")?.textContent || "") === ' +
+          JSON.stringify(parentText) +
+          ');' +
+          ' if (!card) return false;' +
+          ' const button = card.querySelector(".derive-btn"); if (!button) return false;' +
+          ' button.click(); return true;' +
+          '})()',
+      )
+      expect(clicked, '未找到派生入口 ' + parentText).toBe(true)
+      await expect
+        .poll(
+          () =>
+            session.run(
+              'document.querySelector(".derive-bar")?.textContent.includes(' + JSON.stringify(parentText) + ') ?? false',
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe(true)
+      await session.run(
+        '(() => {' +
+          ' const input = document.querySelector(".new-task-input");' +
+          ' const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;' +
+          ' setter.call(input, ' +
+          JSON.stringify(childText) +
+          ');' +
+          ' input.dispatchEvent(new Event("input", { bubbles: true }));' +
+          ' input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));' +
+          ' return true;' +
+          '})()',
+      )
+      await expect.poll(() => session.run('document.querySelector(".derive-bar") === null'), { timeout: 10_000 }).toBe(true)
+    }
+
+    await deriveChild('父任务', '子任务一')
+    await deriveChild('父任务', '子任务二')
+    await deriveChild('子任务一', '孙任务')
+
+    const tree = await session.run(
+      '(() => {' +
+        ' const nodes = [...document.querySelectorAll(".tree-node")];' +
+        ' const rect = (node) => node.querySelector(":scope > .task-card").getBoundingClientRect();' +
+        ' const find = (text) => nodes.find((node) => node.querySelector(":scope > .task-card .task-text")?.textContent === text);' +
+        ' const parentRect = rect(find("父任务"));' +
+        ' const childRects = nodes.filter((node) => node.dataset.depth === "1").map(rect);' +
+        ' const grandRect = rect(find("孙任务"));' +
+        ' const childNodes = [...document.querySelectorAll(".tree-children > .tree-node")];' +
+        ' const lastBefore = getComputedStyle(childNodes.find((node) => node.dataset.depth === "1" && node.matches(":last-child")), "::before");' +
+        ' const elbow = getComputedStyle(childNodes[0], "::after");' +
+        ' return {' +
+        '   order: nodes.map((node) => node.querySelector(":scope > .task-card .task-text")?.textContent || ""),' +
+        '   depths: nodes.map((node) => Number(node.dataset.depth)),' +
+        '   childrenContainers: document.querySelectorAll(".tree-children").length,' +
+        '   childIndent: Math.round((childRects[0].left - parentRect.left) * 100) / 100,' +
+        '   grandIndent: Math.round((grandRect.left - childRects[0].left) * 100) / 100,' +
+        '   lastLineHeight: lastBefore.height,' +
+        '   elbowTop: elbow.top,' +
+        '   elbowWidth: elbow.width' +
+        ' };' +
+        '})()',
+    )
+    expect(tree.order).toEqual(['父任务', '子任务二', '子任务一', '孙任务', '旁支任务'])
+    expect(tree.depths).toEqual([0, 1, 1, 2, 0])
+    expect(tree.childrenContainers).toBe(2)
+    expect(tree.childIndent).toBe(26)
+    expect(tree.grandIndent).toBe(26)
+    expect(tree.lastLineHeight).toBe('26px')
+    expect(tree.elbowTop).toBe('19px')
+    expect(tree.elbowWidth).toBe('14px')
+
+    // 复制按钮：每条待办右侧末尾、默认隐藏；点击复制原始文字，不进入编辑。
+    const copyButtons = await session.run(
+      '[...document.querySelectorAll(".task-card")].map((card) => {' +
+        ' const button = card.querySelector(".copy-btn");' +
+        ' return { hasCopy: Boolean(button), isLast: card.lastElementChild === button, opacity: button ? getComputedStyle(button).opacity : null };' +
+        '})',
+    )
+    expect(copyButtons.every((entry) => entry.hasCopy && entry.isLast && entry.opacity === '0')).toBe(true)
+    await session.run(
+      '[...document.querySelectorAll(".task-card")].find((card) => (card.querySelector(".task-text")?.textContent || "") === "孙任务").querySelector(".copy-btn").click(); true',
+    )
+    await expect
+      .poll(() => session.run('document.querySelector(".task-card .copy-btn.copied") !== null'), { timeout: 10_000 })
+      .toBe(true)
+    const copied = await session.electronApp.evaluate(({ clipboard }) => clipboard.readText())
+    expect(copied).toBe('孙任务')
+    expect(await session.run('document.querySelector(".edit-input") === null')).toBe(true)
+
+    // 完成父待办：待处理分支整体折叠，已完成分组只显示父待办本身（平铺、无派生入口）。
+    await session.run(
+      '[...document.querySelectorAll(".task-card")].find((card) => (card.querySelector(".task-text")?.textContent || "") === "父任务").querySelector(".check").click(); true',
+    )
+    await expect
+      .poll(
+        () => session.run('[...document.querySelectorAll(".task-card .task-text")].map((node) => node.textContent).join("|")'),
+        { timeout: 10_000 },
+      )
+      .toBe('旁支任务')
+    expect(await session.run('document.querySelectorAll(".tree-children").length')).toBe(0)
+    expect(await session.run('document.querySelectorAll(".tree-node").length')).toBe(1)
+
+    await switchGroup(session, 'done')
+    await expect
+      .poll(
+        () => session.run('[...document.querySelectorAll(".task-card .task-text")].map((node) => node.textContent).join("|")'),
+        { timeout: 10_000 },
+      )
+      .toBe('父任务')
+    expect(
+      await session.run(
+        'document.querySelector(".task-card .derive-btn") === null && document.querySelector(".task-card .copy-btn") !== null',
+      ),
+    ).toBe(true)
+
+    await session.run('document.querySelector(".task-card .check").click(); true')
+    await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('0')
+    await switchGroup(session, 'pending')
+    await expect.poll(() => session.run('document.querySelectorAll(".tree-node").length'), { timeout: 10_000 }).toBe(5)
+    expect(await session.run('document.querySelectorAll(".tree-children").length')).toBe(2)
   } finally {
     await session.close()
   }

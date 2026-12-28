@@ -4,7 +4,8 @@
   "title": "AI 视频画质修复",
   "description": "傻瓜式 AI 视频超分辨率与插帧工具，支持动漫修复、实拍增强与动态补帧",
   "author": "harris",
-  "version": "1.0.0",
+  "version": "1.0.1",
+  "platform": ["darwin", "win32", "linux"],
   "categories": [
     "media"
   ],

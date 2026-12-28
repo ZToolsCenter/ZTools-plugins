@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "ztools-anydoc",
+  "title": "anydoc",
+  "description": "提取任何文件的文本信息,可以是图片、视频、文档甚至是二进制文件",
+  "author": "Agitator",
+  "version": "0.1.0",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "extract",
+      "explain": "提取文件中的文字（文档、截图、音频、视频、文本）",
+      "icon": "logo.png",
+      "cmds": [
+        "提取文本",
+        "anydoc",
+        {
+          "type": "files",
+          "fileType": "file",
+          "maxLength": 1,
+          "label": "提取文本"
+        },
+        {
+          "type": "img",
+          "label": "提取图片文字"
+        }
+      ]
+    }
+  ]
+}

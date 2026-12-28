@@ -54,23 +54,22 @@ const settingEntries: SettingEntry[] = [
 
 /** 快捷键表；只列出插件真实注册的绑定。 */
 const shortcuts: { label: string; keys: string }[] = [
-  { label: '下一个任务', keys: 'j / ↓' },
-  { label: '上一个任务', keys: 'k / ↑' },
-  { label: '上一个分组', keys: 'h / ←' },
-  { label: '下一个分组', keys: 'l / →' },
+  { label: '下一个任务', keys: 'J / ↓' },
+  { label: '上一个任务', keys: 'K / ↑' },
+  { label: '上一个分组', keys: 'H / ←' },
+  { label: '下一个分组', keys: 'L / →' },
   { label: '完成 / 取消完成', keys: 'Space' },
-  { label: '编辑任务', keys: 'Enter 或 i' },
+  { label: '编辑任务', keys: 'Enter 或 I' },
   { label: '进入编辑', keys: '双击' },
   { label: '新建任务', keys: 'Tab 或 Ctrl+N' },
   { label: '搜索', keys: '/' },
   { label: '取消编辑 / 关闭设置 / 失焦', keys: 'Esc' },
-  { label: '删除任务', keys: 'dd 或 Delete' },
-  { label: '跳到顶部', keys: 'gg' },
+  { label: '删除任务', keys: 'DD 或 Delete' },
+  { label: '跳到顶部', keys: 'GG' },
   { label: '跳到底部', keys: 'G' },
   { label: '打开设置', keys: '?' },
   { label: '上移 / 下移待处理任务', keys: 'Alt+↑ / Alt+↓' },
   { label: '新建 / 编辑框内换行', keys: 'Ctrl+Enter（或 Cmd+Enter）' },
-  { label: '新建框提交 / 编辑框保存', keys: 'Enter' },
 ]
 
 /**
@@ -129,7 +128,7 @@ function toggle(key: keyof TodoSettings): void {
         </section>
 
         <section class="settings-section">
-          <h3>Vim 快捷键</h3>
+          <h3>快捷键</h3>
           <dl class="shortcut-list">
             <div v-for="row in shortcuts" :key="row.label" class="shortcut-row">
               <dt>{{ row.label }}</dt>

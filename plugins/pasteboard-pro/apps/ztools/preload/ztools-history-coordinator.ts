@@ -10,6 +10,7 @@ import {
   HistoryClearRpcClient, createHistoryClearRequestHandler,
 } from "./history-clear-rpc";
 import { type MirrorHostHistoryResult } from "./clipboard-store";
+import { createClipboardHistoryPoller } from "./clipboard-history-poller";
 import {
   ownsClipboardHistoryMirror,
   type ClipboardWindowRole,
@@ -61,7 +62,6 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
   let vaultSyncRequested = false;
   let shelfActivation = Promise.resolve();
   let pendingShelfActivations = 0;
-  let deferredMirrorTimer: number | undefined;
   let startupMirrorTimer: ReturnType<typeof setTimeout> | undefined;
   let startupPrewarmCancelled = false;
   let lastRetentionRun = 0;
@@ -82,10 +82,6 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
       .then(([privacy, windowPreferences]) => ({ privacy, windowPreferences }));
   }
 
-  function cancelDeferredMirror(): void {
-    if (deferredMirrorTimer !== undefined) { window.clearTimeout(deferredMirrorTimer); deferredMirrorTimer = undefined; }
-  }
-
   function cancelStartupMirror(): void {
     if (startupMirrorTimer !== undefined) { globalThis.clearTimeout(startupMirrorTimer); startupMirrorTimer = undefined; }
   }
@@ -101,7 +97,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     if (floating.handlePluginEnter({
       edge: windowPreferences.dockEdge,
       cancelStartupMirror,
-      cancelDeferredMirror,
+      onShelfHidden: () => historyPoller.notifyShelfClosed(),
       requestHistoryMirror,
     })) {
       return;
@@ -117,11 +113,9 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     ztools.outPlugin();
     if (opened !== undefined) {
       cancelStartupMirror();
-      cancelDeferredMirror();
-      deferredMirrorTimer = window.setTimeout(() => {
-        deferredMirrorTimer = undefined;
-        requestHistoryMirror();
-      }, 1_500);
+      historyPoller.notifyShelfOpened();
+    } else {
+      historyPoller.notifyShelfClosed();
     }
   }
 
@@ -292,9 +286,9 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
   );
   window.addEventListener("beforeunload", () => {
     clearVaultSyncInterval();
-    cancelDeferredMirror();
     cancelStartupMirror();
     startupPrewarmCancelled = true;
+    historyPoller.dispose();
     shelfWindows.dispose?.();
     clearRpc?.dispose();
     imageRetryScheduler.dispose();
@@ -306,12 +300,13 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
       throw new Error("当前窗口无法确认历史清理，请从主窗口重试");
     }
     cancelStartupMirror();
-    cancelDeferredMirror();
     const resume = imageRetryScheduler.suspend();
+    const resumePoller = historyPoller.suspend();
     return runHistoryMutation(async () => {
       const result = await clearStoredClipboardHistory(
         store, { delete: (blob) => syncRepository.deleteLocalBlob(blob) }, clipboard, ztools.clipboard,
       );
+      historyPoller.resetObservedCursor();
       await pasteStackRuntime?.replace({ itemIds: [], direction: "forward" }, true);
       takeRecordChanges(database);
       broadcastHistoryChanged(undefined);
@@ -325,7 +320,10 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
         // Preserve the original clear failure.
       }
       throw error;
-    }).finally(resume);
+    }).finally(() => {
+      resume();
+      resumePoller();
+    });
   }
 
   const handleClearRequest = createHistoryClearRequestHandler(clearClipboardHistory, (reply) => {
@@ -333,7 +331,14 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
     panelWindows.notifyClearHistoryResult(reply);
   });
 
+  const historyPoller = createClipboardHistoryPoller({
+    readLatestHostItem: async () => (await ztools.clipboard.getHistory(1, 1)).items[0],
+    requestMirror: () => scheduleHistoryMirror(),
+    isShelfVisible: () => shelfWindows.isLocallyVisible?.() ?? shelfWindows.isOpen?.() ?? false,
+  });
+
   function performHistoryMirror(isCurrent: () => boolean): Promise<MirrorHostHistoryResult> {
+    historyPoller.notifyMirrorActivity();
     return runHistoryMutation(
       () => executeCoordinatorHistoryMirror({
         isCurrent,
@@ -344,9 +349,13 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
         broadcastHistoryChanged,
         scheduleVaultSync,
         reportSynchronizationError,
+        onCursorObserved: (cursor) => historyPoller.notifyCursorObserved(cursor),
       }),
       false,
-    );
+    ).then((result) => {
+      historyPoller.notifyMirrorCompleted();
+      return result;
+    });
   }
 
   const imageRetryScheduler = createImageRetryScheduler({
@@ -386,6 +395,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
         hideMainWindow: (restorePreviousWindow) => ztools.hideMainWindow(restorePreviousWindow),
         activeDisplay,
         handleClearRequest,
+        onShelfHidden: () => historyPoller.notifyShelfClosed(),
         repositionShelf,
         triggerFastHistoryMirror,
         requestHistoryMirror,
@@ -427,6 +437,7 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
 
       ztools.clipboard.onChange(() => {
         cancelStartupMirror();
+        historyPoller.notifyMirrorActivity();
         void scheduleHistoryMirror();
       });
       if (primaryConfigCache !== undefined) {
@@ -447,11 +458,12 @@ export function createZToolsHistoryCoordinator(environment: HistoryCoordinatorEn
         startupMirrorTimer = globalThis.setTimeout(() => {
           startupMirrorTimer = undefined;
           requestHistoryMirror();
-        }, 1_200);
+        }, 300);
         (startupMirrorTimer as unknown as { unref?: () => void }).unref?.();
       } else {
         requestHistoryMirror();
       }
+      historyPoller.start();
 
       ztools.setSubInput?.((details) => {
         window.dispatchEvent(new CustomEvent("pasteboard-pro:host-search", { detail: details }));

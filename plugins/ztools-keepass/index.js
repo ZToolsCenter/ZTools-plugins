@@ -176,6 +176,41 @@
     focusTimers = [];
   }
 
+  // ---------- 顶栏子输入框（搜索转发） ----------
+  // ZTools 的 setSubInput 默认会把键盘焦点拉到顶部搜索框（第三个参数 isFocus
+  // 缺省即聚焦）。解锁屏期间绝不能再占用顶栏：此时不安装子输入框，已安装则
+  // removeSubInput 释放；等解锁完成后再以 isFocus=false 挂回，顶栏只当搜索框用、
+  // 不再抢密码框的焦点。
+  var subInputInstalled = false;
+  var entered = false;
+
+  function subInputSearch(text) {
+    if (window.kw && typeof window.kw.search === 'function') {
+      window.kw.search(text);
+    }
+  }
+
+  function ensureSubInput() {
+    var zt = window.ztools;
+    if (!zt || typeof zt.setSubInput !== 'function') return;
+    if (subInputInstalled) return;
+    zt.setSubInput(subInputSearch, '搜索条目...', false);
+    subInputInstalled = true;
+    log('sub-input installed (isFocus=false)');
+  }
+
+  function releaseSubInput() {
+    var zt = window.ztools;
+    if (!zt) return;
+    if (typeof zt.removeSubInput === 'function') {
+      zt.removeSubInput();
+    } else if (typeof zt.subInputBlur === 'function') {
+      zt.subInputBlur();
+    }
+    subInputInstalled = false;
+    log('sub-input released for unlock screen');
+  }
+
   // ---------- 启动监听 ----------
   function start() {
     document.addEventListener('input', captureOnInput, true);
@@ -184,6 +219,16 @@
     // 解锁框是动态渲染的：低频轮询足够，且比 MutationObserver 更省
     fillTimer = setInterval(function () {
       var ready = isUnlockReady();
+
+      // 顶栏子输入框：解锁屏期间释放；解锁完成（.open 消失）后挂回。
+      // 用 entered 保证只在插件真正进场后才动 ZTools 子输入框。
+      if (entered) {
+        if (ready) {
+          if (subInputInstalled) releaseSubInput();
+        } else if (!document.querySelector('.open')) {
+          ensureSubInput();
+        }
+      }
 
       // 焦点优先：解锁框就绪时立刻把光标交给密码框，
       // 且必须在任何自动提交之前完成（提交会销毁输入框）。
@@ -217,17 +262,26 @@
   if (window.ztools && typeof window.ztools.onPluginEnter === 'function') {
     window.ztools.onPluginEnter(function (param) {
       log('plugin entered', param && param.payload);
+      entered = true;
       // 回到插件时重新尝试填充（可能刚在别处保存过密码）
       filledForKey = null;
       setTimeout(tryAutofill, 400);
 
-      window.ztools.setSubInput(function (text) {
-        if (window.kw && typeof window.kw.search === 'function') {
-          window.kw.search(text);
+      // 解锁屏期间绝不装子输入框（setSubInput 默认会把焦点拉到顶栏）；
+      // 解锁完成（.open 消失）后由轮询用 isFocus=false 挂回。
+      if (document.querySelector('.open')) {
+        if (subInputInstalled) {
+          releaseSubInput();
+        } else if (typeof window.ztools.subInputBlur === 'function') {
+          // 顶栏可能还残留着进入插件前的焦点，主动让它失焦
+          try { window.ztools.subInputBlur(); } catch (e) {}
         }
-      }, '搜索条目...');
+      } else {
+        // 已经解锁（主界面）：直接挂回搜索转发，isFocus=false 不抢焦点
+        ensureSubInput();
+      }
 
-      // setSubInput 会把焦点交给顶部输入框，调度一次夺回
+      // 渐进重试把光标交给解锁屏的密码框
       scheduleRefocus();
     });
   }

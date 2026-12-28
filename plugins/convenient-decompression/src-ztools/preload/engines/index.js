@@ -142,6 +142,49 @@ function isZipLike(action, payload) {
   return ZIP_EXTENSIONS.includes(extensionOf(payload && payload.archivePath))
 }
 
+/**
+ * 分卷归档识别与「首卷归一化」。
+ * 传入首卷/中间卷/末卷任意一个时，返回同目录下序号最小的首卷（7-Zip 必须从首卷开始才能顺序读取后续卷，
+ * 否则解出来是残缺/损坏内容）。非分卷返回原路径。
+ */
+function normalizeVolumeArchive(archivePath) {
+  const target = String(archivePath || '')
+  const nodePath = require('node:path')
+  const dir = nodePath.dirname(target)
+  const base = nodePath.basename(target)
+  // 前缀必须用「文件名」而不是完整路径去匹配 readdir 结果
+  let m = /^(.*)\.(\d{3,})$/i.exec(base)
+  let prefix = ''
+  let kind = ''
+  if (m) {
+    prefix = m[1]
+    kind = 'num'
+  } else {
+    m = /^(.*)\.part(\d+)\.rar$/i.exec(base)
+    if (m) {
+      prefix = m[1]
+      kind = 'part'
+    }
+  }
+  if (!prefix) return { archivePath: target, isVolume: false }
+  let names = []
+  try {
+    names = require('node:fs').readdirSync(dir)
+  } catch {
+    return { archivePath: target, isVolume: true }
+  }
+  const esc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = kind === 'num' ? new RegExp(`^${esc(prefix)}\\.(\\d{3,})$`, 'i') : new RegExp(`^${esc(prefix)}\\.part(\\d+)\\.rar$`, 'i')
+  const parts = []
+  for (const name of names) {
+    const mm = pattern.exec(name)
+    if (mm) parts.push({ name, n: Number(mm[1]) })
+  }
+  if (!parts.length) return { archivePath: target, isVolume: true }
+  parts.sort((a, b) => a.n - b.n)
+  return { archivePath: nodePath.join(dir, parts[0].name), isVolume: true }
+}
+
 /** 压缩包体积：优先用界面已统计的解压后体积，其次用压缩包自身大小 */
 function expectedBytes(payload) {
   const declared = Number(payload && payload.expectedBytes) || 0
@@ -243,6 +286,19 @@ async function runJob(action, payload = {}, onProgress, control) {
     throw createError('UNKNOWN_ACTION', `未知任务类型：${action}`)
   }
 
+  /**
+   * 分卷归一化：解压前把任意一卷改写成首卷，保证 7-Zip 从 .001 开始顺序读取。
+   * 这一步是硬保护——即使界面/旧版本传进来的是中间卷，也不会解出损坏内容。
+   */
+  let isVolume = false
+  if (action === 'extract' || action === 'list') {
+    const normalized = normalizeVolumeArchive(payload.archivePath)
+    isVolume = normalized.isVolume
+    if (isVolume && normalized.archivePath && normalized.archivePath !== payload.archivePath) {
+      payload = { ...payload, archivePath: normalized.archivePath }
+    }
+  }
+
   // ZIP + 非 ASCII 密码 + 分卷：没有任何引擎能同时满足
   // （内置 ZIP 通道不支持分卷，7-Zip 的 ZIP 加密只认 ASCII 密码），提前给出可执行的建议
   if (
@@ -258,7 +314,13 @@ async function runJob(action, payload = {}, onProgress, control) {
     )
   }
 
-  const selection = plan(payload.engine, action, payload)
+  let selection = plan(payload.engine, action, payload)
+  // 分卷归档：只有原生 7-Zip 与 7-Zip(WASM) 能正确顺序读取多卷；
+  // 流式通道 / fflate 会把单卷当完整包读，必然残缺。这里强制剔除它们。
+  if (isVolume && action !== 'compress') {
+    const volumeCapable = selection.filter((item) => item.id === 'native' || item.id === '7z')
+    if (volumeCapable.length) selection = volumeCapable
+  }
   if (!selection.length) throw createError('ENGINE_UNAVAILABLE', '没有可用的压缩引擎')
 
   // 首选引擎被跳过（不可用 / 密码非 ASCII）时，把原因带到最终结果里

@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useTextOverflow } from '@/composables/useTextOverflow'
 import TextItem from './items/TextItem.vue'
 import ImageItem from './items/ImageItem.vue'
@@ -20,7 +20,7 @@ const emit = defineEmits([
   'select',
   'dblclick',
   'contextmenu',
-  'scroll',
+  'load-more',
   'toggle-expand',
   'delete-favorite',
   'toggle-selection',
@@ -29,6 +29,28 @@ const emit = defineEmits([
 
 const listRef = ref(null)
 const textOverflow = useTextOverflow(listRef, props)
+let listResizeObserver
+
+/**
+ * 每次渲染后也检查剩余高度，首屏未填满或追加后仍在底部时继续补页。
+ * @returns {void} 无返回值。
+ */
+function checkLoadMore() {
+  const list = listRef.value
+  if (!list?.clientHeight || !props.hasMore || props.loading || props.loadingMore) return
+  if (list.scrollHeight - list.scrollTop - list.clientHeight <= 100) emit('load-more')
+}
+
+watch(
+  () => [props.items.length, props.loading, props.loadingMore, props.hasMore],
+  checkLoadMore,
+  { flush: 'post' }
+)
+onMounted(() => {
+  listResizeObserver = new ResizeObserver(checkLoadMore)
+  listResizeObserver.observe(listRef.value)
+})
+onBeforeUnmount(() => listResizeObserver?.disconnect())
 
 /**
  * 双击记录正文时执行动作，行内按钮和复选框保留自己的行为。
@@ -185,7 +207,7 @@ onBeforeUnmount(resetDragState)
     class="clipboard-list"
     role="listbox"
     aria-multiselectable="true"
-    @scroll="emit('scroll', $event)"
+    @scroll="checkLoadMore"
     @dragover="handleListDragOver"
     @dragleave="handleListDragLeave"
     @drop="handleDrop"

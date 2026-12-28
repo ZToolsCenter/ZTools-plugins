@@ -70,11 +70,39 @@ function sanitizeItem(raw: unknown): TodoItem | null {
     done && typeof source.completedAt === 'number' && Number.isFinite(source.completedAt)
       ? source.completedAt
       : null
-  return { id, text, done, createdAt, completedAt }
+  const parentId =
+    typeof source.parentId === 'string' && source.parentId.trim() ? source.parentId.trim() : null
+  return { id, text, done, createdAt, completedAt, parentId }
 }
 
 /**
- * 将任意输入规范化为完整状态；v1 数据只补 completedAt 字段，不丢条目、不改顺序。
+ * 清理无效或成环的父子关系，保证任务树可遍历；不改变任务顺序。
+ * @param items 已规范化的任务数组。
+ * @returns 无返回值。
+ */
+function normalizeParents(items: TodoItem[]): void {
+  const byId = new Map(items.map((item) => [item.id, item]))
+  for (const item of items) {
+    if (!item.parentId) continue
+    if (item.parentId === item.id || !byId.has(item.parentId)) item.parentId = null
+  }
+  for (const item of items) {
+    if (!item.parentId) continue
+    const visited = new Set<string>([item.id])
+    let parentId: string | null = item.parentId
+    while (parentId) {
+      if (visited.has(parentId)) {
+        item.parentId = null
+        break
+      }
+      visited.add(parentId)
+      parentId = byId.get(parentId)?.parentId ?? null
+    }
+  }
+}
+
+/**
+ * 将任意输入规范化为完整状态；旧数据补齐 completedAt / parentId，不丢条目、不改顺序。
  * @param raw 原始状态。
  * @returns 规范化后的状态。
  */
@@ -92,6 +120,7 @@ export function sanitizeState(raw: unknown): TodoState {
     items.push(item)
     if (items.length >= MAX_ITEMS) break
   }
+  normalizeParents(items)
   return {
     version: 2,
     items,

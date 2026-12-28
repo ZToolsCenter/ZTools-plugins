@@ -229,6 +229,25 @@ interface PathInfo {
   sizePartial?: boolean
 }
 
+/** 真实类型探测结果（魔数判定，不依赖后缀） */
+interface EntryKind {
+  path: string
+  isDir: boolean
+  /** 是否可解压（魔数命中压缩格式，或属于分卷组） */
+  isArchive: boolean
+  /** 真实格式（zip/7z/rar/gz/...），无法识别时为空串 */
+  format: string
+  /** 后缀不像压缩包但内容其实是压缩包（伪装） */
+  disguised: boolean
+  /** 是否为分卷文件 */
+  isVolume: boolean
+  /** 分卷首卷绝对路径（解压入口） */
+  volumeFirst: string
+  /** 分卷组全部路径（按序号升序） */
+  volumeParts: string[]
+  error?: string
+}
+
 /** 资源管理器右键菜单安装状态 */
 interface ContextMenuStatus {
   supported: boolean
@@ -288,6 +307,8 @@ interface AppServices {
   getConcurrencyInfo: () => ConcurrencyInfo
   getEngineInfo: () => EngineInfo
   describePath: (target: string) => PathInfo
+  /** 批量探测真实类型（魔数 + 分卷） */
+  detectEntries: (paths: string[]) => EntryKind[]
   joinPath: (dir: string, name: string) => string
   getContextMenuStatus: () => ContextMenuStatus
   installContextMenu: (dryRun?: boolean) => ContextMenuInstallResult

@@ -1,6 +1,6 @@
 {
   "name": "todo",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "待办清单：待处理/已完成双分组、拖动排序、多行输入、已完成按近三天/更早分区",
   "type": "module",
   "scripts": {

@@ -211,3 +211,103 @@ test('只剩一个单元格时禁止再删，越界和取消编辑保持源码�
     assert.equal(editMarkdownTable(md, 0, edit), md)
   }
 })
+
+/** 按显式上下边界生成 OCR 行，用于还原带单元格内换行的真实行距。 */
+function positionedLines(bands) {
+  return bands.flatMap(([top, bottom, cells]) => cells.map(([left, right, text]) => ({
+    left, right, text, top, bottom, rate: 1, boxPoints: [],
+  })))
+}
+
+test('单元格内换行并回同一逻辑行：中英文、三行单元格与折行 URL 正确拼接', () => {
+  // 坐标取自真实五列表格截图：单元格内行距约 21px（空隙约 11px），逻辑行间隔空隙约 25px。
+  const bands = [
+    [20, 35, [[22, 28, '#'], [52, 80, '名称'], [185, 220, '技术栈'], [305, 330, '特点'], [428, 480, '预览地址']]],
+    [56, 71, [[22, 26, '1'], [52, 147, 'Art Design Pro'], [185, 230, 'Vue 3 +'], [305, 405, '重视视觉设计和'], [428, 550, 'https://www.artd.pro']]],
+    [77, 91, [[185, 275, 'Element Plus'], [305, 330, '交互']]],
+    [113, 128, [[22, 26, '2'], [52, 145, 'SoybeanAdmin'], [185, 230, 'Vue 3 +'], [305, 405, '清新风格，主题'], [428, 585, 'https://naive.soybeanjs.cn']]],
+    [134, 149, [[185, 235, 'NaiveUI'], [305, 355, '配置丰富']]],
+    [169, 184, [[22, 26, '3'], [52, 120, 'Vben Admin'], [185, 215, 'Vue 3'], [305, 405, '开箱即用的中后'], [428, 550, 'https://www.vben.pro']]],
+    [190, 205, [[305, 350, '台模板']]],
+    [226, 241, [[22, 26, '4'], [52, 140, 'vue-pure-admin'], [185, 230, 'Vue 3 +'], [305, 355, '开箱即用'], [428, 625, 'https://pure-admin.github.io/vue-']]],
+    [247, 262, [[185, 280, 'Element Plus +'], [428, 505, 'pure-admin']]],
+    [268, 283, [[185, 240, 'Tailwind']]],
+    [306, 321, [[18, 30, '10'], [52, 110, 'React Admin'], [185, 285, 'React + Material'], [305, 405, '框架型，适合增'], [428, 625, 'https://marmelab.com/react-admin-']]],
+    [327, 342, [[185, 210, 'UI'], [305, 405, '删改查；账号密'], [428, 470, 'demo/']]],
+    [348, 363, [[305, 365, '码都是 demo']]],
+    [386, 401, [[18, 30, '11'], [52, 110, 'TailAdmin'], [185, 285, 'React +'], [305, 405, '不依赖组件库'], [428, 595, 'https://free-react-demo']]],
+    [407, 422, [[185, 245, 'Tailwind'], [428, 530, '.tailadmin.com']]],
+  ]
+  const split = splitOcrRegions(positionedLines(bands))
+  assert.equal(split?.tables.length, 1)
+  const { table } = split.items.find(item => item.kind === 'table')
+  assert.deepEqual(table.headers, ['#', '名称', '技术栈', '特点', '预览地址'])
+  assert.equal(table.colCount, 5)
+  assert.deepEqual(table.rows, [
+    ['1', 'Art Design Pro', 'Vue 3 + Element Plus', '重视视觉设计和交互', 'https://www.artd.pro'],
+    ['2', 'SoybeanAdmin', 'Vue 3 + NaiveUI', '清新风格，主题配置丰富', 'https://naive.soybeanjs.cn'],
+    ['3', 'Vben Admin', 'Vue 3', '开箱即用的中后台模板', 'https://www.vben.pro'],
+    ['4', 'vue-pure-admin', 'Vue 3 + Element Plus + Tailwind', '开箱即用', 'https://pure-admin.github.io/vue-pure-admin'],
+    ['10', 'React Admin', 'React + Material UI', '框架型，适合增删改查；账号密码都是 demo', 'https://marmelab.com/react-admin-demo/'],
+    ['11', 'TailAdmin', 'React + Tailwind', '不依赖组件库', 'https://free-react-demo.tailadmin.com'],
+  ])
+})
+
+test('末行只有一个单元格继续换行时不被当作尾注裁掉', () => {
+  const row = (top, num, name, tech) => [top, top + 15, [[20, 25, num], [52, 120, name], [185, 270, tech], [305, 400, '特点说明'], [428, 550, 'https://example.com']]]
+  const cont = (top, text) => [top, top + 15, [[185, 250, text]]]
+  const bands = [
+    [20, 35, [[22, 28, '#'], [52, 80, '名称'], [185, 220, '技术栈'], [305, 330, '特点'], [428, 480, '预览地址']]],
+    row(56, '1', 'Alpha', 'Vue 3 +'),
+    cont(77, 'Element Plus'),
+    row(113, '2', 'Beta', 'React +'),
+    cont(134, 'Tailwind'),
+  ]
+  const tables = splitOcrRegions(positionedLines(bands))?.tables
+  assert.equal(tables?.length, 1)
+  assert.deepEqual(tables[0].rows, [
+    ['1', 'Alpha', 'Vue 3 + Element Plus', '特点说明', 'https://example.com'],
+    ['2', 'Beta', 'React + Tailwind', '特点说明', 'https://example.com'],
+  ])
+})
+
+test('行距均匀的多列表格即使有空缺单元格也不合并相邻数据行', () => {
+  const header = [[22, 45, '序号'], [52, 80, '名称'], [185, 220, '技术栈'], [305, 330, '备注']]
+  const full = num => [[22, 26, num], [52, 100, `名称${num}`], [185, 230, 'Vue'], [305, 340, '正常']]
+  const sparse = num => [[22, 26, num], [52, 100, `名称${num}`]]
+  const table = recover([header, full('1'), sparse('2'), full('3'), sparse('4')])
+  assert.equal(table.rows.length, 4)
+  assert.deepEqual(table.rows.map(r => r[0]), ['1', '2', '3', '4'])
+})
+
+test('表头行高小于数据行时，表头不会吞掉第一行数据', () => {
+  // 坐标取自真实三列表格截图：紧凑表头（高约 37px）与较高数据行（高约 49px），
+  // 表头到第一行的文字空隙 19px 小于数据行之间的 32px。
+  const bands = [
+    [7, 24, [[5, 62, '企业名称'], [338, 445, '统一社会信用代码'], [515, 571, '业务类别']]],
+    [43, 60, [[3, 60, '中原智行'], [336, 485, '91410100MA3X4B5C62'], [521, 550, '货运'], [562, 615, '接驳摆渡'], [628, 650, '+2']]],
+    [92, 109, [[4, 85, '豫安出行科技'], [336, 486, '91410100MA3X1A2B38'], [521, 561, '出租车'], [574, 626, '末端配送'], [640, 662, '+2']]],
+    [141, 157, [[4, 85, '郑东无人配送'], [336, 485, '91410100MA3X7D8E94'], [520, 573, '末端配送'], [587, 639, '设施巡检'], [652, 674, '+4']]],
+  ]
+  const tables = splitOcrRegions(positionedLines(bands))?.tables
+  assert.equal(tables?.length, 1)
+  assert.deepEqual(tables[0].headers, ['企业名称', '统一社会信用代码', '业务类别'])
+  assert.deepEqual(tables[0].rows, [
+    ['中原智行', '91410100MA3X4B5C62', '货运接驳摆渡 +2'],
+    ['豫安出行科技', '91410100MA3X1A2B38', '出租车末端配送 +2'],
+    ['郑东无人配送', '91410100MA3X7D8E94', '末端配送设施巡检 +4'],
+  ])
+})
+
+test('表头自身多行换行时仍并回表头，不拆成数据行', () => {
+  const bands = [
+    [20, 35, [[0, 24, '名称'], [90, 114, '数量']]],
+    [41, 56, [[0, 24, '（个）']]],
+    [80, 95, [[0, 12, '甲'], [102, 114, '1']]],
+    [112, 127, [[0, 12, '乙'], [102, 114, '2']]],
+  ]
+  const tables = splitOcrRegions(positionedLines(bands))?.tables
+  assert.equal(tables?.length, 1)
+  assert.deepEqual(tables[0].headers, ['名称（个）', '数量'])
+  assert.deepEqual(tables[0].rows, [['甲', '1'], ['乙', '2']])
+})

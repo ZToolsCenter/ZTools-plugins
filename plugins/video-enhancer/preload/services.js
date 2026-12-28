@@ -582,15 +582,27 @@ async function installLocalEngine(onProgress, onLog) {
       await new Promise((res, rej) => {
         exec(`powershell -Command "Expand-Archive -Force -Path '${zipDest}' -DestinationPath '${DEFAULT_ENGINE_DIR}'"`, (err) => err ? rej(err) : res());
       });
-      // 找到解压出来的 ffmpeg.exe 并移到 engine 根目录
-      try {
-        const findResult = execSync(`dir /s /b "${DEFAULT_ENGINE_DIR}\\ffmpeg.exe"`, { encoding: 'utf8' });
-        const found = findResult.trim().split('\n')[0];
-        if (found && found !== ffmpegDest) {
-          fs.copyFileSync(found, ffmpegDest);
+      // 用 Node 递归定位 ffmpeg.exe：dir /s /b 的输出是 CRLF，拆行后残留的 \r 会让
+      // copyFileSync 抛 ENOENT，再被空 catch 吞掉，于是"安装完成"但 getFfmpegPath() 仍为空。
+      const findBinary = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) {
+            const hit = findBinary(full);
+            if (hit) return hit;
+          } else if (entry.name.toLowerCase() === ffmpegBinaryName) {
+            return full;
+          }
         }
-      } catch (e) {}
-      try { fs.unlinkSync(zipDest); } catch (e) {}
+        return null;
+      };
+      try {
+        const found = findBinary(DEFAULT_ENGINE_DIR);
+        if (!found) throw new Error(`解压后未找到 ${ffmpegBinaryName}：${DEFAULT_ENGINE_DIR}`);
+        if (path.resolve(found) !== path.resolve(ffmpegDest)) fs.copyFileSync(found, ffmpegDest);
+      } finally {
+        try { fs.unlinkSync(zipDest); } catch (e) {}
+      }
     } else {
       // Linux: static build from johnvansickle
       ffmpegUrl = 'https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz';

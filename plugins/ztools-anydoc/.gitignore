@@ -1,0 +1,7 @@
+node_modules/
+**/dist
+.idea
+.orca
+.claude
+package-lock.json
+pnpm-lock.yaml

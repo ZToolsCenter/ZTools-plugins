@@ -88,12 +88,17 @@
   .group-item[data-group="pending|done"]  选中态 .active
     .group-label .group-count
 .task-list
-  .task-card[data-id][data-done="true|false"]
-    .drag-handle .check .task-body .task-text .task-meta .delete-btn
-    .edit-input (编辑态 textarea)
+  .tree-node[data-depth][data-id]               (待处理待办树节点)
+    .task-card[data-id][data-done="true|false"]
+      .drag-handle .check .task-body .task-text .task-meta .derive-btn .delete-btn .copy-btn
+      .edit-input (编辑态 textarea)
+    .tree-children > .tree-node                  (子节点，肘形折线由伪元素绘制)
+  > .task-card[data-id][data-done="true"]        (已完成分组保持平铺)
   .done-section[data-section="recent|older"]
     .done-section-title .done-section-count
     .load-more
+.derive-bar
+  .derive-bar-text .derive-cancel
 .composer
   textarea.new-task-input
   .add-btn
@@ -101,6 +106,14 @@
   .switch[data-setting="renderMarkdown|showCreatedAt|showCompletedAt|groupDoneByDate"]
   .settings-close .danger-button
 ```
+
+## 7.1 增量改动（待办树 / 复制按钮 / 快捷键说明）
+- **数据**：`TodoItem` 新增 `parentId: string | null`（旧数据缺省读入为 `null`）；存储键与 `version: 2` 不变，`sanitizeState` 清理悬空/自指/成环父引用。
+- **树渲染**：`src/todo/tree.ts` 按 `items` 数组顺序构建树；`TaskTree.vue` 递归渲染 `.tree-node` 与 `.tree-children`，通过 `::before` 竖线 + `::after` 横线形成先向下再向右的肘形折线；每层缩进 26px，折线位于父节点左下方并保持层级对齐。
+- **折叠**：任一祖先 `done === true` 时其后代分支不渲染；已完成分组保持时间分区平铺。搜索时临时展示命中的折叠子任务。
+- **派生**：仅待处理卡片提供 `.derive-btn`；点击后底部输入框上方出现 `.derive-bar` 指明父待办，`Enter` 提交为子待办，`Esc` 或关闭按钮取消。删除父待办后子待办提升为根任务。
+- **复制**：每条卡片右侧末尾 `.copy-btn` 默认 `opacity: 0`，悬停卡片（或键盘聚焦）时显示；点击优先调用 `window.ztools.copyText`，预览回退 `navigator.clipboard.writeText` / `execCommand`，复制原始 `item.text`（含换行）。
+- **快捷键说明**：标题「快捷键」；字母键统一大写展示；删除末尾重复的「新建框提交 / 编辑框保存 Enter」行；实际键盘绑定未改变。
 
 ## 8. 风险与取舍
 - 已完成不开放拖动（按日期分组后手动排序语义冲突），如需再迭代。

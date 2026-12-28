@@ -33,6 +33,25 @@ export interface EngineFallbackInfo {
   reason: string
 }
 
+/** 真实类型探测结果（魔数判定，不依赖后缀；由 preload 的 detectEntries 返回） */
+export interface EntryKind {
+  path: string
+  isDir: boolean
+  /** 是否可解压（魔数命中压缩格式，或属于分卷组） */
+  isArchive: boolean
+  /** 真实格式（zip/7z/rar/gz/...），无法识别时为空串 */
+  format: string
+  /** 后缀不像压缩包但内容其实是压缩包（伪装） */
+  disguised: boolean
+  /** 是否为分卷文件 */
+  isVolume: boolean
+  /** 分卷首卷绝对路径（解压入口） */
+  volumeFirst: string
+  /** 分卷组全部路径（按序号升序） */
+  volumeParts: string[]
+  error?: string
+}
+
 export interface ArchiveMeta {
   archivePath: string
   fileName: string
@@ -322,6 +341,34 @@ export function formatTime(timestamp: number) {
 export function isArchivePath(target: string) {
   const lower = String(target || '').toLowerCase()
   return ARCHIVE_EXTENSIONS.some((ext) => lower.endsWith(`.${ext}`))
+}
+
+/**
+ * 分卷首卷识别：如果传入的是 `xxx.zip.002` / `xxx.7z.003` 这类中段/末段分卷，
+ * 返回同目录的首卷 `xxx.zip.001`（若存在）。
+ * 7-Zip 解压分卷必须从 `.001` 入口；用户右键选中任意分卷都应被归到首卷。
+ * 非分卷路径、或首卷不存在时原样返回。
+ */
+export function resolveVolumeFirst(target: string): string {
+  const m = /^(.*?\.zip|\.7z|\.rar)\.(\d{3})$/i.exec(target)
+  if (!m) return target
+  const first = `${m[1]}.001`
+  try {
+    // 用宿主能力判存在性（渲染进程无 fs）；不存在则原样返回
+    const svc = (window as any).services
+    if (svc && svc.app && typeof svc.app.describePath === 'function') {
+      svc.app.describePath(first)
+      return first
+    }
+  } catch {
+    // describePath 抛错说明不存在，回退原路径
+  }
+  return target
+}
+
+/** 判断某个路径是否为分卷（xxx.zip.001 / .002…） */
+export function isVolumePart(target: string): boolean {
+  return /\.(zip|7z|rar)\.\d{3}$/i.test(String(target || ''))
 }
 
 export function splitSourcePath(target: string) {

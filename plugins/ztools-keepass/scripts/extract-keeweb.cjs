@@ -1,10 +1,10 @@
-// extract-keeweb.js — 从 KeeWeb 官方单文件发行版中按字节精确提取运行资源
+// extract-keeweb.cjs — 从 KeeWeb 官方单文件发行版中按字节精确提取运行资源
 // 用法: node scripts/extract-keeweb.cjs <官方index.html路径> <输出目录dist>
 // 注意：必须使用 .cjs 扩展名——中心仓库根 package.json 含 "type": "module"，
 // .js 的 CommonJS 脚本在 CI 会被当作 ES 模块导致 require is not defined。
 //
 // 产出（dist/）:
-//   keeweb-bundle.js  — 官方内联主脚本（应用 WebDAV 兼容补丁）
+//   keeweb-bundle.js  — 官方内联主脚本（应用 WebDAV 兼容补丁 + 注入 zh-CN 语言包）
 //   keeweb.css        — 官方全部内联样式合并
 //   及插件壳文件的拷贝（index.html/index.js/preload.js/plugin.json/logo/icons/文档）
 //
@@ -15,7 +15,7 @@ const path = require("path");
 const htmlPath = process.argv[2];
 const outDir = process.argv[3];
 if (!htmlPath || !outDir) {
-  console.error("usage: node scripts/extract-keeweb.js <index.html> <outDir>");
+  console.error("usage: node scripts/extract-keeweb.cjs <index.html> <outDir>");
   process.exit(1);
 }
 
@@ -67,4 +67,15 @@ for (const f of ["favicon-32x32.png", "apple-touch-icon.png"]) {
 
 console.log("[extract] bundle: " + bundle.length + " chars (patched x" + patchCount + ")");
 console.log("[extract] css: " + css.length + " chars (" + styles.length + " blocks)");
+
+// ---- 5. 注入简体中文语言包（模块 6847 + 默认语言 zh-CN，由独立脚本完成并自检语法）----
+const r = require("child_process").spawnSync(
+  process.execPath,
+  [path.join(__dirname, "inject-zh-locale.cjs"), outDir],
+  { stdio: "inherit" }
+);
+if (r.status !== 0) {
+  throw new Error("inject-zh-locale failed with exit code " + r.status);
+}
+
 console.log("[extract] dist/ ready at " + outDir);

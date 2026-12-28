@@ -96,6 +96,8 @@ export default function Compress({
   const [outputDir, setOutputDir] = useState('')
   const [outputName, setOutputName] = useState('')
   const [nameTouched, setNameTouched] = useState(false)
+  /** 压缩方式：false=合并成一个包；true=每个源各自单独打包（各自压缩） */
+  const [packEach, setPackEach] = useState(false)
   const [stage, setStage] = useState<Stage>('idle')
   const [progress, setProgress] = useState({ percent: 0, name: '', phase: '' })
   const [notice, setNotice] = useState<{ type: 'error' | 'info' | 'ok'; text: string } | null>(null)
@@ -402,8 +404,9 @@ export default function Compress({
     if (!sources.length) return '请先选择要压缩的文件或文件夹'
     if (!outputDir.trim()) return '请选择输出目录'
     if (format === 'gz') {
-      if (sources.length > 1) return 'GZ 只能压缩单个文件，请改用 ZIP / 7Z / TAR'
-      if (sources[0].isDir) return 'GZ 只能压缩单个文件，不能压缩文件夹'
+      // 各自打包时每组只有一个源，允许 GZ 多选；合并时仍只允许单文件
+      if (!packEach && sources.length > 1) return 'GZ 只能压缩单个文件，请改用 ZIP / 7Z / TAR'
+      if (sources.some((item) => item.isDir)) return 'GZ 只能压缩单个文件，不能压缩文件夹'
     }
     if (volumeSupported && volumeCustom && !effectiveVolume) {
       return '请填写分卷大小，例如 500M（缺省单位 MB）'
@@ -455,6 +458,58 @@ export default function Compress({
     setNotice(null)
     setQuickTip('')
     setProgress({ percent: 0, name: '', phase: 'compress' })
+
+    // ① 各自打包：每个源单独生成一个压缩包（输出到所选目录、用各自源名）
+    if (packEach && sources.length > 1) {
+      try {
+        const suffix = format === 'tgz' ? 'tar.gz' : format
+        const results: CompressResult[] = []
+        for (const item of sources) {
+          const base = item.name.replace(/\.(tar\.gz|zip|7z|tar|gz)$/i, '')
+          const eachPath = window.services.app.joinPath(outputDir.trim(), `${base}.${suffix}`)
+          // 与源同名时自动改名，绝不覆盖源文件
+          const planned = avoidSourceCollision(eachPath, [item.path])
+          const handle = window.services.compress.startCompress({
+            sources: [item.path],
+            archivePath: planned.path,
+            format,
+            level,
+            password: passwordDisabled ? '' : password,
+            volumeSize: effectiveVolume,
+            deleteSources,
+            engine: settings.engine,
+            expectedBytes: item.size
+          })
+          setJobId(handle.jobId)
+          jobIdRef.current = handle.jobId
+          results.push(await handle.done)
+        }
+        const last = results[results.length - 1]
+        if (last) setResult(last)
+        setStage('done')
+        const label = last ? last.archivePath.replace(/\.(tar\.gz|zip|7z|tar|gz)$/i, '') : ''
+        const savedTip = rememberPassword(label)
+        setNotice({
+          type: 'ok',
+          text: `已生成 ${results.length} 个压缩包${savedTip && savedTip.type === 'info' ? '；密码已保存' : ''}`
+        })
+        if (settings.openWhenDone && last && last.archivePath) {
+          window.ztools.shellShowItemInFolder(last.volumes ? `${last.archivePath}.001` : last.archivePath)
+        }
+        submittingRef.current = false
+        return
+      } catch (err: any) {
+        submittingRef.current = false
+        if (err && err.code === 'CANCELLED') {
+          setStage('idle')
+          setNotice({ type: 'info', text: '已取消压缩' })
+          return
+        }
+        setStage('failed')
+        setNotice({ type: 'error', text: (err && err.message) || '压缩失败' })
+        return
+      }
+    }
 
     let submittedId: number | null = null
     const targetName = finalName()
@@ -749,20 +804,48 @@ export default function Compress({
                 浏览
               </button>
             </div>
-            <div className="row">
-              <label>文件名</label>
-              <input
-                className="input"
-                value={outputName}
-                onChange={(event) => {
-                  setNameTouched(true)
-                  setOutputName(event.target.value)
-                }}
-                disabled={busy}
-                spellCheck={false}
-                placeholder={finalName()}
-              />
-            </div>
+            {sources.length > 1 && (
+              <div className="row">
+                <label>压缩方式</label>
+                <div className="seg">
+                  <button
+                    className={`seg-btn${!packEach ? ' is-active' : ''}`}
+                    disabled={busy}
+                    onClick={() => setPackEach(false)}
+                    title="把所有源打包进同一个压缩包"
+                  >
+                    合并为一个包
+                  </button>
+                  <button
+                    className={`seg-btn${packEach ? ' is-active' : ''}`}
+                    disabled={busy}
+                    onClick={() => setPackEach(true)}
+                    title="每个源各自生成一个压缩包"
+                  >
+                    各自打包
+                  </button>
+                </div>
+              </div>
+            )}
+            {!packEach && (
+              <div className="row">
+                <label>文件名</label>
+                <input
+                  className="input"
+                  value={outputName}
+                  onChange={(event) => {
+                    setNameTouched(true)
+                    setOutputName(event.target.value)
+                  }}
+                  disabled={busy}
+                  spellCheck={false}
+                  placeholder={finalName()}
+                />
+              </div>
+            )}
+            {packEach && sources.length > 1 && (
+              <div className="row-hint">各自打包：每个源分别生成一个压缩包，文件名沿用各自源名，输出到上方目录</div>
+            )}
             <div className="opts">
               <label className={`check is-danger${settings.deleteSourcesAfterCompress ? ' on' : ''}`}>
                 <input

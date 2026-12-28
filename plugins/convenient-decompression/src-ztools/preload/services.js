@@ -32,7 +32,7 @@ const eventListeners = new Set()
  * 接口版本号：界面启动时用它和 capabilities 判断 preload 是否需要一起升级。
  * 只覆盖 dist 而没覆盖 preload 时，界面会看到旧版本号并给出中文提示，而不是抛 TypeError。
  */
-const API_VERSION = 2
+const API_VERSION = 3
 
 let jobSequence = 0
 /** jobId -> task，任务结束后保留一小段时间供界面展示结果 */
@@ -186,7 +186,10 @@ async function trashPaths(targets) {
   if (!list.length) return { deleted: [], error: null }
   try {
     if (window.ztools && typeof window.ztools.shellTrashItem === 'function') {
-      await window.ztools.shellTrashItem(list.length === 1 ? list[0] : list)
+      // shellTrashItem 只接受单个路径字符串；分卷等多项必须逐条调用，否则会因参数类型转换失败
+      for (const item of list) {
+        await window.ztools.shellTrashItem(item)
+      }
     } else {
       for (const item of list) fs.rmSync(item, { recursive: true, force: true })
     }
@@ -212,6 +215,160 @@ function saveSettings(partial) {
     broadcast('tasks-changed')
   }
   return next
+}
+
+/** 后缀看起来是压缩包的扩展名集合（仅用于「伪装」提示，判定真伪靠魔数） */
+const ARCHIVE_EXT_SET = new Set([
+  'zip', 'zipx', 'rar', '7z', 'tar', 'gz', 'tgz', 'bz2', 'tbz2', 'xz', 'txz',
+  'zst', 'zstd', 'cab', 'iso', 'jar', 'apk', 'lzma', '001', 'r00'
+])
+
+/**
+ * 读取文件头魔数，返回真实归档格式（不依赖扩展名）。
+ * 命中已知压缩格式返回格式标识（zip/7z/rar/gz/bz2/xz/zst/cab/tar/iso），否则返回空串。
+ * 这样才能识别「把 a.zip 改成 a.txt」这类伪装压缩包。
+ */
+function sniffArchiveFormat(filePath) {
+  let fd
+  try {
+    fd = fs.openSync(filePath, 'r')
+    const head = Buffer.alloc(512)
+    const read = fs.readSync(fd, head, 0, 512, 0)
+    if (read < 2) return ''
+    const b = head
+    // ZIP: PK\x03\x04 / PK\x05\x06（空包）/ PK\x07\x08（分卷）
+    if (b[0] === 0x50 && b[1] === 0x4b && (b[2] === 0x03 || b[2] === 0x05 || b[2] === 0x07)) return 'zip'
+    // 7Z: 37 7A BC AF 27 1C
+    if (b[0] === 0x37 && b[1] === 0x7a && b[2] === 0xbc && b[3] === 0xaf && b[4] === 0x27 && b[5] === 0x1c) return '7z'
+    // RAR: 52 61 72 21 1A 07（v4/v5 共用前 6 字节）
+    if (b[0] === 0x52 && b[1] === 0x61 && b[2] === 0x72 && b[3] === 0x21 && b[4] === 0x1a && b[5] === 0x07) return 'rar'
+    // GZ: 1F 8B
+    if (b[0] === 0x1f && b[1] === 0x8b) return 'gz'
+    // BZ2: 42 5A 68 ("BZh")
+    if (b[0] === 0x42 && b[1] === 0x5a && b[2] === 0x68) return 'bz2'
+    // XZ: FD 37 7A 58 5A 00
+    if (b[0] === 0xfd && b[1] === 0x37 && b[2] === 0x7a && b[3] === 0x58 && b[4] === 0x5a && b[5] === 0x00) return 'xz'
+    // ZSTD: 28 B5 2F FD
+    if (b[0] === 0x28 && b[1] === 0xb5 && b[2] === 0x2f && b[3] === 0xfd) return 'zst'
+    // CAB: 4D 53 43 46 ("MSCF")
+    if (b[0] === 0x4d && b[1] === 0x53 && b[2] === 0x43 && b[3] === 0x46) return 'cab'
+    // TAR: 偏移 257 起 "ustar"
+    if (read >= 262 && head.subarray(257, 262).toString('latin1') === 'ustar') return 'tar'
+    // ISO 9660: 偏移 32769 起 "CD001"（需要额外读一次）
+    const iso = Buffer.alloc(5)
+    if (fs.readSync(fd, iso, 0, 5, 32769) === 5 && iso.toString('latin1') === 'CD001') return 'iso'
+    return ''
+  } catch {
+    return ''
+  } finally {
+    if (fd !== undefined) {
+      try { fs.closeSync(fd) } catch { /* 关闭失败忽略 */ }
+    }
+  }
+}
+
+/**
+ * 找到同目录下同前缀的全部分卷绝对路径（按序号升序，首卷 = [0]）。
+ * 用户只选一个分卷时，据此自动补全整组；解压入口取首卷（7-Zip 会自行顺序读取后续分卷）。
+ */
+function listVolumeParts(filePath) {
+  const dir = path.dirname(filePath)
+  const base = path.basename(filePath)
+  let names = []
+  try { names = fs.readdirSync(dir) } catch { return null }
+  const esc = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+  // 数字分卷：base.zip.001 → 匹配 base.zip.NNN
+  let m = /^(.*)\.(\d{3,})$/i.exec(base)
+  if (m) {
+    const pattern = new RegExp(`^${esc(m[1])}\\.(\\d{3,})$`, 'i')
+    const items = []
+    for (const name of names) {
+      const mm = pattern.exec(name)
+      if (mm) items.push({ name, index: Number(mm[1]) })
+    }
+    if (!items.length) return null
+    items.sort((a, b) => a.index - b.index)
+    return items.map((it) => path.join(dir, it.name))
+  }
+
+  // part 分卷：base.part1.rar → 匹配 base.partN.rar
+  m = /^(.*)\.part(\d+)\.rar$/i.exec(base)
+  if (m) {
+    const pattern = new RegExp(`^${esc(m[1])}\\.part(\\d+)\\.rar$`, 'i')
+    const items = []
+    for (const name of names) {
+      const mm = pattern.exec(name)
+      if (mm) items.push({ name, index: Number(mm[1]) })
+    }
+    if (!items.length) return null
+    items.sort((a, b) => a.index - b.index)
+    return items.map((it) => path.join(dir, it.name))
+  }
+  return null
+}
+
+/** 从分卷文件名推断格式（分卷首卷的魔数可能不标准，用名字兜底） */
+function volumeFormatFromName(name) {
+  const base = path.basename(name)
+  const m = /\.(zip|7z|rar|tar|gz|bz2|xz|zst|cab|iso)\.\d+$/i.exec(base)
+  if (m) return m[1].toLowerCase()
+  if (/\.part\d+\.rar$/i.test(base)) return 'rar'
+  if (/\.r\d{2}$/i.test(base)) return 'rar'
+  return ''
+}
+
+/**
+ * 判定单个路径的真实类型：文件夹 / 压缩包（含伪装）/ 普通文件，以及分卷关系。
+ * 返回结构：
+ *   { path, isDir, isArchive, format, disguised, isVolume, volumeFirst, volumeParts }
+ *   - isArchive：是否能解压（魔数命中，或分卷组）
+ *   - disguised：后缀不像压缩包但内容其实是压缩包（例如 a.txt 实际是 zip）
+ *   - isVolume/volumeFirst/volumeParts：分卷信息，用于「选一个分卷自动补全整组」
+ */
+function detectEntry(target) {
+  const resolved = path.resolve(target)
+  let stat
+  try {
+    stat = fs.statSync(resolved)
+  } catch {
+    return { path: resolved, isDir: false, isArchive: false, format: '', disguised: false, isVolume: false, volumeFirst: '', volumeParts: [], error: 'NOT_FOUND' }
+  }
+  if (stat.isDirectory()) {
+    return { path: resolved, isDir: true, isArchive: false, format: '', disguised: false, isVolume: false, volumeFirst: '', volumeParts: [] }
+  }
+  const ext = path.extname(resolved).replace(/^\./, '').toLowerCase()
+  const extArchive = ARCHIVE_EXT_SET.has(ext)
+
+  // 先判分卷：命中则用首卷魔数/文件名确认格式，并补齐整组
+  const parts = listVolumeParts(resolved)
+  if (parts && parts.length) {
+    const first = parts[0]
+    const fmt = sniffArchiveFormat(first) || volumeFormatFromName(first)
+    return {
+      path: resolved,
+      isDir: false,
+      isArchive: true,
+      format: fmt,
+      disguised: false,
+      isVolume: true,
+      volumeFirst: first,
+      volumeParts: parts
+    }
+  }
+
+  const fmt = sniffArchiveFormat(resolved)
+  if (fmt) {
+    // 魔数命中：是压缩包。后缀不是压缩包时标记「伪装」
+    return { path: resolved, isDir: false, isArchive: true, format: fmt, disguised: !extArchive, isVolume: false, volumeFirst: '', volumeParts: [] }
+  }
+  // 魔数不符：不是可解压的压缩包（即便后缀像，也按普通文件处理，避免解压时报错）
+  return { path: resolved, isDir: false, isArchive: false, format: '', disguised: false, isVolume: false, volumeFirst: '', volumeParts: [] }
+}
+
+/** 批量判定（一次 IPC 传多个路径，避免往返开销） */
+function detectEntries(paths) {
+  return (paths || []).filter(Boolean).map((p) => detectEntry(p))
 }
 
 /** 解析压缩包的基础信息与默认解压目录 */
@@ -502,12 +659,37 @@ function clearFinished() {
 
 function pump() {
   const limit = concurrencyLimit()
-  while (pendingQueue.length && runningCount() < limit) {
-    const jobId = pendingQueue.shift()
+  if (!pendingQueue.length) return
+  // 取快照遍历：同一目标目录已有任务在跑时，跳过该任务（留队），避免并发写同名文件互相破坏
+  for (const jobId of [...pendingQueue]) {
+    if (runningCount() >= limit) break
     const task = tasks.get(jobId)
-    if (!task || task.status !== 'queued') continue
+    if (!task || task.status !== 'queued') {
+      const at = pendingQueue.indexOf(jobId)
+      if (at >= 0) pendingQueue.splice(at, 1)
+      continue
+    }
+    if (task.kind === 'extract' && hasRunningExtractInDir(task.targetDir)) continue
+    const at = pendingQueue.indexOf(jobId)
+    if (at >= 0) pendingQueue.splice(at, 1)
     startTask(task)
   }
+}
+
+/**
+ * 是否已有「解压任务」正在写同一个目标目录（大小写不敏感）。
+ * 两个包并发解到同一目录写同名文件会互相破坏（表现为「部分条目解压失败」），故同目录的解压串行执行。
+ */
+function hasRunningExtractInDir(dir) {
+  if (!dir) return false
+  const norm = String(dir).toLowerCase()
+  for (const task of tasks.values()) {
+    if (task.kind !== 'extract') continue
+    if (task.status === 'running' || task.status === 'pausing' || task.status === 'resuming' || task.status === 'cancelling') {
+      if (task.targetDir && String(task.targetDir).toLowerCase() === norm) return true
+    }
+  }
+  return false
 }
 
 /** 真正启动一个任务：fork worker 并把 payload 发过去 */
@@ -908,7 +1090,7 @@ window.services = {
   /** 接口版本：与 dist 一起发布；界面据此提示「preload 过旧」 */
   apiVersion: API_VERSION,
   /** 能力清单：界面按能力启用功能，缺失时降级或提示，不直接调用不存在的函数 */
-  capabilities: ['update.prepare', 'vault.update', 'tasks.clearFinished', 'compress.repack'],
+  capabilities: ['update.prepare', 'vault.update', 'tasks.clearFinished', 'compress.repack', 'app.detectEntries'],
   app: {
     /** 拖拽文件的绝对路径 */
     getDroppedFilePath,
@@ -921,6 +1103,8 @@ window.services = {
     getConcurrencyInfo: concurrencyInfo,
     /** 引擎清单与当前选择，用于设置页展示支持格式、限制与可用状态 */
     getEngineInfo: engines.describeEngines,
+    /** 批量探测真实类型（魔数 + 分卷），供界面判断「允许解压还是只能压缩」 */
+    detectEntries,
     /** 读取文件/文件夹基础信息，供压缩列表展示 */
     describePath(target) {
       const resolved = path.resolve(target)
@@ -1083,7 +1267,10 @@ window.services = {
         },
         onSuccess: async (result) => {
           if (!options.deleteSource) return result
-          const trashResult = await trashPaths([archivePath])
+          // 分卷包：源是一组 .001/.002/…，需要连同所有分卷一起删除，否则只删首卷会残留
+          const parts = listVolumeParts(archivePath)
+          const targets = parts && parts.length ? parts : [archivePath]
+          const trashResult = await trashPaths(targets)
           return { ...result, sourceDeleted: trashResult.deleted.length > 0, deleteError: trashResult.error }
         }
       })

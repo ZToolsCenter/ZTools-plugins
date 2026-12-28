@@ -29,7 +29,7 @@ export interface ZToolsFloatingController {
     edge: DockEdge;
     parameter?: unknown;
     cancelStartupMirror: () => void;
-    cancelDeferredMirror: () => void;
+    onShelfHidden: () => void;
     requestHistoryMirror: () => void;
   }>): boolean;
   shouldSkipExternalPrewarm(edge: DockEdge): boolean;
@@ -96,7 +96,7 @@ export function createZToolsFloatingController(input: Readonly<{
     edge: DockEdge;
     parameter?: unknown;
     cancelStartupMirror: () => void;
-    cancelDeferredMirror: () => void;
+    onShelfHidden: () => void;
     requestHistoryMirror: () => void;
   }>): boolean {
     if (!isFloatingDockEdge(args.edge)) return false;
@@ -108,7 +108,7 @@ export function createZToolsFloatingController(input: Readonly<{
     ztools.setExpendHeight?.(EMBEDDED_FLOATING_HEIGHT);
     attachHostSubInput();
     args.cancelStartupMirror();
-    args.cancelDeferredMirror();
+    args.onShelfHidden();
     args.requestHistoryMirror();
     window.dispatchEvent(new CustomEvent(FLOATING_ENTER_EVENT, { detail: args.parameter }));
     return true;

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import GroupSidebar from './components/GroupSidebar.vue'
 import SettingsPanel from './components/SettingsPanel.vue'
 import TaskCard from './components/TaskCard.vue'
+import TaskTree from './components/TaskTree.vue'
 import type { GroupId, TodoItem, TodoSettings } from './todo/types'
 import { useTodoList } from './todo/useTodoList'
 
@@ -21,6 +22,7 @@ const {
   totalCount,
   subtitle,
   emptyText,
+  pendingTree,
   pendingItems,
   recentDone,
   olderDone,
@@ -45,6 +47,7 @@ const {
 } = useTodoList()
 
 const newTaskText = ref('')
+const deriveParentId = ref<string | null>(null)
 const settingsOpen = ref(false)
 const clearArmed = ref(false)
 const draggingId = ref<string | null>(null)
@@ -66,6 +69,13 @@ const recentDoneCount = computed(() => recentDone.value.length)
 /** 已完成总数。 */
 const doneTotal = computed(() => counts.value.done)
 
+/** 当前正在为其派生子待办的父任务；父任务完成后自动失效。 */
+const deriveParent = computed<TodoItem | null>(() => {
+  const id = deriveParentId.value
+  if (!id) return null
+  return state.value.items.find((entry) => entry.id === id && !entry.done) ?? null
+})
+
 /**
  * 当前分组下用于键盘导航的可见任务序列。
  * @returns 任务数组。
@@ -80,8 +90,30 @@ const navList = computed<TodoItem[]>(() => {
  * @returns 无返回值。
  */
 function submitNewTask(): void {
-  if (!addTask(newTaskText.value)) return
+  const parentId = deriveParent.value?.id ?? null
+  if (!addTask(newTaskText.value, parentId)) return
   newTaskText.value = ''
+  deriveParentId.value = null
+  focusNewTask()
+}
+
+/**
+ * 以指定待办为父节点开始派生，并将焦点移到新建输入框。
+ * @param item 父任务。
+ * @returns 无返回值。
+ */
+function beginDerive(item: TodoItem): void {
+  if (item.done) return
+  deriveParentId.value = item.id
+  focusNewTask()
+}
+
+/**
+ * 取消派生模式，恢复新建根任务。
+ * @returns 无返回值。
+ */
+function cancelDerive(): void {
+  deriveParentId.value = null
   focusNewTask()
 }
 
@@ -314,6 +346,11 @@ function handleDragStart(event: DragEvent, item: TodoItem): void {
  */
 function handleDragOver(event: DragEvent, item: TodoItem): void {
   if (!draggingId.value || draggingId.value === item.id) return
+  const source = state.value.items.find((entry) => entry.id === draggingId.value)
+  if (!source || (source.parentId ?? null) !== (item.parentId ?? null)) {
+    if (dropTargetId.value === item.id) dropTargetId.value = null
+    return
+  }
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -404,6 +441,10 @@ function handleKeydown(event: KeyboardEvent): void {
     }
     if (settingsOpen.value) {
       closeSettings()
+      return
+    }
+    if (deriveParentId.value) {
+      deriveParentId.value = null
       return
     }
     if (typing && target instanceof HTMLElement) {
@@ -561,6 +602,10 @@ watch(selectedId, async () => {
   scrollSelectedIntoView()
 })
 
+watch(deriveParent, (parent) => {
+  if (!parent && deriveParentId.value) deriveParentId.value = null
+})
+
 onMounted(() => {
   window.addEventListener('keydown', handleKeydown)
   window.addEventListener('beforeunload', flush)
@@ -568,12 +613,14 @@ onMounted(() => {
     window.ztools.onPluginEnter(() => {
       reload()
       resetDrag()
+      deriveParentId.value = null
     })
     window.ztools.onPluginOut(() => {
       flush()
       resetChords()
       disarmClear()
       resetDrag()
+      deriveParentId.value = null
     })
   }
 })
@@ -631,32 +678,32 @@ onBeforeUnmount(() => {
         <p v-if="navList.length === 0" class="empty-state">{{ emptyText }}</p>
 
         <template v-if="activeGroup === 'pending'">
-          <TaskCard
-            v-for="item in pendingItems"
-            :key="item.id"
-            :item="item"
-            :selected="item.id === selectedId"
-            :editing="item.id === editingId"
+          <TaskTree
+            v-for="node in pendingTree"
+            :key="node.item.id"
+            :node="node"
+            :selected-id="selectedId"
+            :editing-id="editingId"
             :editing-text="editingText"
             :render-markdown-text="state.settings.renderMarkdown"
             :show-created-at="state.settings.showCreatedAt"
             :show-completed-at="state.settings.showCompletedAt"
-            :draggable="dragArmedId === item.id"
-            :dragging="item.id === draggingId"
-            :drop-before="item.id === dropTargetId && dropBefore"
-            :drop-after="item.id === dropTargetId && !dropBefore"
-            :show-handle="true"
-            @select="selectTask(item)"
-            @start-edit="beginEdit(item)"
-            @toggle="toggleDone(item)"
-            @remove="removeTask(item.id)"
+            :dragging-id="draggingId"
+            :drag-armed-id="dragArmedId"
+            :drop-target-id="dropTargetId"
+            :drop-before="dropBefore"
+            @select="selectTask"
+            @start-edit="beginEdit"
+            @toggle="toggleDone"
+            @remove="removeTask($event.id)"
+            @derive="beginDerive"
             @update:editing-text="editingText = $event"
             @commit-edit="finishEdit"
-            @drag-start="handleDragStart($event, item)"
-            @drag-over="handleDragOver($event, item)"
-            @drop="handleDrop($event, item)"
+            @drag-start="handleDragStart"
+            @drag-over="handleDragOver"
+            @drop="handleDrop"
             @drag-end="resetDrag"
-            @arm-drag="armDrag(item)"
+            @arm-drag="armDrag"
             @disarm-drag="dragArmedId = null"
           />
         </template>
@@ -761,14 +808,29 @@ onBeforeUnmount(() => {
         </template>
       </div>
 
+      <div v-if="deriveParent" class="derive-bar">
+        <span class="derive-bar-text">在「{{ deriveParent.text }}」下派生子待办</span>
+        <button
+          type="button"
+          class="derive-cancel"
+          title="取消派生 (Esc)"
+          aria-label="取消派生"
+          @click="cancelDerive"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8" />
+          </svg>
+        </button>
+      </div>
+
       <footer class="composer">
         <textarea
           ref="newTaskInput"
           v-model="newTaskText"
           rows="1"
           class="new-task-input"
-          placeholder="新任务，Enter 添加 · Ctrl+Enter 换行"
-          aria-label="新任务"
+          :placeholder="deriveParent ? '输入子待办，Enter 添加 · Ctrl+Enter 换行' : '新任务，Enter 添加 · Ctrl+Enter 换行'"
+          :aria-label="deriveParent ? '新子待办' : '新任务'"
           @keydown="handleComposerKeydown"
         />
         <button type="button" class="add-btn" :disabled="newTaskText.trim().length === 0" @click="submitNewTask">
@@ -936,6 +998,52 @@ onBeforeUnmount(() => {
   color: var(--plugin-accent, #2f6bff);
 }
 
+.derive-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 18px;
+  border-top: 1px solid var(--plugin-border, #e6e8eb);
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+  font-size: 12px;
+  color: var(--plugin-accent, #2f6bff);
+}
+
+.derive-bar + .composer {
+  border-top: none;
+}
+
+.derive-bar-text {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.derive-cancel {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: inherit;
+  opacity: 0.75;
+  transition: opacity 0.15s ease, background 0.15s ease;
+}
+
+.derive-cancel:hover {
+  background: color-mix(in srgb, var(--plugin-accent, #2f6bff) 16%, transparent);
+  opacity: 1;
+}
+
+.derive-cancel svg {
+  width: 11px;
+  height: 11px;
+}
+
 .composer {
   display: flex;
   align-items: flex-end;
@@ -1009,6 +1117,10 @@ onBeforeUnmount(() => {
 
   .task-list {
     padding: 4px 14px 12px;
+  }
+
+  .derive-bar {
+    padding: 6px 14px;
   }
 
   .composer {

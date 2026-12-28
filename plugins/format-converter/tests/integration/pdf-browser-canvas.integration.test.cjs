@@ -9,6 +9,33 @@ const { PDFDocument, StandardFonts } = require("pdf-lib");
 
 const root = path.join(__dirname, ".work-browser-canvas");
 
+function createBrowserCanvas() {
+  let width = 300;
+  let height = 150;
+  let backing = null;
+
+  // Allocate at the requested size. Resizing a native canvas in place can crash V8 on Node 26.
+  function getBacking() {
+    backing ??= napiCanvas.createCanvas(width, height);
+    return backing;
+  }
+
+  return {
+    get width() { return width; },
+    set width(value) {
+      width = value;
+      backing = null;
+    },
+    get height() { return height; },
+    set height(value) {
+      height = value;
+      backing = null;
+    },
+    getContext: (...args) => getBacking().getContext(...args),
+    toDataURL: (...args) => getBacking().toDataURL(...args)
+  };
+}
+
 test("renders PDF through the Chromium-compatible Canvas branch", async t => {
   await fs.rm(root, { recursive: true, force: true });
   await fs.mkdir(root, { recursive: true });
@@ -19,13 +46,7 @@ test("renders PDF through the Chromium-compatible Canvas branch", async t => {
   globalThis.document = {
     createElement(name) {
       assert.equal(name, "canvas");
-      const backing = napiCanvas.createCanvas(1, 1);
-      return {
-        get width() { return backing.width; }, set width(value) { backing.width = value; },
-        get height() { return backing.height; }, set height(value) { backing.height = value; },
-        getContext: (...args) => backing.getContext(...args),
-        toDataURL: (...args) => backing.toDataURL(...args)
-      };
+      return createBrowserCanvas();
     }
   };
   const { renderPdfPages } = require("../../preload/pdf-converter.cjs");
@@ -37,4 +58,7 @@ test("renders PDF through the Chromium-compatible Canvas branch", async t => {
   const [output] = await renderPdfPages(source, path.join(root, "page"), "png", { dpi: 72, maxPdfBytes: 1024 * 1024 });
   const bytes = await fs.readFile(output);
   assert.equal(bytes.subarray(0, 8).toString("hex"), "89504e470d0a1a0a");
+  assert.equal(bytes.toString("ascii", 12, 16), "IHDR");
+  assert.equal(bytes.readUInt32BE(16), 240);
+  assert.equal(bytes.readUInt32BE(20), 160);
 });
