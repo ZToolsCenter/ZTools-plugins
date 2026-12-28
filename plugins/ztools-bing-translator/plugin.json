@@ -1,0 +1,30 @@
+{
+  "name": "ztools-bing-translator",
+  "title": "必应翻译",
+  "description": "在 ZTools 下拉窗口中打开必应翻译，自动翻译输入的文本",
+  "version": "1.0.4",
+  "author": "zaaack <zaaack@qq.com>",
+  "homepage": "https://github.com/zaaack/ztools-bing-translator",
+  "categories": ["text", "productivity"],
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "translate",
+      "explain": "打开必应翻译并翻译这段文本",
+      "icon": "logo.png",
+      "cmds": [
+        "fy",
+        "必应翻译",
+        {
+          "type": "over",
+          "label": "翻译",
+          "exclude": "/^fy(\\s|$)/i",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      ]
+    }
+  ]
+}
