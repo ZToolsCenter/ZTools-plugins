@@ -7,6 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { pipeline, Transform, Writable } = require('node:stream');
+// Renderer globals can return numeric IDs; this module uses Timeout.refresh().
+const { clearTimeout, setTimeout } = require('node:timers');
 const { createGunzip } = require('node:zlib');
 const { parseGitHubSource, getGitHubTreeCandidates, validateGitRef } = require('./git-source.cjs');
 
@@ -33,6 +35,20 @@ function unsafePath() { return fail('UNSAFE_GITHUB_PATH', '所选仓库路径包
 function limit(message) { return fail('DIRECTORY_LIMIT', message); }
 function cancelled() { return fail('CANCELLED', '已取消 GitHub 目录操作。'); }
 function check(signal) { if (signal.aborted) throw signal.reason; }
+
+// A shared trust lookup must not prevent an individual operation from cancelling.
+function waitForTrust(loader, signal) {
+  check(signal);
+  return new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    signal.addEventListener('abort', stop, { once: true });
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', stop);
+      callback(value);
+    };
+    Promise.resolve().then(loader).then(value => finish(resolve, value), error => finish(reject, error));
+  });
+}
 function isSha(value) { return typeof value === 'string' && /^[0-9a-f]{40}$/.test(value); }
 function isTree(entry) { return entry?.type === 'tree' && entry.mode === '040000'; }
 function isFile(entry) { return entry?.type === 'blob' && ['100644', '100755'].includes(entry.mode); }
@@ -246,8 +262,8 @@ function blob(data, entry) {
   return content;
 }
 
-function createDirectoryClient({ get = https.get, requestMs = 15000, totalMs = 120000, tempRoot = os.tmpdir() } = {}) {
-  if (typeof get !== 'function' || ![requestMs, totalMs].every(value => Number.isSafeInteger(value) && value > 0 && value < 2 ** 31)) {
+function createDirectoryClient({ get = https.get, trustLoader = loadTrust, requestMs = 15000, totalMs = 120000, tempRoot = os.tmpdir() } = {}) {
+  if (typeof get !== 'function' || typeof trustLoader !== 'function' || ![requestMs, totalMs].every(value => Number.isSafeInteger(value) && value > 0 && value < 2 ** 31)) {
     throw new TypeError('GitHub 目录请求配置无效。');
   }
   const snapshots = new WeakMap();
@@ -264,10 +280,13 @@ function createDirectoryClient({ get = https.get, requestMs = 15000, totalMs = 1
     let trust;
     const read = async (endpoint, maxBytes = MiB, missingOkay = false) => {
       check(signal);
-      phase = requestPhase(endpoint);
       try {
-        trust ||= loadTrust();
-        return await requestJSON(get, endpoint, phase, signal, requestMs, maxBytes, missingOkay, await trust);
+        if (trust === undefined) {
+          phase = '加载 HTTPS 证书';
+          trust = await waitForTrust(trustLoader, signal);
+        }
+        phase = requestPhase(endpoint);
+        return await requestJSON(get, endpoint, phase, signal, requestMs, maxBytes, missingOkay, trust);
       } finally { phase = undefined; }
     };
     try {

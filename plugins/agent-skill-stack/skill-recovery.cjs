@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { identifyTarget } = require('./skill-update.cjs');
+const { forgetRestoredBackup } = require('./backup-retention.cjs');
 
 const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const MAX_METADATA = 1024 * 1024;
@@ -131,7 +132,7 @@ function sourceChange(current, backup) {
 // Registry adapters must be synchronous. writeRegistry must atomically publish a
 // new registry and must not update the in-memory registry if persistence fails.
 function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegistry, invalidate = () => {},
-  describe, getTrashItem, confirmUndo, confirmPermanent }) {
+  describe, getTrashItem, confirmUndo, confirmUninstallRedirect, confirmPermanent }) {
   let queue = Promise.resolve();
   function enqueue(work) {
     const operation = queue.then(work);
@@ -161,8 +162,8 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     return { registry, index: matches[0]?.index ?? -1 };
   }
 
-  async function inspect(skill, allowRedirect) {
-    const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect });
+  async function inspect(skill, { allowLeafLink = true } = {}) {
+    const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect: true, allowLeafLink });
     if (/^\.skill-(?:install|backup|undo)-/i.test(path.basename(skill.localPath)) ||
         /^\.skill-(?:install|backup|undo)-/i.test(path.basename(target.real))) throw changed();
     const parentPath = path.dirname(target.real);
@@ -171,10 +172,10 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     return { ...target, parent, parentPath };
   }
 
-  async function recheck(skill, expected, allowRedirect) {
+  async function recheck(skill, expected, options) {
     const current = await resolve(skill.id);
     if (current.localPath !== skill.localPath) throw changed();
-    const target = await inspect(current, allowRedirect);
+    const target = await inspect(current, options);
     if (!equalPath(target.real, expected.real) || target.redirected !== expected.redirected || !sameId(target, expected) || !sameId(target.parent, expected.parent)) throw changed();
     return target;
   }
@@ -196,7 +197,7 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
 
   async function undo(id) {
     const skill = await resolve(id);
-    const initial = await inspect(skill, true);
+    const initial = await inspect(skill);
     const backup = latestBackup(initial.real);
     if (!backup) throw error('NO_SKILL_BACKUP', '没有找到此技能的上一版本备份。');
     await identifyBackup(backup);
@@ -211,7 +212,7 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     await assertRegularTree(backup.filename);
     const description = await describe?.(backup.filename);
     await identifyBackup(backup);
-    const target = await recheck(skill, initial, true);
+    const target = await recheck(skill, initial);
     const currentBackup = latestBackup(target.real);
     if (!currentBackup || currentBackup.filename !== backup.filename || !sameId(currentBackup.info, backup.info) || currentBackup.info.ctimeMs !== backup.info.ctimeMs) throw changed();
     verifyImmediately(target);
@@ -251,25 +252,34 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
       }
       throw error('SKILL_UNDO_FAILED', `撤销更新失败，已恢复原目录：${cause.message}`, cause);
     } finally { invalidate(); }
+    await forgetRestoredBackup(backup.filename, target.real, backup.info);
     return { status: 'restored', targetPath: target.real, preservedPath };
   }
 
   async function uninstall(id, options) {
     const skill = await resolve(id);
-    const initial = await inspect(skill, false);
+    const policy = { allowLeafLink: false };
+    const initial = await inspect(skill, policy);
     const permanent = options?.permanent === true;
     let trash;
     if (permanent) {
+      if (initial.redirected) throw error('REDIRECTED_TRASH_REQUIRED', '通过目录联接访问的 Skill 只允许移入回收站，不能永久删除。');
       if (typeof confirmPermanent !== 'function') throw error('PERMANENT_UNINSTALL_UNAVAILABLE', '未启用永久卸载，未删除任何文件。');
       if (await confirmPermanent(details(skill, initial)) !== true) return { status: 'cancelled' };
     } else {
       try { trash = getTrashItem?.(); } catch { /* Some Electron renderers cannot access shell. */ }
-      if (typeof trash !== 'function') throw error('TRASH_UNAVAILABLE', '当前环境不支持移入回收站，未删除任何文件。');
+      if (typeof trash !== 'function') {
+        if (initial.redirected) throw error('REDIRECTED_TRASH_REQUIRED', '通过目录联接访问的 Skill 只允许移入回收站；当前环境不支持，未删除任何文件。');
+        throw error('TRASH_UNAVAILABLE', '当前环境不支持移入回收站，未删除任何文件。');
+      }
+      if (initial.redirected && await confirmUninstallRedirect?.(details(skill, initial)) !== true) return { status: 'cancelled' };
     }
     await assertRegularTree(initial.real);
-    const target = await recheck(skill, initial, false);
-    verifyImmediately(target);
+    const target = await recheck(skill, initial, policy);
     registryFor(skill);
+    verifyImmediately(target);
+    const alias = stat(skill.localPath);
+    if (!alias?.isDirectory() || !sameId(alias, target) || !equalPath(fs.realpathSync(skill.localPath), target.real)) throw changed();
     try {
       if (permanent) fs.rmSync(target.real, { recursive: true });
       else await trash(target.real);
@@ -293,7 +303,7 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     async getUndoInfo(id) {
       try {
         const skill = await resolve(id);
-        const target = await inspect(skill, true);
+        const target = await inspect(skill);
         if (target.redirected && !confirmUndo) return null;
         const backup = latestBackup(target.real);
         if (!backup) return null;

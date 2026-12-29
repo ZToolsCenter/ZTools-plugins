@@ -35,6 +35,9 @@ test('preload wires legacy reassociation and manual update to the verified branc
   const gitSource = { gitUrl: `${repo}.git`, ref: 'trunk', kind: 'branch' };
   const skills = [{ name: 'chosen', path: 'skills/chosen', description: '' }];
   t.mock.method(require('../download.cjs'), 'createDownloader', () => ({ clone() { assert.fail('Unexpected full clone'); } }));
+  t.mock.method(require('../release.cjs'), 'createReleaseClient', () => ({
+    async list() { throw new Error('GitHub returned HTTP 404.'); }
+  }));
   t.mock.method(require('../github-directory.cjs'), 'createDirectoryClient', () => ({
     async list(url, { locked, skillPath, onProgress }) {
       assert.equal(url, locked ? `${repo}.git` : repo);
@@ -88,7 +91,13 @@ test('preload wires legacy reassociation and manual update to the verified branc
   await assert.rejects(fs.stat(path.join(local, 'metadata.json')), { code: 'ENOENT' });
   await api.commitAssociation(association.token, 'skills/chosen');
   const originalRegistry = await fs.readFile(registry, 'utf8');
-  assert.deepEqual(await api.updateSkill('skill-id', event => inlineProgress.push(event), { inline: true }), { status: 'current' });
+  const release = await api.updateSkill('skill-id');
+  assert.equal(release.status, 'release-choice');
+  assert.equal(release.catalog, null);
+  assert.equal(release.allowGit, true);
+  assert.match(release.reason, /404/);
+  const updateWithGit = onProgress => api.updateSkill('skill-id', onProgress, { inline: !!onProgress, useGit: true });
+  assert.deepEqual(await updateWithGit(event => inlineProgress.push(event)), { status: 'current' });
   assert.equal(downloads, 0);
   assert.ok(!inlineProgress.some(event => event.stage === 'download' || event.stage === 'install'));
   assert.deepEqual(globalProgress, []);
@@ -104,7 +113,7 @@ test('preload wires legacy reassociation and manual update to the verified branc
   assert.deepEqual(await fs.readdir(path.dirname(local)), ['my-local-name']);
   const conflicts = [];
   window.skillStackFeedback = { confirmLocalChanges: async details => { conflicts.push(details); return true; } };
-  const firstUpdate = await api.updateSkill('skill-id');
+  const firstUpdate = await updateWithGit();
   assert.equal(firstUpdate.status, 'updated');
   assert.deepEqual(conflicts, [{ name: 'A display name', originalPath: local, actualPath: local, redirected: false, hasBaseline: false }]);
   assert.equal(await fs.readFile(path.join(firstUpdate.backupPath, 'SKILL.md'), 'utf8'), '# Original');
@@ -116,9 +125,10 @@ test('preload wires legacy reassociation and manual update to the verified branc
   assert.equal(entry.gitSource.ref, 'trunk');
   assert.match(entry.contentHash, /^[a-f0-9]{64}$/);
   assert.match(entry.gitSource.directoryKey, /^[a-f0-9]{64}$/);
-  assert.equal((await fs.readdir(path.dirname(local))).filter(name => name.startsWith('.skill-backup-')).length, 1);
+  assert.equal((await fs.readdir(path.dirname(local), { withFileTypes: true })).filter(entry => entry.isDirectory() && entry.name.startsWith('.skill-backup-')).length, 1);
+  assert.equal(JSON.parse(await fs.readFile(firstUpdate.backupPath + '.skillstack.json', 'utf8')).kind, 'unknown');
   await writeSkill(local, '# Local edit');
-  assert.deepEqual(await api.updateSkill('skill-id'), { status: 'current' });
+  assert.deepEqual(await updateWithGit(), { status: 'current' });
   assert.equal(downloads, 2);
   assert.equal(await fs.readFile(path.join(local, 'SKILL.md'), 'utf8'), '# Local edit');
   await writeSkill(local, text);
@@ -131,10 +141,10 @@ test('preload wires legacy reassociation and manual update to the verified branc
   const prompts = [];
   let approved = false;
   window.skillStackFeedback = { confirmRedirect: async details => { prompts.push(details); return approved; } };
-  assert.deepEqual(await api.updateSkill('skill-id'), { status: 'current' });
+  assert.deepEqual(await updateWithGit(), { status: 'current' });
   assert.equal(prompts.length, 0);
   text = '# Another upstream change';
-  assert.equal((await api.updateSkill('skill-id')).status, 'skipped');
+  assert.equal((await updateWithGit()).status, 'skipped');
   const declined = await api.batchUpdateSkills(['skill-id']);
   assert.deepEqual(declined.success, []);
   assert.deepEqual(declined.failed, []);
@@ -145,7 +155,7 @@ test('preload wires legacy reassociation and manual update to the verified branc
 
   approved = true;
   inlineProgress.length = globalProgress.length = 0;
-  const updated = await api.updateSkill('skill-id', event => inlineProgress.push(event), { inline: true });
+  const updated = await updateWithGit(event => inlineProgress.push(event));
   assert.equal(updated.status, 'updated');
   assert.ok(updated.backupPath);
   assert.deepEqual(globalProgress, []);
@@ -156,8 +166,9 @@ test('preload wires legacy reassociation and manual update to the verified branc
   assert.equal((await fs.lstat(local)).isSymbolicLink(), true);
   assert.equal(await fs.readFile(path.join(local, 'SKILL.md'), 'utf8'), text);
   assert.equal(JSON.parse(await fs.readFile(registry, 'utf8'))[0].localPath, local);
-  const redirectedBackup = (await fs.readdir(home)).find(name => name.startsWith('.skill-backup-real-skill-'));
-  assert.equal(await fs.readFile(path.join(home, redirectedBackup, 'SKILL.md'), 'utf8'), '# Changed upstream');
+  assert.equal(path.dirname(updated.backupPath), home);
+  assert.equal(await fs.readFile(path.join(updated.backupPath, 'SKILL.md'), 'utf8'), '# Changed upstream');
+  assert.equal(JSON.parse(await fs.readFile(updated.backupPath + '.skillstack.json', 'utf8')).kind, 'ordinary');
 
   const beforeReassociation = await fs.readFile(registry, 'utf8');
   const retry = await api.previewAssociation(local, repo);

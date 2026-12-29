@@ -16,7 +16,7 @@ function inside(root, value) {
 function blocked(message, code) { return Object.assign(new Error(message), { code }); }
 function isContentFingerprint(value) { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
 
-async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false } = {}) {
+async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false, allowLeafLink = true } = {}) {
   const readOnly = () => blocked('该 Skill 位于只读扫描目录，不会更新。', 'READ_ONLY');
   if (skill.scanOnly) throw readOnly();
   const target = skill.localPath;
@@ -26,9 +26,11 @@ async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false } = 
   const roots = readOnlyRoots();
   if (roots.some(root => inside(root, target) || inside(target, root))) throw readOnly();
   const link = await fs.lstat(target);
-  if (!link.isSymbolicLink() && !link.isDirectory()) throw new Error('原安装位置不是有效的目录，未更新。');
+  const leafLink = link.isSymbolicLink();
+  if (leafLink && !allowLeafLink) throw blocked('Skill 本身是符号链接或目录联接，不能通过卸载删除它指向的目录。', 'SKILL_IS_LINK');
+  if (!leafLink && !link.isDirectory()) throw new Error('原安装位置不是有效的目录，未更新。');
   const real = await fs.realpath(target);
-  const redirected = link.isSymbolicLink() || key(real) !== key(target);
+  const redirected = leafLink || key(real) !== key(target);
   if (key(real) === key(path.parse(real).root)) throw new Error('实际目录不能是磁盘根目录，未更新。');
   for (const root of roots) {
     const resolved = await fs.realpath(root).catch(error => {
@@ -41,8 +43,8 @@ async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false } = 
   const stat = await fs.lstat(real);
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('实际安装位置不是普通目录，未更新。');
   await requireSkillFile(real);
-  const current = await fs.stat(target);
-  if (key(await fs.realpath(target)) !== key(real) || current.dev !== stat.dev || current.ino !== stat.ino) {
+  const current = allowLeafLink ? await fs.stat(target) : await fs.lstat(target);
+  if (!current.isDirectory() || key(await fs.realpath(target)) !== key(real) || current.dev !== stat.dev || current.ino !== stat.ino) {
     throw new Error('原安装目录已发生变化，未更新。');
   }
   return { real, redirected, dev: stat.dev, ino: stat.ino };
@@ -77,26 +79,38 @@ async function locateSource(cloneDir, relative) {
   return current;
 }
 
-async function fingerprint(root) {
+async function fingerprint(root, { backup = false } = {}) {
   const hash = createHash('sha256');
-  async function walk(directory, prefix = '') {
+  const full = backup ? createHash('sha256') : null;
+  function add(entry, metadata) {
+    const value = JSON.stringify(entry);
+    full?.update(value);
+    if (!metadata) hash.update(value);
+  }
+  async function walk(directory, prefix = '', inMetadata = false) {
     for (const name of (await fs.readdir(directory)).sort()) {
-      if (name.toLowerCase() === '.git' || (!prefix && name.toLowerCase() === 'metadata.json')) continue;
+      if (name.toLowerCase() === '.git') {
+        if (backup) throw new Error('备份包含 Git 数据，不会自动清理。');
+        continue;
+      }
+      const metadata = inMetadata || (!prefix && name.toLowerCase() === 'metadata.json');
+      if (metadata && !backup) continue;
       const full = path.join(directory, name);
       const relative = prefix + name;
       const info = await fs.lstat(full);
       if (info.isDirectory() && !info.isSymbolicLink()) {
-        hash.update(JSON.stringify(['dir', relative]));
-        await walk(full, relative + '/');
+        add(['dir', relative], metadata);
+        await walk(full, relative + '/', metadata);
       } else if (info.isFile() && !info.isSymbolicLink()) {
         const contents = createHash('sha256');
         for await (const chunk of createReadStream(full)) contents.update(chunk);
-        hash.update(JSON.stringify(['file', relative, contents.digest('hex')]));
+        add(['file', relative, contents.digest('hex')], metadata);
       } else throw new Error('技能目录包含符号链接、目录联接或其他不支持的文件，未更新。');
     }
   }
   await walk(root);
-  return hash.digest('hex');
+  const content = hash.digest('hex');
+  return backup ? { content, snapshot: full.digest('hex') } : content;
 }
 
 async function matchesDirectoryManifest(root, manifest) {
@@ -123,14 +137,14 @@ async function matchesDirectoryManifest(root, manifest) {
   return await walk(root) && expected.size === 0;
 }
 
-function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, cleanup, confirmRedirect, confirmLocalChanges }) {
+function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, cleanup, confirmRedirect, confirmLocalChanges, confirmRelease, recordRelease }) {
   let queue = Promise.resolve();
   function enqueue(run) {
     const result = queue.then(run);
     queue = result.catch(() => {});
     return result;
   }
-  async function runOne(skill, onProgress, previews, { inline = false, batch = false } = {}) {
+  async function runOne(skill, onProgress, previews, { inline = false, batch = false, useGit = false, selectedRelease } = {}) {
     if (!skill) throw new Error('找不到该技能记录。');
     const report = (text, stage = 'check') => onProgress?.({ type: 'info', stage, text: text + '\n' });
     const current = async () => {
@@ -153,17 +167,25 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
     let data;
     try {
       report(`${skill.name}：正在检查上游是否有更新…`);
-      data = await getSource(skill, previews, onProgress, original.real, inline);
+      data = selectedRelease?.data ?? await getSource(skill, previews, onProgress, original.real, inline, { useGit, batch });
     }
     catch (error) {
       if (error.code === 'SOURCE_DOWNLOAD_DECLINED') return { status: 'skipped', reason: error.message };
       throw error;
     }
+    if (data.choice) return data.choice;
     if (data.current) return current();
+    if (selectedRelease) {
+      const expected = selectedRelease.target;
+      if (key(expected.real) !== key(original.real) || expected.dev !== original.dev || expected.ino !== original.ino || expected.redirected !== original.redirected) {
+        throw new Error('原安装目录已发生变化，请重新选择发行包。');
+      }
+    }
+    const sourcePath = selectedRelease?.sourcePath ?? skill.sourcePath;
     let source;
-    try { source = await locateSource(data.cloneDir, skill.sourcePath); }
+    try { source = await locateSource(data.cloneDir, sourcePath); }
     catch (error) {
-      if (!skill.release && error.code === 'SKILL_SOURCE_PATH_UNAVAILABLE') error.code = 'UPDATE_SOURCE_REQUIRED';
+      if (!selectedRelease && !skill.release && error.code === 'SKILL_SOURCE_PATH_UNAVAILABLE') error.code = 'UPDATE_SOURCE_REQUIRED';
       throw error;
     }
     await verify();
@@ -171,11 +193,34 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
     const remote = await fingerprint(source);
     // Compare with the installed upstream baseline first, so local edits alone never trigger a rewrite.
     const baseline = isContentFingerprint(skill.contentHash) ? skill.contentHash : null;
-    if (remote === baseline) return current();
+    if (!selectedRelease && remote === baseline) return current();
     const local = await fingerprint(original.real);
-    if (remote === local) return current();
+    if (!selectedRelease && remote === local) return current();
+    if (remote === baseline && remote !== local) return current();
     const needsApproval = !baseline || local !== baseline;
-    if (needsApproval) {
+    const verifyContents = async () => {
+      await verify();
+      if (await fingerprint(original.real) !== local) {
+        throw blocked('检查后本地文件又发生了变化，已保留本地文件。请重新检查更新。', 'LOCAL_CHANGED_DURING_UPDATE');
+      }
+      await verify();
+    };
+    if (selectedRelease) {
+      if (remote === local && skill.release?.repo === data.release.repo && skill.release?.tag === data.release.tag &&
+          skill.release?.assetId === data.release.assetId && skill.release?.digest === data.release.digest &&
+          skill.sourcePath === sourcePath && baseline === remote) return current();
+      await verify();
+      const approved = await confirmRelease?.({ skill, target: original, data, sourcePath, needsApproval, hasBaseline: !!baseline, identical: remote === local });
+      if (approved !== true) return skip('未确认使用所选 Release，已保留本地文件和来源。');
+      if (remote === local) {
+        try { await recordRelease({ skill, data, sourcePath, target: original, contentHash: remote, verifyContents }); }
+        catch (error) {
+          if (error.code === 'LOCAL_CHANGED_DURING_UPDATE') return skip(error.message);
+          throw error;
+        }
+        return { status: 'current', sourceSaved: true };
+      }
+    } else if (needsApproval) {
       const reason = baseline ? '本地文件也有修改' : '没有已安装版本的校验记录，无法判断本地是否改过';
       if (batch) return skip(`${reason}。请单独检查更新，确认后再替换。`);
       await verify();
@@ -188,19 +233,10 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
       const approved = await confirmRedirect?.({ name: skill.name, originalPath: skill.localPath, actualPath: original.real });
       if (approved !== true) return skip('未确认更新实际目录，已取消该 Skill 的更新。');
     }
-    // Approval is for the inspected files only. Check again at the actual swap,
-    // since the local directory can be edited while the incoming copy is staged.
-    const verifyContents = async () => {
-      await verify();
-      if (await fingerprint(original.real) !== local) {
-        throw blocked('检查后本地文件又发生了变化，已保留本地文件。请重新检查更新。', 'LOCAL_CHANGED_DURING_UPDATE');
-      }
-      await verify();
-    };
     await verify();
     report(`${skill.name}：正在准备新版本，校验本地文件后再备份并替换…`, 'install');
     try {
-      const installed = await replace({ skill, data, source, targetPath: original.real, contentHash: remote, verify, verifyContents, onProgress, inline });
+      const installed = await replace({ skill, data, source, sourcePath, targetPath: original.real, contentHash: remote, backupBaseline: baseline, verify, verifyContents, onProgress, inline });
       return { status: 'updated', ...(installed?.backupPath ? { backupPath: installed.backupPath } : {}) };
     } catch (error) {
       if (error.code === 'LOCAL_CHANGED_DURING_UPDATE' && !error.rollbackError) return skip(error.cause?.message || error.message);
@@ -218,8 +254,8 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
     }
   }
   return {
-    update(id, onProgress, { inline = false } = {}) {
-      return enqueue(() => withPreviews(async previews => runOne((await getSkills()).find(skill => skill.id === id), onProgress, previews, { inline })));
+    update(id, onProgress, { inline = false, useGit = false, selectedRelease } = {}) {
+      return enqueue(() => withPreviews(async previews => runOne((await getSkills()).find(skill => skill.id === id), onProgress, previews, { inline, useGit, selectedRelease })));
     },
     batch(ids, onProgress) {
       return enqueue(() => withPreviews(async previews => {

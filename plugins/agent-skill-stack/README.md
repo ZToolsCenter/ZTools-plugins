@@ -4,9 +4,11 @@
 
 在 **ZTools** 里集中管理 Codex、Claude Code 等 AI 工具的 Skill。不用逐个找技能目录：先预览来源，再选择要安装的 Skill 和目标工具。
 
-**开发版本：2.5.1 · 当前下载安装包：2.5.0 · 平台：Windows · 作者：ZJHAO(Joel)**
+**当前版本：2.5.1 · 平台：Windows · 作者：ZJHAO(Joel)**
 
-[下载安装包](https://github.com/ZJHAO233/skillstack/releases/tag/v2.5.0) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/ZJHAO233/skillstack/issues)
+[下载 v2.5.1](https://github.com/ZJHAO233/skillstack/releases/tag/v2.5.1) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/ZJHAO233/skillstack/issues)
+
+**2.5.1 更新重点**：GitHub 可按目录选装 Skill；更新优先预览作者上传的 Release ZIP，默认保护本地修改；覆盖安装可恢复上一版，并按目录保留最近 2 份可验证的普通备份。
 
 ## 能做什么
 
@@ -14,7 +16,7 @@
 | --- | --- |
 | 找到本机已有的 Skill | 按 AI 工具查看技能；可添加自定义只读扫描目录、打开技能目录、查看说明或设置本地昵称。 |
 | 安装新的 Skill | 支持 GitHub 仓库、本地文件夹和 ZIP。可先浏览 GitHub Skill 目录，查看所选文件数量和预计大小，再确认实际安装位置及同名备份。整仓下载会另行确认。 |
-| 更新已有的 Skill | 手动检查单项或批量更新；只读目录跳过，能用文件清单或附件校验值确认未变化时不下载、不重装。单项进度在弹窗内显示，批量操作会列出未完成的项目及原因。通过「来源与版本」可取消 GitHub 关联（保留文件）或从备份恢复上一版。 |
+| 更新已有的 Skill | 单项检查优先列出作者在 GitHub Release 上传的 ZIP，由你选包并预览，再确认是否替换原目录。批量更新跳过需要选包的 Release 来源，并注明原因。通过「来源与版本」可取消关联或恢复上一版。 |
 | 整理多个工具的技能 | 将已有 Skill 分发到其他工具，也可卸载可写目录中的技能，包括扫描发现但未登记的 Skill。同名安装或更新会保留旧目录的备份。 |
 | 迁移安装配置 | 用 JSON 导入、导出技能名称、来源和目标信息。导出的是配置，**不包含 Skill 文件本身**。 |
 
@@ -28,7 +30,7 @@
 
 本插件面向 [ZToolsCenter 客户端](https://github.com/ZToolsCenter/ZTools)，当前仅声明支持 Windows。
 
-**普通用户**：到 [GitHub Releases](https://github.com/ZJHAO233/skillstack/releases) 下载 `skillstack-2.5.0-win32.zpx`，双击安装，或用 ZTools 的本地插件安装入口打开。GitHub Release 是独立下载渠道，不代表已在 ZTools 插件市场上架。
+**普通用户**：下载 [skillstack-2.5.1-win32.zpx](https://github.com/ZJHAO233/skillstack/releases/download/v2.5.1/skillstack-2.5.1-win32.zpx)，双击安装，或用 ZTools 的本地插件安装入口打开。GitHub Release 是独立下载渠道；[ZTools 插件市场审核进度](https://github.com/ZToolsCenter/ZTools-plugins/pull/902)以官方 PR 为准。
 
 **开发模式**：
 
@@ -41,11 +43,14 @@
 
 **大仓库**：没有合适的 Release ZIP 时，选「浏览 Skill 目录」，勾选需要的项目再安装。此方式不需要 Git，仅支持可通过 GitHub 公共 API 读取的子目录；不会自动下载整个仓库。仓库根目录的 Skill 可以改选作者附件，或确认下载完整源码。如果 Skill 依赖其目录之外的文件，优先使用作者提供的安装包，或按仓库说明安装依赖。
 
+**更新已安装的 Skill**：点「检查更新」或「来源与版本」，先查看近期正式 Release 的版本、附件名和大小。只下载所选 ZIP；如果包含多个 Skill，还要选择包内对应目录。确认弹窗会显示入口和实际安装目录。内容相同时可只保存来源，不替换文件、不生成备份；确认替换时保留旧版。没有可用 ZIP 或列表读取失败时，才提供手动 Git 目录选项，ZIP 下载失败不会自动改用 Git。
+
 ## 数据与权限
 
 - 扫描会读取配置的技能目录；安装、更新、分发和卸载会修改对应的本地目录。卸载优先使用系统回收站；批量卸载不会永久删除。若宿主不支持回收站，单项卸载必须再次明确确认才会永久删除。恢复上一版会另存操作前的 Skill 文件。
 - GitHub 导入与更新会访问 GitHub 及其相关下载域名。预览不代表内容已经过安全审核，请仅从可信来源安装 Skill。
 - 上游未变时保留本地文件；上游和本地都改过，或无法判断本地是否改过时，单项检查更新默认「保留本地」，也可选择「备份并替换」。批量更新跳过这些 Skill 并注明原因，不会尝试合并。
+- 安装、分发或更新覆盖旧目录时，先备份，等新文件和注册记录都保存成功后，再按实际安装目录保留最近 2 份可验证的普通备份。更早的普通备份仅移入系统回收站；回收站不可用时保留。含本地修改、无法验证、未标记的旧备份及恢复前另存的副本不自动清理，卸载也不会顺带清理备份。
 - 之前的自定义版本和本版仍共用 `~/.ai-skills-manager`，不要同时使用两个版本修改这份记录。新版迁移不会覆盖已有注册表或删除旧注册表；界面昵称等数据不保证迁移。
 
 ## 开发与验证
@@ -55,10 +60,10 @@
 在项目根目录运行：
 
 ```powershell
-node --test tests/*.test.cjs
+node --test --test-isolation=none tests/*.test.cjs
 ```
 
-自动检查覆盖插件入口、旧记录迁移与手动更新规则，不替代 ZTools 客户端实测。
+自动测试覆盖插件入口、旧记录迁移、GitHub 目录与 Release 选包、更新冲突保护、备份轮换、恢复和卸载，不替代 ZTools 客户端实测。
 
 ## 许可与反馈
 

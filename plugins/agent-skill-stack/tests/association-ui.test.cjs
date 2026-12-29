@@ -30,7 +30,7 @@ function setup(preloadAPI = {}) {
     contains(node) { return !!node && (this === node || this.children.some(child => child.contains(node))); }
     descendants() { return this.children.flatMap(child => [child, ...child.descendants()]); }
     querySelectorAll(selector) { return this.descendants().filter(node => selector.split(',').includes(node.tagName)); }
-    click() { if (!this.disabled) return this.onclick?.(); }
+    click() { if (!this.disabled && !this.hidden) return this.onclick?.(); }
   }
   document.body = new Element('body');
   document.createElement = tag => new Element(tag);
@@ -45,7 +45,7 @@ function setup(preloadAPI = {}) {
   const get = className => find(node => node.className?.split(' ').includes(className));
   const button = text => find(node => node.tagName === 'button' && node.textContent === text);
   const byTag = tag => find(node => node.tagName === tag);
-  return { document, window, opener, get, button, byTag, refreshed: () => refreshed };
+  return { document, window, opener, get, button, byTag, find, refreshed: () => refreshed };
 }
 
 function wait() {
@@ -125,10 +125,11 @@ test('source-required remains actionable when no handoff callback is provided', 
   assert.equal(byTag('h2').textContent, '指定更新来源');
 });
 
-test('repository validation and save-and-check present their own stages and non-update result', async () => {
+test('manual Git fallback validation and save-and-check present their own stages and non-update result', async () => {
   const validation = wait(), saving = wait(), check = wait(), startedCheck = wait();
   let validateProgress, checkProgress;
   const { window, byTag, get, button, refreshed } = setup({
+    listSkillReleaseOptions: async () => ({ repo: 'example/one', releases: [] }),
     previewAssociation(skillPath, repo, report) {
       assert.equal(skillPath, 'E:\\one');
       assert.equal(repo, 'https://github.com/example/one');
@@ -143,13 +144,17 @@ test('repository validation and save-and-check present their own stages and non-
     updateSkill(id, report, options) {
       assert.equal(id, 'one');
       assert.equal(options.inline, true);
+      assert.equal(options.useGit, true);
       checkProgress = report;
       startedCheck.resolve();
       return check.promise;
     }
   });
   window.openSkillUpdateSource({ skillPath: 'E:\\one', suggestedRepo: 'https://github.com/example/one' });
-  const verify = button('验证仓库');
+  const verify = button('浏览仓库目录');
+  assert.equal(verify.hidden, true);
+  await button('加载 Release ZIP').click();
+  assert.equal(verify.hidden, false);
   const verifying = verify.click();
   assert.equal(get('association-stage').textContent, '验证 GitHub 仓库');
   validateProgress({ stage: 'list', text: '读取 GitHub 目录' });
@@ -178,14 +183,14 @@ test('repository validation and save-and-check present their own stages and non-
   assert.equal(refreshed(), 1);
 });
 
-test('validation errors stay in the form, and input can be retried', async () => {
+test('release list errors stay in the form, and retry or manual Git fallback remains available', async () => {
   let requests = 0;
-  const { window, get, button, byTag } = setup({ previewAssociation: async () => {
+  const { window, get, button, byTag } = setup({ listSkillReleaseOptions: async () => {
     requests++;
     throw new Error('GitHub 请求受限，请稍后重试。');
   } });
   window.openSkillUpdateSource({ skillPath: 'E:\\one' });
-  const input = byTag('input'), verify = button('验证仓库');
+  const input = byTag('input'), verify = button('加载 Release ZIP');
   input.value = 'http://github.com/example/one';
   await verify.click();
   assert.equal(requests, 0);
@@ -197,7 +202,137 @@ test('validation errors stay in the form, and input can be retried', async () =>
   assert.equal(verify.disabled, false);
   assert.equal(input.disabled, false);
   assert.equal(get('association-status').dataset.tone, 'error');
-  assert.match(get('association-status').textContent, /验证失败：GitHub 请求受限/);
+  assert.match(get('association-status').textContent, /加载 Release 失败：GitHub 请求受限/);
+  assert.equal(button('浏览仓库目录').hidden, false);
+});
+
+const catalog = { repo: 'example/one', releases: [
+  { tag: 'v2', assets: [{ id: 2, name: 'one-v2.zip', size: 22 * 1024 * 1024 }] },
+  { tag: 'v1', assets: [{ id: 1, name: 'one-v1.zip', size: 1024 }] }
+] };
+const request = { status: 'release-choice', skillPath: 'E:\\one', suggestedRepo: 'https://github.com/example/one', catalog, allowGit: true, skillId: 'one' };
+const archive = { token: 'release-preview', release: { tag: 'v2', assetName: 'one-v2.zip' }, skills: [{ name: 'one', path: 'one' }, { name: 'Other', path: 'other' }] };
+const pick = (ui, name) => ui.find(node => node.className === 'association-candidate' && node.children[1].children[0].textContent === name).children[0].onchange();
+
+test('single update hand-off lists versioned release assets without Git and requires a separate apply choice', async () => {
+  const calls = [];
+  const ui = setup({
+    listSkillReleaseOptions: () => assert.fail('catalog should be reused'),
+    previewAssociation: () => assert.fail('must not browse Git'),
+    previewSkillRelease: async (local, repo, id, report) => {
+      calls.push(['preview', local, repo, id]);
+      report({ stage: 'extract', current: 1, total: 2 });
+      assert.equal(ui.get('association-stage').textContent, '解压来源文件');
+      return archive;
+    },
+    applySkillRelease: async (token, skill) => { calls.push(['apply', token, skill]); return { status: 'updated', backupPath: 'E:\\previous' }; }
+  });
+  assert.equal(await ui.window.openSkillUpdateProgress('one', () => request, () => assert.fail('legacy fallback is not needed')), request);
+  assert.equal(ui.byTag('h2').textContent, '选择更新用的 Release ZIP');
+  assert.equal(ui.find(node => node.tagName === 'small').textContent, 'v2 · 22.0 MiB');
+  assert.ok(ui.find(node => node.tagName === 'strong' && node.textContent === 'one-v1.zip'));
+  assert.equal(ui.button('浏览仓库目录').hidden, true);
+  assert.equal(ui.button('继续使用已关联的 Git 来源').hidden, true);
+  assert.equal(ui.button('下载并预览 ZIP').disabled, true);
+  pick(ui, 'one-v2.zip');
+  await ui.button('下载并预览 ZIP').click();
+  assert.deepEqual(calls, [['preview', 'E:\\one', 'example/one', 2]]);
+  assert.match(ui.get('association-status').textContent, /尚未替换本地文件/);
+  assert.equal(ui.button('确认更新此 Skill').disabled, true);
+  pick(ui, 'one');
+  await ui.button('确认更新此 Skill').click();
+  assert.deepEqual(calls[1], ['apply', 'release-preview', 'one']);
+  assert.match(ui.get('association-status').textContent, /已更新 Skill.*\n旧版本备份/);
+  await ui.button('关闭').click();
+  assert.equal(ui.refreshed(), 1);
+});
+
+test('returning to release choices and canceling discard staged release previews without applying them', async () => {
+  const cleaned = [];
+  const ui = setup({
+    previewSkillRelease: async () => ({ ...archive, skills: [{ name: 'one', path: '.' }] }),
+    cancelSkillRelease: async token => cleaned.push(token),
+    applySkillRelease: () => assert.fail('must not apply')
+  });
+  ui.window.openSkillUpdateSource(request);
+  pick(ui, 'one-v2.zip');
+  await ui.button('下载并预览 ZIP').click();
+  assert.equal(ui.button('确认更新此 Skill').disabled, false);
+  await ui.button('返回附件列表').click();
+  assert.deepEqual(cleaned, ['release-preview']);
+  assert.equal(ui.button('下载并预览 ZIP').disabled, true);
+  pick(ui, 'one-v1.zip');
+  await ui.button('下载并预览 ZIP').click();
+  await ui.button('取消').click();
+  assert.deepEqual(cleaned, ['release-preview', 'release-preview']);
+  assert.equal(ui.byTag('dialog'), undefined);
+  assert.equal(ui.refreshed(), 0);
+});
+
+test('failed release download does not fall back to Git, and can be retried', async () => {
+  let attempts = 0;
+  const ui = setup({
+    previewSkillRelease: async () => { attempts++; throw new Error('故障'); },
+    previewAssociation: () => assert.fail('must not browse Git'),
+    updateSkill: () => assert.fail('must not update using Git'),
+    applySkillRelease: () => assert.fail('must not apply')
+  });
+  ui.window.openSkillUpdateSource(request);
+  pick(ui, 'one-v2.zip');
+  await ui.button('下载并预览 ZIP').click();
+  assert.match(ui.get('association-status').textContent, /未能下载或预览：故障。本地文件未替换/);
+  assert.equal(ui.button('浏览仓库目录').hidden, true);
+  assert.equal(ui.button('继续使用已关联的 Git 来源').hidden, true);
+  await ui.button('下载并预览 ZIP').click();
+  assert.equal(attempts, 2);
+});
+
+test('when release options cannot be loaded a saved Git source runs only after explicit selection', async () => {
+  let called = false;
+  const ui = setup({ updateSkill: async (id, _report, options) => {
+    assert.equal(id, 'one'); assert.equal(options.useGit, true); called = true;
+    return { status: 'current' };
+  } });
+  ui.window.openSkillUpdateSource({ ...request, catalog: null, reason: 'Release 查询失败。' });
+  assert.equal(called, false);
+  assert.equal(ui.get('association-status').textContent, 'Release 查询失败。');
+  await ui.button('继续使用已关联的 Git 来源').click();
+  assert.equal(called, true);
+  assert.match(ui.get('association-status').textContent, /无需更新/);
+});
+
+test('saving Release source for identical contents refreshes source information without reporting replacement', async () => {
+  const ui = setup({
+    previewSkillRelease: async () => ({ ...archive, skills: [{ name: 'one', path: '.' }] }),
+    applySkillRelease: async (_token, path) => {
+      assert.equal(path, '.');
+      return { status: 'current', sourceSaved: true };
+    }
+  });
+  ui.window.openSkillUpdateSource(request);
+  pick(ui, 'one-v2.zip');
+  await ui.button('下载并预览 ZIP').click();
+  await ui.button('确认更新此 Skill').click();
+  assert.equal(ui.get('association-status').textContent, '内容未变化，只保存了 Release 来源，未替换本地文件。');
+  await ui.button('关闭').click();
+  assert.equal(ui.refreshed(), 1);
+});
+
+test('failed apply discards the preview and requires reselecting the ZIP before retrying', async () => {
+  const cleaned = [];
+  const ui = setup({
+    previewSkillRelease: async () => ({ ...archive, skills: [{ name: 'one', path: '.' }] }),
+    applySkillRelease: async () => { throw new Error('无法更新'); },
+    cancelSkillRelease: async token => cleaned.push(token)
+  });
+  ui.window.openSkillUpdateSource(request);
+  pick(ui, 'one-v2.zip');
+  await ui.button('下载并预览 ZIP').click();
+  await ui.button('确认更新此 Skill').click();
+  assert.deepEqual(cleaned, ['release-preview']);
+  assert.match(ui.get('association-status').textContent, /操作未完成：无法更新/);
+  assert.equal(ui.button('下载并预览 ZIP').disabled, true);
+  assert.equal(ui.button('浏览仓库目录').hidden, true);
 });
 
 test('replacement is only shown if reported, and update errors stay in the modal', async () => {

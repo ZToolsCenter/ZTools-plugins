@@ -14,6 +14,8 @@
 .association-repo-row { display: flex; gap: 8px; }
 .association-repo-row input { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 6px; background: #f8fafc; color: inherit; font: inherit; }
 .association-repo-row input:focus-visible { outline: 2px solid #6366f1; outline-offset: 1px; }
+.association-alternatives { display: flex; flex-wrap: wrap; gap: 8px; }
+.association-alternatives:has(button:not([hidden])) { margin: 10px 0; }
 .association-candidates { min-width: 0; max-height: 30vh; overflow: auto; margin: 16px 0; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; }
 .association-candidates legend { padding: 0 6px; font-weight: 600; }
 .association-candidate { display: flex; gap: 10px; align-items: flex-start; padding: 9px; border-radius: 6px; cursor: pointer; }
@@ -35,7 +37,7 @@
 .association-status[data-tone="success"] { color: #047857; }
 .association-status[data-tone="warning"] { color: #92400e; }
 .association-status[data-tone="error"] { color: #b91c1c; }
-.association-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
+.association-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
 body:has(.skills-container.dark-theme) .skill-association-dialog { background: #1e293b; color: #cbd5e1; border-color: #334155; color-scheme: dark; }
 body:has(.skills-container.dark-theme) .skill-association-dialog h2 { color: #f1f5f9; }
 body:has(.skills-container.dark-theme) :is(.association-hint,.association-candidate small) { color: #a8b5c9; }

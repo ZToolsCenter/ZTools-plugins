@@ -65,4 +65,33 @@ test('preload keeps writable scanned skills manageable and never silently switch
   assert.deepEqual(await api.uninstallSkill(second.id), { status: 'uninstalled', mode: 'permanent' });
   assert.equal(prompts.length, 2);
   assert.deepEqual(await api.getSkillsList(), []);
+
+  const codex = path.join(home, '.codex');
+  const shared = path.join(home, 'shared-skills');
+  await fs.mkdir(codex);
+  await fs.mkdir(path.join(shared, 'linked-child'), { recursive: true });
+  await fs.writeFile(path.join(shared, 'linked-child', 'SKILL.md'), '# linked child');
+  await fs.symlink(shared, path.join(codex, 'skills'), process.platform === 'win32' ? 'junction' : 'dir');
+  const [linked] = await api.refreshRegistry();
+  assert.equal(linked.name, 'linked-child');
+  await assert.rejects(api.uninstallSkill(linked.id), { code: 'REDIRECTED_TRASH_REQUIRED' });
+  assert.equal(prompts.length, 2);
+
+  shell = { async trashItem(item) {
+    assert.equal(item, path.join(shared, 'linked-child'));
+    await fs.rename(item, path.join(trash, path.basename(item)));
+  } };
+  permanentAccepted = false;
+  const declined = await api.batchDeleteSkills([linked.id]);
+  assert.deepEqual(declined.skipped.map(item => item.id), [linked.id]);
+  assert.equal(prompts[2].confirmLabel, '移入回收站');
+  assert.deepEqual(prompts[2].details, [
+    { label: '技能', value: 'linked-child' },
+    { label: '入口路径', value: path.join(codex, 'skills', 'linked-child') },
+    { label: '实际目录', value: path.join(shared, 'linked-child') }
+  ]);
+  permanentAccepted = true;
+  assert.deepEqual(await api.batchDeleteSkills([linked.id]), { success: [linked.id], failed: [], skipped: [] });
+  assert.equal(await fs.realpath(path.join(codex, 'skills')), shared);
+  assert.equal(await fs.readFile(path.join(trash, 'linked-child', 'SKILL.md'), 'utf8'), '# linked child');
 });

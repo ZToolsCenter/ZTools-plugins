@@ -9,9 +9,12 @@ const MAX_METADATA = 1024 * 1024;
 const TTL = 10 * 60 * 1000;
 
 function repository(value) {
-  if (typeof value !== 'string' || !/^https:\/\/github\.com\//i.test(value)) throw new Error('请输入 HTTPS GitHub 仓库、分支或标签链接。');
-  parseGitHubSource(value);
-  return value;
+  if (typeof value !== 'string') throw new Error('请输入 HTTPS GitHub 仓库、分支或标签链接。');
+  const input = value.trim();
+  const normalized = /^[\w.-]+\/[\w.-]+$/.test(input) ? `https://github.com/${input}` : input;
+  if (!/^https:\/\/github\.com\//i.test(normalized)) throw new Error('请输入 HTTPS GitHub 仓库、分支或标签链接。');
+  parseGitHubSource(normalized);
+  return normalized;
 }
 function samePath(a, b) { return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b; }
 async function identity(localPath) {
@@ -113,14 +116,14 @@ function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry
     const result = await writeSource(skill, root, { sourceUrl: '未注册', release: null, sourcePath: null, gitSource: null, contentHash: null, associationPending: false });
     return result === false ? { changed: false, cancelled: true } : { changed: true };
   }
-  async function writeSource(skill, root, source) {
+  async function writeSource(skill, root, source, { confirmed = false, verifyContents } = {}) {
     const validate = async () => {
       const target = await checkWritable(skill);
       await verifyRoot(skill.localPath, root);
       return target;
     };
     const target = await validate();
-    if (target?.redirected && await confirmRedirect?.({ name: skill.name, originalPath: skill.localPath, actualPath: target.real }) !== true) return false;
+    if (!confirmed && target?.redirected && await confirmRedirect?.({ name: skill.name, originalPath: skill.localPath, actualPath: target.real }) !== true) return false;
     await validate();
     const file = path.join(root.realPath, 'metadata.json');
     const backup = await readMetadata(file);
@@ -132,9 +135,11 @@ function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry
     const entry = { ...(index < 0 ? skill : registry[index]), id: (index < 0 ? skill.id : registry[index].id) || randomUUID(), ...source };
     const nextRegistry = registry.map(item => ({ ...item }));
     if (index < 0) nextRegistry.push(entry); else nextRegistry[index] = entry;
-    const updated = { ...metadata, source_url: source.sourceUrl, type: source.gitSource ? 'git' : 'local', release: null, source_path: source.sourcePath, git_source: source.gitSource, content_hash: null };
-    if (source.gitSource) updated.associated_at = new Date().toISOString();
+    const updated = { ...metadata, source_url: source.sourceUrl, type: source.release ? 'release' : source.gitSource ? 'git' : 'local', release: source.release, source_path: source.sourcePath, git_source: source.gitSource, content_hash: source.contentHash };
+    if (Object.hasOwn(source, 'localImport')) updated.local_import = source.localImport;
+    if (source.gitSource || source.release) updated.associated_at = new Date().toISOString();
     else delete updated.associated_at;
+    await verifyContents?.();
     await atomicWrite(file, JSON.stringify(updated, null, 2), validate);
     try { await validate(); await saveRegistry(nextRegistry); }
     catch (error) {
@@ -155,6 +160,8 @@ function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry
   return {
     preview,
     commit: (token, selectedPath) => serialize(() => commit(token, selectedPath)),
+    recordRelease: (skill, target, source, verifyContents) => serialize(() => writeSource(skill,
+      { realPath: target.real, dev: target.dev, ino: target.ino }, { ...source, associationPending: false }, { confirmed: true, verifyContents })),
     unlink: skillPath => serialize(() => unlink(skillPath))
   };
 }

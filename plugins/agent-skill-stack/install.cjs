@@ -64,7 +64,7 @@ function installFolder(sourcePath, baseDir, skillName, { fs: io = fs } = {}) {
       return true;
     } });
     if (checkDestination()) {
-      backupPath = path.join(base, `.skill-backup-${skillName}-${randomUUID()}`);
+      backupPath = path.join(base, `.skill-backup-${destinationName}-${randomUUID()}`);
       io.renameSync(destination, backupPath);
       movedOld = true;
     }
@@ -106,6 +106,7 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress, 
   let destination = originalDestination;
   let stage;
   let backupPath;
+  let backupInfo;
   let movedOld = false;
   async function statIfPresent(target) {
     try { return await io.lstat(target); } catch (error) {
@@ -189,9 +190,14 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress, 
     if (expectedDestination && path.relative(base, await io.realpath(baseDir)) !== '') {
       throw new Error('实际安装目录与确认的目标不一致，未替换。');
     }
-    if (await checkDestination()) {
-      backupPath = path.join(base, `.skill-backup-${skillName}-${randomUUID()}`);
+    const previous = await checkDestination();
+    if (previous) {
+      backupPath = path.join(base, `.skill-backup-${destinationName}-${randomUUID()}`);
       if (beforeReplace) await beforeReplace();
+      backupInfo = await checkDestination();
+      if (!backupInfo || backupInfo.dev !== previous.dev || backupInfo.ino !== previous.ino) {
+        throw new Error('原安装目录已发生变化，未替换。');
+      }
       await io.rename(destination, backupPath);
       movedOld = true;
     } else if (updateOnly) throw new Error('原安装目录已消失，未更新。');
@@ -206,7 +212,7 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress, 
       }
     }
     stage = undefined;
-    return backupPath ? { destination, backupPath } : { destination };
+    return backupPath ? { destination, backupPath, backupInfo } : { destination };
   } catch (cause) {
     let rollbackError;
     if (movedOld) {

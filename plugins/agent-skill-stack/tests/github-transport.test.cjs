@@ -2,8 +2,11 @@
 
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const { readFileSync } = require('node:fs');
+const { createRequire } = require('node:module');
 const { PassThrough } = require('node:stream');
 const test = require('node:test');
+const { runInNewContext } = require('node:vm');
 const { gzipSync } = require('node:zlib');
 const { createDirectoryClient } = require('../github-directory.cjs');
 const { loadTrust } = require('../github-tls.cjs');
@@ -25,7 +28,7 @@ const treeBody = Buffer.from(JSON.stringify({ sha: tree, truncated: false, tree:
 
 test.before(() => loadTrust());
 
-function fixture(onTree, options = {}) {
+function fixture(onTree, options = {}, create = createDirectoryClient) {
   const observed = {};
   const get = (url, config, callback) => {
     assert.ok(url.startsWith(api));
@@ -55,8 +58,62 @@ function fixture(onTree, options = {}) {
     });
     return request;
   };
-  return { observed, client: createDirectoryClient({ get, ...options }) };
+  return { observed, client: create({ get, ...options }) };
 }
+
+test('reads GitHub response bodies in a renderer with numeric global timeout handles', async t => {
+  const filename = require.resolve('../github-directory.cjs');
+  const handles = new Map();
+  const module = { exports: {} };
+  let id = 0;
+  t.after(() => handles.forEach(clearTimeout));
+  runInNewContext(readFileSync(filename, 'utf8'), {
+    module, require: createRequire(filename), Buffer, AbortController, TextDecoder,
+    setTimeout(callback, delay) {
+      const number = ++id;
+      handles.set(number, setTimeout(() => {
+        handles.delete(number);
+        callback();
+      }, delay));
+      return number;
+    },
+    clearTimeout(number) {
+      clearTimeout(handles.get(number));
+      handles.delete(number);
+    }
+  }, { filename });
+  const { client } = fixture(open => {
+    const body = gzipSync(treeBody);
+    const response = open(200, { 'content-encoding': 'gzip' });
+    response.write(body.subarray(0, 8));
+    setImmediate(() => response.end(body.subarray(8)));
+  }, { requestMs: 150, totalMs: 500 }, module.exports.createDirectoryClient);
+  const catalog = await client.list('owner/repo');
+  assert.deepEqual(Array.from(catalog.skills, skill => skill.path), ['tools']);
+});
+
+test('a stalled trust lookup respects the total deadline and never starts a late request', async () => {
+  let finishTrust;
+  let requested = false;
+  const client = createDirectoryClient({ totalMs: 60, trustLoader: () => new Promise(resolve => { finishTrust = resolve; }),
+    get() { requested = true; throw Error('unexpected late request'); }
+  });
+  await assert.rejects(client.list('owner/repo'), { code: 'TOTAL_TIMEOUT', message: /加载 HTTPS 证书/ });
+  finishTrust([]);
+  await new Promise(setImmediate);
+  assert.equal(requested, false);
+});
+
+test('can abort a directory check while reading shared trust', async () => {
+  let cancelledWhilstLoading;
+  const abort = new AbortController();
+  const client = createDirectoryClient({ trustLoader: () => new Promise(resolve => {
+    cancelledWhilstLoading = resolve;
+    abort.abort();
+  }), get: () => assert.fail('unexpected request') });
+  await assert.rejects(client.list('owner/repo', { signal: abort.signal }), { code: 'CANCELLED' });
+  cancelledWhilstLoading([]);
+});
 
 test('accepts a gzip tree that takes longer than the read-idle interval while data arrives', async t => {
   const compressed = gzipSync(treeBody);

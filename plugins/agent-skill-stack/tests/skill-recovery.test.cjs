@@ -174,7 +174,7 @@ test('redirected undo requires explicit confirmation; uninstall does not follow 
   const recovery = createSkillRecovery(settings);
   assert.equal(await recovery.getUndoInfo(skill.id), null);
   assert.deepEqual(await recovery.undo(skill.id), { status: 'cancelled' });
-  await assert.rejects(recovery.uninstall(skill.id), /已重定向/);
+  await assert.rejects(recovery.uninstall(skill.id), { code: 'SKILL_IS_LINK' });
   const approved = createSkillRecovery({ ...settings, confirmUndo: ({ redirected, localPath: alias, targetPath }) => {
     assert.equal(redirected, true);
     assert.equal(alias, skill.localPath);
@@ -201,6 +201,71 @@ test('trash supports registered and unregistered scanned skills; changes registr
     assert.deepEqual(registry(), []);
     assert.equal(invalidations(), 1);
   }
+});
+
+test('uninstall through a parent junction asks for the actual path and trashes only the ordinary Skill', async t => {
+  const { root, localPath, make, skill, backup, settings, read, registry } = await fixture(t, { registered: false });
+  const link = path.join(root, 'skills-alias');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const shared = path.dirname(localPath);
+  await fs.symlink(shared, link, kind);
+  skill.localPath = path.join(link, 'exact-name');
+  const sibling = await make('local/another', 'untouched');
+  const old = await backup('backup');
+  const trash = path.join(root, 'trashed');
+  let approved = false;
+  let prompted = 0;
+  const recovery = createSkillRecovery({ ...settings, confirmUninstallRedirect: details => {
+    prompted++;
+    assert.deepEqual(details, { name: skill.name, localPath: skill.localPath, targetPath: localPath });
+    return approved;
+  }, getTrashItem: () => async target => {
+    assert.equal(target, localPath);
+    await fs.rename(target, trash);
+  } });
+  assert.deepEqual(await recovery.uninstall(skill.id), { status: 'cancelled' });
+  assert.equal(await read(localPath), 'current');
+  approved = true;
+  assert.deepEqual(await recovery.uninstall(skill.id), { status: 'uninstalled', mode: 'trash' });
+  assert.equal(prompted, 2);
+  assert.equal(await read(trash), 'current');
+  assert.equal(await read(sibling), 'untouched');
+  assert.equal(await read(old), 'backup');
+  assert.equal(await fs.realpath(link), shared);
+  assert.deepEqual(registry(), []);
+});
+
+test('redirected uninstall refuses read-only targets and does not fall back to permanent deletion', async t => {
+  const { root, localPath, skill, settings, read } = await fixture(t, { registered: false });
+  const link = path.join(root, 'skills-alias');
+  await fs.symlink(path.dirname(localPath), link, process.platform === 'win32' ? 'junction' : 'dir');
+  skill.localPath = path.join(link, 'exact-name');
+  const noApproval = () => assert.fail('must not offer approval');
+  const unavailable = createSkillRecovery({ ...settings, confirmPermanent: noApproval, confirmUninstallRedirect: noApproval });
+  await assert.rejects(unavailable.uninstall(skill.id), { code: 'REDIRECTED_TRASH_REQUIRED' });
+  await assert.rejects(unavailable.uninstall(skill.id, { permanent: true }), { code: 'REDIRECTED_TRASH_REQUIRED' });
+  const protectedRecovery = createSkillRecovery({ ...settings, confirmUninstallRedirect: noApproval,
+    readOnlyRoots: () => [path.dirname(localPath)], getTrashItem: noApproval });
+  await assert.rejects(protectedRecovery.uninstall(skill.id), { code: 'READ_ONLY' });
+  assert.equal(await read(localPath), 'current');
+});
+
+test('uninstall refuses an alias pointing at a different Skill after confirmation', async t => {
+  const { root, localPath, make, skill, settings, read } = await fixture(t, { registered: false });
+  const link = path.join(root, 'skills-alias');
+  const kind = process.platform === 'win32' ? 'junction' : 'dir';
+  const other = await make('other/exact-name', 'do not touch');
+  await fs.symlink(path.dirname(localPath), link, kind);
+  skill.localPath = path.join(link, 'exact-name');
+  const recovery = createSkillRecovery({ ...settings, getTrashItem: () => () => assert.fail('must not invoke trash'),
+    confirmUninstallRedirect: async () => {
+      await fs.unlink(link);
+      await fs.symlink(path.dirname(other), link, kind);
+      return true;
+    } });
+  await assert.rejects(recovery.uninstall(skill.id), { code: 'RECOVERY_TARGET_CHANGED' });
+  assert.equal(await read(localPath), 'current');
+  assert.equal(await read(other), 'do not touch');
 });
 
 test('missing, rejected, and ineffective shell trash never fall back to permanent delete', async t => {
