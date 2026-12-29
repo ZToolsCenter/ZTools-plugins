@@ -72,7 +72,8 @@ function toTaskDraft(task) {
     concurrency: {
       policy: task.concurrency?.policy ?? 'forbid',
       limit: task.concurrency?.limit ?? 1
-    }
+    },
+    environmentIds: Array.isArray(task.environmentIds) ? task.environmentIds.slice() : []
   }
 }
 
@@ -96,15 +97,6 @@ function normalizeEnvironmentSelector(selector) {
     }
     normalized.scope = selector.scope
   }
-  if (hasOwn(selector, 'taskId')) {
-    if (typeof selector.taskId !== 'string' || !selector.taskId.trim()) {
-      throw new Error('selector.taskId 必须是非空字符串')
-    }
-    if (normalized.scope === 'global') {
-      throw new Error('全局环境变量选择器不能指定 taskId')
-    }
-    normalized.taskId = selector.taskId
-  }
   return normalized
 }
 
@@ -116,17 +108,15 @@ async function findEnvironmentBySelector(scripty, selector) {
   const normalized = normalizeEnvironmentSelector(selector)
   const query = { search: normalized.name }
   if (normalized.scope) query.scope = normalized.scope
-  if (normalized.taskId) query.taskId = normalized.taskId
 
   const summaries = unwrap(await scripty.environments.list(query))
   const matches = summaries.filter(variable =>
     variable.name === normalized.name &&
-    (!normalized.scope || variable.scope === normalized.scope) &&
-    (!normalized.taskId || variable.taskId === normalized.taskId)
+    (!normalized.scope || variable.scope === normalized.scope)
   )
   if (matches.length === 0) throw new Error(`未找到环境变量 "${normalized.name}"`)
   if (matches.length > 1) {
-    throw new Error(`环境变量 "${normalized.name}" 匹配到多个结果，请补充 scope 或 taskId`)
+    throw new Error(`环境变量 "${normalized.name}" 匹配到多个结果，请补充 scope`)
   }
   return matches[0]
 }
@@ -139,7 +129,7 @@ async function buildEnvironmentUpdateInput(scripty, current, changes) {
   if (!changes || typeof changes !== 'object' || Array.isArray(changes)) {
     throw new Error('缺少环境变量 changes 对象')
   }
-  const supportedFields = ['name', 'value', 'note', 'scope', 'taskId', 'enabled', 'sensitive']
+  const supportedFields = ['name', 'value', 'note', 'scope', 'enabled', 'sensitive']
   if (!supportedFields.some(field => hasOwn(changes, field))) {
     throw new Error('changes 至少需要提供一个可编辑字段')
   }
@@ -149,9 +139,6 @@ async function buildEnvironmentUpdateInput(scripty, current, changes) {
   if (hasOwn(changes, 'note') && typeof changes.note !== 'string') throw new Error('changes.note 必须是字符串')
   if (hasOwn(changes, 'scope') && !['global', 'task'].includes(changes.scope)) {
     throw new Error('changes.scope 必须是 global 或 task')
-  }
-  if (hasOwn(changes, 'taskId') && changes.taskId !== null && typeof changes.taskId !== 'string') {
-    throw new Error('changes.taskId 必须是字符串或 null')
   }
   if (hasOwn(changes, 'enabled') && typeof changes.enabled !== 'boolean') throw new Error('changes.enabled 必须是布尔值')
   if (hasOwn(changes, 'sensitive') && typeof changes.sensitive !== 'boolean') throw new Error('changes.sensitive 必须是布尔值')
@@ -168,7 +155,7 @@ async function buildEnvironmentUpdateInput(scripty, current, changes) {
     value,
     note: hasOwn(changes, 'note') ? changes.note : current.note,
     scope,
-    taskId: scope === 'global' ? null : (hasOwn(changes, 'taskId') ? changes.taskId : current.taskId),
+    taskId: null,
     enabled: hasOwn(changes, 'enabled') ? changes.enabled : current.enabled,
     sensitive: hasOwn(changes, 'sensitive') ? changes.sensitive : current.sensitive
   }
@@ -270,7 +257,10 @@ function buildToolHandlers(scripty) {
         concurrency: {
           policy: input.concurrency?.policy === 'limited' ? 'limited' : 'forbid',
           limit: Number.isInteger(input.concurrency?.limit) ? input.concurrency.limit : 1
-        }
+        },
+        environmentIds: Array.isArray(input.environmentIds)
+          ? input.environmentIds.filter(id => typeof id === 'string')
+          : []
       }
       return unwrap(await scripty.tasks.create(draft))
     },
@@ -298,6 +288,9 @@ function buildToolHandlers(scripty) {
         draft.timeoutMs = Number.isInteger(input.timeoutMs) ? input.timeoutMs : null
       }
       if (typeof input.enabled === 'boolean') draft.enabled = input.enabled
+      if (Array.isArray(input.environmentIds)) {
+        draft.environmentIds = input.environmentIds.filter(id => typeof id === 'string')
+      }
       if (input.concurrency) {
         draft.concurrency = {
           policy: input.concurrency.policy === 'limited' ? 'limited' : 'forbid',
@@ -343,7 +336,10 @@ function buildToolHandlers(scripty) {
         concurrency: {
           policy: input.concurrency?.policy === 'limited' ? 'limited' : 'forbid',
           limit: Number.isInteger(input.concurrency?.limit) ? input.concurrency.limit : 1
-        }
+        },
+        environmentIds: Array.isArray(input.environmentIds)
+          ? input.environmentIds.filter(id => typeof id === 'string')
+          : []
       }
       return unwrap(await scripty.tasks.validate(draft))
     },
@@ -359,7 +355,6 @@ function buildToolHandlers(scripty) {
       const query = {}
       if (typeof input?.search === 'string') query.search = input.search
       if (['global', 'task'].includes(input?.scope)) query.scope = input.scope
-      if (typeof input?.taskId === 'string') query.taskId = input.taskId
       if (typeof input?.enabled === 'boolean') query.enabled = input.enabled
       const summaries = unwrap(await scripty.environments.list(query))
       const names = summaries.map(variable => variable.name)

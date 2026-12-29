@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { fileIconUrl } from '../composables/fileIcons'
-import type { DependencyKind } from '../types/domain'
-import type { DependencySummary } from '../types/api'
+import {computed, onMounted, ref} from 'vue'
+import {fileIconUrl} from '../composables/fileIcons'
+import type {DependencyKind} from '../types/domain'
+import type {DependencySummary} from '../types/api'
+import AppIcon from './AppIcon.vue'
+import {ZButton, ZInput, ZModal, ZTag} from "ztools-ui";
 
 const props = defineProps<{
   requestConfirmation: (options: { title: string; message: string; confirmText?: string; cancelText?: string }) => Promise<boolean>
@@ -124,12 +126,35 @@ onMounted(loadDependencies)
 <template>
   <section class="dependencies-view" aria-labelledby="dependencies-heading">
     <ZModal v-model:show="dialogVisible" :mask-closable="false" trap-focus auto-focus>
-      <form class="dependency-form" @submit.prevent="saveDependency">
+      <form class="settings-form dependency-form" @submit.prevent="saveDependency">
         <h3>{{ editingId ? '修改依赖版本' : `新增 ${kindLabels[activeKind]} 依赖` }}</h3>
-        <label><span>包名</span><ZInput v-model="name" :disabled="Boolean(editingId)" placeholder="例如：lodash / requests" /></label>
-        <label><span>版本</span><ZInput v-model="versionSpec" placeholder="例如：^4.17.21 / >=2.32" /></label>
-        <label><span>后处理命令（可选）</span><ZInput v-model="postinstall" placeholder="例如：npx playwright install chromium" /></label>
-        <p class="managed-copy-notice">仅支持 npm/PyPI 注册表包名和版本范围，不支持路径、URL、Git 或命令参数。后处理命令会在依赖同步后自动执行。</p>
+        <div class="settings-row settings-row--stacked">
+          <div class="settings-row__copy">
+            <span class="settings-row__title">包名</span>
+            <span class="settings-row__desc">仅支持 npm/PyPI 注册表包名，不支持路径、URL 或 Git 地址</span>
+          </div>
+          <div class="settings-row__control">
+            <ZInput v-model="name" :disabled="Boolean(editingId)" placeholder="例如：lodash / requests" />
+          </div>
+        </div>
+        <div class="settings-row settings-row--stacked">
+          <div class="settings-row__copy">
+            <span class="settings-row__title">版本</span>
+            <span class="settings-row__desc">使用精确版本或 ^、~、>= 等版本范围</span>
+          </div>
+          <div class="settings-row__control">
+            <ZInput v-model="versionSpec" placeholder="例如：^4.17.21 / >=2.32" />
+          </div>
+        </div>
+        <div class="settings-row settings-row--stacked">
+          <div class="settings-row__copy">
+            <span class="settings-row__title">后处理命令</span>
+            <span class="settings-row__desc">可选，依赖同步后自动执行；仅支持安装命令参数</span>
+          </div>
+          <div class="settings-row__control">
+            <ZInput v-model="postinstall" placeholder="例如：npx playwright install chromium" />
+          </div>
+        </div>
         <div class="drawer-actions">
           <ZButton type="default" :disabled="installing" @click="dialogVisible = false">取消</ZButton>
           <ZButton type="primary" :loading="installing" :disabled="!name.trim() || !versionSpec.trim() || installing" @click="saveDependency">
@@ -145,7 +170,7 @@ onMounted(loadDependencies)
         <p>所有脚本共用 Scripty 数据目录中的隔离环境，不依赖全局第三方包。</p>
       </div>
       <div class="section-heading__actions">
-        <ZButton type="default" :disabled="installing" @click="openCreateDialog">新增依赖</ZButton>
+        <ZButton type="default" :disabled="installing" @click="openCreateDialog"><template #icon><AppIcon name="plus" :size="15" /></template>新增依赖</ZButton>
         <div class="dependency-kind-switch" role="group" aria-label="依赖类型">
           <button
             v-for="kind in (['node', 'python'] as DependencyKind[])"
@@ -185,8 +210,8 @@ onMounted(loadDependencies)
             <ZTag :type="dependency.status === 'installed' ? 'success' : dependency.status === 'missing' ? 'danger' : 'warning'" size="small">
               {{ statusLabels[dependency.status] }}
             </ZTag>
-            <ZButton type="text" size="small" :disabled="installing" @click="openVersionDialog(dependency)">修改版本</ZButton>
-            <ZButton type="text" size="small" :disabled="installing" @click="removeDependency(dependency)">删除</ZButton>
+            <ZButton type="text" size="small" class="icon-button" :disabled="installing" aria-label="修改版本" title="修改版本" @click="openVersionDialog(dependency)"><template #icon><AppIcon name="edit" :size="15" /></template></ZButton>
+            <ZButton type="danger" size="small" class="icon-button" :disabled="installing" aria-label="删除依赖" title="删除" @click="removeDependency(dependency)"><template #icon><AppIcon name="trash" :size="15" /></template></ZButton>
           </div>
         </li>
       </ul>
@@ -203,9 +228,9 @@ onMounted(loadDependencies)
   display: inline-flex;
   align-items: center;
   padding: 2px;
-  border: 1px solid var(--border-color);
   border-radius: 8px;
-  background: var(--card-bg);
+  background: var(--surface-inset);
+  box-shadow: var(--shadow-inset);
 }
 
 .dependency-kind-switch__button {
@@ -223,20 +248,20 @@ onMounted(loadDependencies)
 }
 
 .dependency-kind-switch__button:hover:not(:disabled) {
-  background: var(--hover-bg);
+  background: var(--surface-hover);
 }
 
 .dependency-kind-switch__button:focus-visible {
   outline: none;
-  box-shadow: 0 0 0 3px var(--primary-light-bg);
+  box-shadow: 0 0 0 3px var(--surface-primary-strong);
 }
 
 .dependency-kind-switch__button--active {
-  background: var(--primary-light-bg);
+  background: var(--surface-primary);
 }
 
 .dependency-kind-switch__button--active:hover:not(:disabled) {
-  background: var(--primary-light-bg);
+  background: var(--surface-primary-strong);
 }
 
 .dependency-kind-switch__button:disabled {
@@ -262,11 +287,11 @@ onMounted(loadDependencies)
   min-width: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 16px 18px;
-  border: 1px solid var(--border-color);
+  gap: 12px;
+  padding: 14px 16px;
   border-radius: 12px;
-  background: var(--card-bg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .dependency-row p {
@@ -284,9 +309,9 @@ onMounted(loadDependencies)
   gap: 12px;
   padding: 32px;
   margin-bottom: 16px;
-  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 
   p {
     margin: 0;

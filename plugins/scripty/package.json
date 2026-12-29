@@ -1,10 +1,11 @@
 {
   "name": "scripty",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "ZTools 本地脚本任务管理器，支持安全执行、Cron 调度、环境变量、运行日志和备份迁移",
   "type": "module",
   "scripts": {
     "dev": "node scripts/watch-dev.mjs",
+    "dev:mock": "vite --open",
     "build": "vue-tsc && vite build && node scripts/finalize-build.mjs",
     "check": "npm run build",
     "build:verify": "npm run build && node scripts/verify-build.mjs"
@@ -19,6 +20,7 @@
     "@codemirror/search": "^6.7.1",
     "@codemirror/state": "^6.7.1",
     "@codemirror/view": "^6.43.6",
+    "@lezer/highlight": "^1.2.3",
     "cron-parser": "^5.6.1",
     "material-icon-theme": "^5.36.1",
     "vue": "^3.5.13",

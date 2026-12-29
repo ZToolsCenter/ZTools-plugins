@@ -40,7 +40,8 @@ const {
 } = require('./file-repositories')
 const {
   MetadataRepository,
-  RepositoryError
+  RepositoryError,
+  atomicWriteJson
 } = require('./metadata-repository')
 const { createAppApi } = require('./app-service')
 const { writeBackupArchive } = require('./backup-archive')
@@ -98,8 +99,35 @@ const interpreterResolver = createInterpreterResolver({
 })()
 const dependencyService = createDependencyService(dataPaths.root, metadataRepository, interpreterResolver)
 dependencyService.initialize()
+/** Persists the local day key of each daily-once task so restarts on the same day do not re-run it. */
+function createDailyOnceStateStore(filePath) {
+  let state = {}
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      state = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'string'))
+    }
+  } catch {}
+  return {
+    /** Returns the last local day key recorded for one task, or null when never run. */
+    get(taskId) {
+      return Object.prototype.hasOwnProperty.call(state, taskId) ? state[taskId] : null
+    },
+    /** Atomically records one task's run day while keeping the in-memory fallback consistent. */
+    set(taskId, dayKey) {
+      state = { ...state, [taskId]: dayKey }
+      try { atomicWriteJson(filePath, state) } catch {}
+    }
+  }
+}
+
+const dailyOnceState = createDailyOnceStateStore(path.join(dataPaths.metadata, 'daily-once-runs.json'))
 const runService = createRunService(metadataRepository, managedScriptRepository, logFileRepository, undefined, process.platform, undefined, interpreterResolver, dependencyService)
-const scheduler = createSchedulerService({ startScheduledRun: runService.startScheduled })
+const scheduler = createSchedulerService({
+  startScheduledRun: runService.startScheduled,
+  getDailyRunDay: taskId => dailyOnceState.get(taskId),
+  setDailyRunDay: (taskId, dayKey) => dailyOnceState.set(taskId, dayKey)
+})
 scheduler.initialize(metadataRepository.read('tasks'))
 registerSchedulerLifecycle(window.ztools, scheduler)
 const tasksApi = createTasksApi(metadataRepository, managedScriptRepository, scheduler, interpreterResolver, dependencyService)

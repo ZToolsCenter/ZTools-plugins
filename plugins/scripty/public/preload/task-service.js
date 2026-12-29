@@ -2,7 +2,7 @@
 
 const fs = require('node:fs')
 const { randomUUID } = require('node:crypto')
-const { isValidFivePartCron, parseFivePartCron } = require('./cron-utils')
+const { getNextLocalMidnight, isDailyOnceSchedule, isValidFivePartCron, parseFivePartCron } = require('./cron-utils')
 const { isRunnableScriptPath } = require('./file-repositories')
 const { createInterpreterResolver } = require('./interpreter-resolver')
 const { RepositoryError } = require('./metadata-repository')
@@ -79,7 +79,7 @@ function getTaskReadiness(task, script, managedScriptRepository, interpreterReso
 }
 
 /** Validates and normalizes the editable task fields before they enter persistent storage. */
-function normalizeTaskDraft(input, scripts) {
+function normalizeTaskDraft(input, scripts, environments = []) {
   const fieldErrors = {}
   const name = typeof input?.name === 'string' ? input.name.trim() : ''
   if (!name || name.length > 100) fieldErrors.name = '任务名称应为 1 到 100 个字符'
@@ -115,6 +115,11 @@ function normalizeTaskDraft(input, scripts) {
     fieldErrors.timeoutMs = '超时必须是 1 秒到 24 小时之间的整数毫秒数'
   }
   if (!isValidFivePartCron(input?.cron ?? null)) fieldErrors.cron = 'Cron 必须是有效的五段表达式'
+  const requestedEnvironmentIds = Array.isArray(input?.environmentIds) ? input.environmentIds : []
+  const knownEnvironmentIds = new Set(environments.map(variable => variable.id))
+  if (requestedEnvironmentIds.length > 200 || requestedEnvironmentIds.some(id => typeof id !== 'string' || !knownEnvironmentIds.has(id))) {
+    fieldErrors.environmentIds = '所选环境变量无效或不存在'
+  }
   const policy = input?.concurrency?.policy
   const limit = input?.concurrency?.limit
   if (!['forbid', 'limited'].includes(policy) || !Number.isInteger(limit) || limit < 1) {
@@ -136,7 +141,8 @@ function normalizeTaskDraft(input, scripts) {
     cron: input.cron?.trim() || null,
     timeoutMs: input.timeoutMs ?? null,
     enabled: Boolean(input.enabled),
-    concurrency: { policy, limit: policy === 'forbid' ? 1 : limit }
+    concurrency: { policy, limit: policy === 'forbid' ? 1 : limit },
+    environmentIds: [...new Set(requestedEnvironmentIds)]
   }
 }
 
@@ -239,7 +245,7 @@ function createTasksApi(metadataRepository, managedScriptRepository, scheduler =
     create(input) {
       return invoke(() => {
         const scripts = metadataRepository.read('scripts')
-        const normalized = normalizeTaskDraft(input, scripts)
+        const normalized = normalizeTaskDraft(input, scripts, metadataRepository.read('environments'))
         const now = new Date().toISOString()
         const task = { id: randomUUID(), ...normalized, createdAt: now, updatedAt: now }
         persistTaskChange([...metadataRepository.read('tasks'), task], task)
@@ -254,7 +260,7 @@ function createTasksApi(metadataRepository, managedScriptRepository, scheduler =
         const tasks = metadataRepository.read('tasks')
         const index = tasks.findIndex(task => task.id === id)
         if (index < 0) throw new RepositoryError('NOT_FOUND', '任务不存在')
-        const normalized = normalizeTaskDraft(input, metadataRepository.read('scripts'))
+        const normalized = normalizeTaskDraft(input, metadataRepository.read('scripts'), metadataRepository.read('environments'))
         const updated = { ...tasks[index], ...normalized, updatedAt: new Date().toISOString() }
         const nextTasks = tasks.slice()
         nextTasks[index] = updated
@@ -290,8 +296,6 @@ function createTasksApi(metadataRepository, managedScriptRepository, scheduler =
         assertEntityId(id)
         const tasks = metadataRepository.read('tasks')
         if (!tasks.some(task => task.id === id)) throw new RepositoryError('NOT_FOUND', '任务不存在')
-        const referenced = metadataRepository.read('environments').some(variable => variable.taskId === id)
-        if (referenced) throw new RepositoryError('REFERENCE_CONFLICT', '任务仍被环境变量引用，无法删除')
         persistTaskChange(tasks.filter(task => task.id !== id), null, id)
       })
     },
@@ -300,16 +304,24 @@ function createTasksApi(metadataRepository, managedScriptRepository, scheduler =
     validate(input) {
       return invoke(() => {
         const scripts = metadataRepository.read('scripts')
-        const normalized = normalizeTaskDraft(input, scripts)
+        const normalized = normalizeTaskDraft(input, scripts, metadataRepository.read('environments'))
         const script = scripts.find(item => item.id === normalized.scriptId)
         const readiness = getTaskReadiness(normalized, script, managedScriptRepository, interpreterResolver)
         return { valid: readiness === 'ready', readiness, fieldErrors: {} }
       })
     },
 
-    /** Parses one five-field Cron and returns the next five local schedule instants. */
+    /** Parses one five-field Cron or the daily-once marker and returns the next schedule instants. */
     previewSchedule(cron) {
       return invoke(() => {
+        if (isDailyOnceSchedule(cron)) {
+          let cursor = new Date()
+          const nextRuns = Array.from({ length: 5 }, () => {
+            cursor = getNextLocalMidnight(cursor)
+            return cursor.toISOString()
+          })
+          return { cron: cron.trim(), nextRuns }
+        }
         const expression = parseFivePartCron(cron)
         if (!expression) throw new RepositoryError('INVALID_CRON', 'Cron 表达式无效')
         return { cron: cron.trim(), nextRuns: Array.from({ length: 5 }, () => expression.next().toISOString()) }

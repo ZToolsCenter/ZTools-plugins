@@ -2,10 +2,13 @@
 // same class works in every component that references it. Migrated 1:1 from main.css.
 
 /* ----- view content wrapper ----- */
+/* The 8px gutter + matching negative margin gives card shadows and focus rings
+   room inside the scroll/clip viewport without shifting content alignment. */
 .view-body {
   flex: 1 1 auto;
   min-height: 0;
-  padding-bottom: 36px;
+  margin: -8px -8px 0;
+  padding: 8px 8px 36px;
   overflow-y: auto;
 }
 
@@ -21,15 +24,22 @@
 .section-heading {
   display: flex;
   flex: 0 0 auto;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 24px;
-  padding: 24px 0 20px;
+  gap: 16px;
+  padding: 24px 0 16px;
 }
 
 .section-heading h2,
 .empty-state h3 {
   margin: 0;
+}
+
+.section-heading h2 {
+  color: var(--primary-color);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.35;
 }
 
 .section-heading p {
@@ -45,12 +55,13 @@
 .view-toolbar .section-heading {
   /* .view-toolbar already applies the 24px top padding, so reset it here to avoid double spacing. */
   padding-top: 0;
-  padding-bottom: 8px;
+  padding-bottom: 16px;
 }
 
-.view-toolbar .task-filters,
-.view-toolbar .history-filters {
-  margin-bottom: 0;
+/* ----- consistent list spacing: heading → filter bar → first card all use 16px ----- */
+.task-filters,
+.history-filters {
+  margin-bottom: 16px;
 }
 
 /* ----- action clusters (shared by several views' toolbars, rows, and drawers) ----- */
@@ -59,11 +70,71 @@
 .drawer-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 
 .drawer-actions {
   justify-content: flex-end;
+}
+
+/* ----- compact icon-only action button (ZButton with icon slot) ----- */
+.zt-button.icon-button.zt-button--small,
+.zt-button.icon-button.zt-button--medium {
+  width: 28px;
+  padding: 0;
+}
+
+.zt-button.icon-button .zt-button__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.zt-button.icon-button.zt-button--primary {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text-color) 8%, transparent);
+  color: var(--primary-color);
+}
+
+.zt-button.icon-button.zt-button--primary:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--primary-color) 22%, transparent);
+  color: var(--primary-color);
+}
+
+.zt-button.icon-button.zt-button--text {
+  color: var(--text-secondary);
+}
+
+.zt-button.icon-button.zt-button--text:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text-color) 8%, transparent);
+  color: var(--text-color);
+}
+
+.zt-button.icon-button.zt-button--danger {
+  border-color: transparent;
+  background: transparent;
+  color: var(--danger-color);
+}
+
+.zt-button.icon-button.zt-button--danger:hover:not(:disabled) {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--danger-color) 18%, transparent);
+  color: var(--danger-color);
+}
+
+/* ----- outline danger button: same size as default buttons, danger semantics ----- */
+.zt-button.outline-danger {
+  border-color: color-mix(in srgb, var(--danger-color) 55%, transparent);
+  background: transparent;
+  color: var(--danger-color);
+}
+
+.zt-button.outline-danger:hover:not(:disabled) {
+  border-color: var(--danger-color);
+  background: color-mix(in srgb, var(--danger-color) 12%, transparent);
+  color: var(--danger-color);
 }
 
 /* ----- script row actions (ScriptsView tree suffix + DependenciesView rows) ----- */
@@ -73,37 +144,94 @@
   gap: 10px;
 }
 
-/* ----- managed-copy notice (ScriptsView + DependenciesView) ----- */
-.managed-copy-notice {
+/* ----- settings-style forms (TasksView + EnvironmentsView + dialogs) ----- */
+.settings-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--info-light-bg);
+  padding: 0;
+}
+
+.settings-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--divider-color);
+}
+
+.settings-row:first-child {
+  padding-top: 10px;
+}
+
+.settings-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.settings-row__copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.settings-row__title {
+  color: var(--text-color);
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.settings-row__required {
+  margin-left: 2px;
+  color: var(--danger-color);
+  font-weight: 700;
+}
+
+.settings-row__desc {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 12.5px;
   line-height: 1.6;
 }
 
-/* ----- task form (TasksView + EnvironmentsView) ----- */
-.task-form {
-  display: grid;
-  gap: 18px;
-  padding: 4px;
-}
-
-.task-form label {
-  display: grid;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.task-form__switch {
+.settings-row__control {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 12px 0;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-row__control--select {
+  width: 200px;
+}
+
+.settings-row__control--select .z-select,
+.settings-row__control--select .zt-input {
+  width: 100%;
+  min-width: 0;
+}
+
+.settings-row--stacked {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+.settings-row--stacked .settings-row__control {
+  display: block;
+}
+
+.settings-row--stacked .settings-row__control > * {
+  width: 100%;
+  min-width: 0;
+}
+
+.task-form {
+  padding: 2px 0;
 }
 
 /* ----- generic task message (TasksView + HistoryView) ----- */
@@ -115,23 +243,13 @@
 /* ----- form layout shared by DependenciesView (.dependency-form) and ScriptsView (.path-form) ----- */
 .dependency-form,
 .path-form {
-  display: grid;
   width: min(440px, calc(100vw - 80px));
-  gap: 16px;
   padding: 22px;
 }
 
 .dependency-form h3,
 .path-form h3 {
   margin: 0;
-}
-
-.dependency-form label,
-.path-form label {
-  display: grid;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
 }
 
 /* ----- backup preview heading + summary (BackupView + HistoryView detail drawer) ----- */
@@ -161,8 +279,9 @@
 
 .backup-summary div {
   padding: 12px;
-  border: 1px solid var(--border-color);
   border-radius: 10px;
+  background: var(--surface-inset);
+  box-shadow: var(--shadow-inset);
 }
 
 .backup-summary dt {
@@ -196,9 +315,8 @@
   height: 64px;
   margin-bottom: 20px;
   place-items: center;
-  border: 1px solid var(--border-color);
   border-radius: 18px;
-  background: var(--card-bg);
+  background: var(--surface-card);
   color: var(--primary-color);
   font-size: 24px;
   font-weight: 700;

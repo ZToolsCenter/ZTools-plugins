@@ -14,7 +14,7 @@
 
 - **管脚本**：JavaScript、Python、PowerShell、Shell 都能托管，源码统一放在 Scripty 自己的目录树里，不用满硬盘找文件
 - **跑任务**：把脚本关联成任务，配好参数、工作目录、超时和并发策略，想什么时候跑就什么时候跑
-- **定时触发**：填个五段式 Cron 到点自动跑，还能预览接下来几次的触发时间，填错了不会瞎等
+- **定时触发**：填个五段式 Cron 到点自动跑，还能预览接下来几次的触发时间，填错了不会瞎等；也可以选「每日一次」，当天首次启动插件时跑一次，跨天自动刷新（当天多次启动只跑一次）
 - **看输出**：stdout / stderr 实时刷屏，跑完去历史里翻退出码、耗时和分块日志
 - **管环境变量**：全局的和任务级的都支持，敏感值默认遮罩，写日志前也会脱敏，不会偷偷漏进日志文件
 - **依赖环境**：Node 的 `package.json` / `node_modules`、Python 的 `requirements.txt` / `.venv` 都在依赖页统一维护，不污染系统全局
@@ -129,6 +129,23 @@ process.stdout.write('@@SCRIPTY_IMAGE_END@@\n')
 npm ci
 npm run dev          # 开发地址 http://localhost:5177
 ```
+
+### 脱离 ZTools 浏览器调试（Mock 模式）
+
+不启动 ZTools 也可以直接调试界面：`npm run dev` 后在浏览器打开 `http://localhost:5177`，或运行：
+
+```bash
+npm run dev:mock
+```
+
+当页面没有检测到 `window.scripty`（即不在 ZTools 宿主内）时，开发环境会自动安装浏览器 Mock：
+
+- `window.ztools`：主题、插件入口、主窗口等宿主能力的最小替身
+- `window.scripty`：完整的前端 API Mock，数据保存在浏览器 `localStorage`（`scripty.mock.v1`），首次启动自动写入示例脚本、任务、环境变量、依赖和运行历史
+- 运行任务会模拟实时日志输出、停止和重跑，文件选择/依赖同步/备份导出导入也会给出模拟结果
+- 控制台执行 `__scriptyMock.reset()` 可恢复示例数据
+
+Mock 仅在 Vite 开发模式且缺少真实宿主 API 时启用，不会影响 ZTools 内的真实 preload。
 
 构建走类型检查、Vite 生产构建和 preload 依赖打包，最终产物在 `dist/`，可以直接整体导入 ZTools：
 

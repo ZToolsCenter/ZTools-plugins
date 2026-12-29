@@ -29,7 +29,7 @@ class RepositoryError extends Error {
 /** Creates a fresh default settings object so callers cannot mutate a shared singleton. */
 function createDefaultSettings(now = new Date().toISOString()) {
   return {
-    defaultTimeoutMs: 300000,
+    defaultTimeoutMs: 60000,
     defaultConcurrency: { policy: 'forbid', limit: 1 },
     logRetention: { maxRunsPerTask: 100, maxAgeDays: 30 },
     defaultWorkingDirectory: null,

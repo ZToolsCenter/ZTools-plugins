@@ -363,9 +363,9 @@ defineExpose({
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .ztree__empty {
@@ -391,11 +391,11 @@ defineExpose({
 }
 
 :deep(.ztree-node__row:hover) {
-  background: var(--hover-bg);
+  background: var(--surface-hover);
 }
 
 :deep(.ztree-node__row--selected) {
-  background: var(--primary-light-bg);
+  background: var(--surface-primary);
   color: var(--primary-color);
 }
 
