@@ -1,0 +1,28 @@
+/* ZTools surfaces. Also expose tokens to dialogs teleported outside the workspace. */
+:root, .workspace {
+  --bg: #efefef; --surface: rgb(255 255 255 / 76%); --subtle: rgb(30 30 30 / 5%);
+  --line: rgb(30 30 30 / 13%); --text: #242424; --muted: #626262;
+  --accent: #374958; --accent-bg: #e0e5e9; --glass-shadow: 0 2px 9px rgb(0 0 0 / 5%);
+}
+:root:has(.workspace.dark), .workspace.dark {
+  --bg: #222; --surface: rgb(47 47 47 / 82%); --subtle: rgb(255 255 255 / 5%);
+  --line: rgb(255 255 255 / 12%); --text: #eeeeef; --muted: #b4b4b6;
+  --accent: #d5e1eb; --accent-bg: #41464a; --glass-shadow: 0 2px 10px rgb(0 0 0 / 13%);
+}
+.workspace { background: radial-gradient(ellipse at top left, var(--subtle), transparent 46%), var(--bg); }
+.tunnel-card, .empty-state, .setup-banner, .dark .setup-banner, .search-box, .n-card.n-modal {
+  background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: var(--glass-shadow); backdrop-filter: blur(14px);
+}
+.n-modal-mask { backdrop-filter: blur(5px); }
+.brand-mark, .tunnel-symbol, .tunnel-symbol.udp, .tunnel-symbol.http, .tunnel-symbol.https, .empty-illustration > div, .setup-icon { color: var(--accent); background: var(--accent-bg); box-shadow: none; }
+.tunnel-card.is-running { border-color: var(--line); }
+.tunnel-card:hover { border-color: var(--muted); box-shadow: var(--glass-shadow); }
+.tabs button.selected, .tabs button.selected span, .start-button, .start-button:hover { background: var(--accent-bg); color: var(--accent); }
+.primary { color: var(--bg); background: var(--text); box-shadow: none; }
+.primary:hover:not(:disabled) { background: var(--text); filter: brightness(.92); }
+.connection-path, .settings-note { background: var(--subtle); color: var(--text); }
+.status-pill.running { background: var(--subtle); color: var(--text); }
+.status-pill.running i { background: #36ac80; }
+.button:focus-visible, .icon-button:focus-visible, .tabs button:focus-visible { outline: 2px solid var(--accent); }
+@supports not (backdrop-filter: blur(1px)) { .n-card.n-modal { background: var(--bg); } }

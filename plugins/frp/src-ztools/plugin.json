@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "frp",
+  "title": "FRP 隧道管理",
+  "description": "管理本机 frpc，连接已有 frps，独立启停隧道与查看日志",
+  "author": "Alan",
+  "version": "0.1.0",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "features": [{ "code": "frp", "explain": "FRP 隧道客户端", "cmds": ["frp", "frpc", "隧道管理", "内网穿透"] }]
+}
