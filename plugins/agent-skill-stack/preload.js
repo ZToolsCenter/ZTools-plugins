@@ -2,6 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const { title, author, version } = require('./plugin.json');
 const { copyLegacyRegistry } = require('./registry-migration.cjs');
+const { parseGitHubSource, getGitHubTreeCandidates, readGitSource, displayGitSource } = require('./git-source.cjs');
+const { randomUUID } = require('node:crypto');
+const { createSkillUpdater, identifyTarget, fingerprint, isContentFingerprint, matchesDirectoryManifest } = require('./skill-update.cjs');
 
 /**
  * ZTools 预加载脚本 — AI-Skills管理器
@@ -140,36 +143,6 @@ async function migrateLegacyData() {
   }
 }
 
-// 解析 GitHub 地址 → { gitUrl, subPath }
-function parseGitHubUrl(input) {
-  let url = input.trim().replace(/\/+$/, '').replace(/\.git$/, '');
-
-  const fullMatch = url.match(/^https?:\/\/github\.com\/([^/]+\/[^/]+)(?:\/tree\/([^/]+)\/(.+))?$/);
-  if (fullMatch) {
-    let subPath = fullMatch[3] || null;
-    if (subPath) {
-      // 安全过滤：防止路径穿越 (Path Traversal)
-      if (subPath.includes('..') || path.isAbsolute(subPath) || /[\\:*?"<>|]/.test(subPath)) {
-        subPath = null;
-      }
-    }
-    return {
-      gitUrl: `https://github.com/${fullMatch[1]}.git`,
-      subPath: subPath
-    };
-  }
-
-  if (/^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/.test(url)) {
-    return { gitUrl: `https://github.com/${url}.git`, subPath: null };
-  }
-
-  const finalUrl = url.startsWith('http') ? url + '.git' : `https://github.com/${url}.git`;
-  return {
-    gitUrl: finalUrl,
-    subPath: null
-  };
-}
-
 // 辅助函数：从 SKILL.md 提取描述 (异步版本)
 async function extractDescription(skillPath) {
   const mdPath_standard = path.join(skillPath, 'SKILL.md');
@@ -305,8 +278,10 @@ async function getSkillsList() {
             const metaJson = await fs.promises.readFile(metaPath, 'utf-8');
             const meta = JSON.parse(metaJson);
             if (meta.source_url) skill.sourceUrl = meta.source_url;
-            if (meta.release) skill.release = meta.release;
-            if (meta.source_path) skill.sourcePath = meta.source_path;
+            if (Object.hasOwn(meta, 'release')) skill.release = meta.release;
+            if (Object.hasOwn(meta, 'source_path')) skill.sourcePath = meta.source_path;
+            if (Object.hasOwn(meta, 'git_source')) skill.gitSource = meta.git_source;
+            if (Object.hasOwn(meta, 'content_hash')) skill.contentHash = meta.content_hash;
             if (meta.installed_at) skill.installedAt = meta.installed_at;
             if (meta.name) skill.name = meta.name;
             // 确保描述是字符串类型
@@ -362,6 +337,8 @@ async function getSkillsList() {
             let description = '';
             let release = null;
             let sourcePath = null;
+            let gitSource = null;
+            let contentHash = null;
 
             const metaPath = path.join(skillPath, 'metadata.json');
             const mdPath = path.join(skillPath, 'SKILL.md');
@@ -373,6 +350,8 @@ async function getSkillsList() {
                 if (meta.source_url) sourceUrl = meta.source_url;
                 if (meta.release) release = meta.release;
                 if (meta.source_path) sourcePath = meta.source_path;
+                if (meta.git_source) gitSource = meta.git_source;
+                if (meta.content_hash) contentHash = meta.content_hash;
                 if (meta.installed_at) installedAt = meta.installed_at;
                 if (meta.name) name = meta.name;
                 if (meta.description && typeof meta.description === 'string') {
@@ -399,6 +378,8 @@ async function getSkillsList() {
               localPath: skillPath,
               sourceUrl: sourceUrl,
               sourcePath,
+              gitSource,
+              contentHash,
               release,
               installedAt: installedAt,
               updatedAt: updatedAt
@@ -425,7 +406,8 @@ async function getSkillsList() {
 
 const downloader = require('./download.cjs').createDownloader();
 
-function gitCloneWithFallback(...args) {
+function gitCloneWithFallback(inline, ...args) {
+  if (inline) return downloader.clone(...args);
   window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: true } }));
   window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage: 'download', state: 'start' } }));
   return downloader.clone(...args).then(result => {
@@ -439,59 +421,150 @@ function gitCloneWithFallback(...args) {
   });
 }
 
-/**
- * 构造更具体的技能网页 URL
- */
-function constructSpecificUrl(repoUrl, skillPath) {
-  if (!skillPath || skillPath === '.') return repoUrl;
-  let url = repoUrl.replace(/\/+$/, '').replace(/\.git$/, '');
-  // 如果已经是具体路径了，不再叠加
-  if (url.includes('/tree/')) return url;
-  if (url.includes('github.com')) {
-    return `${url}/tree/master/${skillPath.replace(/^\/+/, '')}`;
-  }
-  return url;
-}
-
-function releaseProgress(callback) {
+function releaseProgress(callback, inline) {
   return progress => {
-    if (progress.stage) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: progress }));
-    if (callback && typeof progress.text === 'string') callback(progress);
+    const detail = { ...progress, unit: progress.stage === 'download' ? 'bytes' : 'files' };
+    if (!inline && progress.stage) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail }));
+    if (callback && typeof progress.text === 'string') callback(detail);
   };
 }
-const releaseClient = require('./release.cjs').createReleaseClient();
-async function prepareRelease(repoUrl, selection, onProgress) {
+const { createReleaseClient, selectReleaseUpdate } = require('./release.cjs');
+const releaseClient = createReleaseClient();
+const directoryClient = require('./github-directory.cjs').createDirectoryClient();
+const directoryJobs = new Set();
+const directoryCatalogs = new Map();
+const directoryCatalogTTL = 15 * 60 * 1000;
+
+async function runDirectoryJob(label, task, onProgress, inline = false) {
+  const controller = new AbortController();
+  const job = { controller, inline };
+  directoryJobs.add(job);
+  const emit = details => { if (!inline) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage: 'download', label, ...details } })); };
+  if (!inline && [...directoryJobs].filter(x => !x.inline).length === 1) window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: true } }));
+  emit({ state: 'start' });
+  job.done = Promise.resolve().then(() => task(controller.signal, event => {
+    const detail = { unit: 'files', ...event };
+    emit(detail);
+    if (typeof event.text === 'string') onProgress?.(detail);
+  }));
+  try {
+    const result = await job.done;
+    emit({ state: 'done' });
+    return result;
+  } catch (error) {
+    const failure = controller.signal.aborted ? Object.assign(new Error('已取消 GitHub 操作。'), { code: 'CANCELLED' }) : error;
+    emit({ state: failure.code === 'CANCELLED' ? 'done' : 'error', error: failure.message });
+    throw failure;
+  } finally {
+    directoryJobs.delete(job);
+    if (!inline && ![...directoryJobs].some(x => !x.inline)) window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: false } }));
+  }
+}
+
+async function previewDirectory(repoUrl, onProgress) {
+  const catalog = await runDirectoryJob('读取 Skill 目录清单', signal => directoryClient.list(repoUrl, { signal }), onProgress);
+  const choices = catalog.skills.filter(skill => skill.path !== '.');
+  if (!choices.length) {
+    throw new Error(catalog.skills.some(skill => skill.path === '.')
+      ? '这个 Skill 位于仓库根目录，无法单独下载其子目录。可重新导入并选择作者附件，或明确选择下载整仓。'
+      : '仓库中未发现可单独下载的 Skill 目录。未下载整仓。');
+  }
+  const catalogId = randomUUID();
+  const counts = new Map();
+  for (const skill of choices) {
+    const key = skill.name.normalize('NFC').toLowerCase();
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const names = new Map();
+  const skills = choices.map(skill => {
+    let name = counts.get(skill.name.normalize('NFC').toLowerCase()) === 1 ? skill.name : `${skill.name} · ${skill.path}`;
+    while (names.has(name)) name += ' ·';
+    names.set(name, skill.path);
+    return { ...skill, name };
+  });
+  const now = Date.now();
+  for (const [id, saved] of directoryCatalogs) if (saved.expires <= now) directoryCatalogs.delete(id);
+  if (directoryCatalogs.size >= 8) directoryCatalogs.delete(directoryCatalogs.keys().next().value);
+  directoryCatalogs.set(catalogId, { catalog, names, expires: now + directoryCatalogTTL });
+  onProgress?.({ type: 'info', text: `发现 ${skills.length} 个 Skill 目录。选中后才下载文件，不下载整仓。\n` });
+  return { catalogId, skills, gitUrl: catalog.gitUrl };
+}
+
+function discardDirectoryCatalog(id) { directoryCatalogs.delete(id); }
+
+function estimateInstallFromPreview(previewData, selectedSkillNames, targetPaths) {
+  const saved = previewData?.catalogId ? directoryCatalogs.get(previewData.catalogId) : null;
+  if (previewData?.catalogId && (!saved || saved.expires <= Date.now())) throw new Error('目录预览已失效，请重新读取仓库。');
+  return require('./install-preview.cjs').createInstallPlan(previewData, selectedSkillNames, targetPaths, {
+    directoryClient, saved,
+    resolveTarget(id) {
+      const config = allAgentConfigs().find(agent => agent.id === id);
+      if (config?.scanOnly) throw new Error('只读扫描目录不能作为安装目标');
+      return { baseDir: getPathForAgent(id), label: config?.name || '自定义目录' };
+    }
+  });
+}
+
+async function prepareDirectorySelection(id, selectedNames, onProgress) {
+  const saved = directoryCatalogs.get(id);
+  discardDirectoryCatalog(id);
+  if (!saved || saved.expires <= Date.now()) throw new Error('目录预览已失效，请重新读取仓库。');
+  if (!Array.isArray(selectedNames)) throw new Error('请选择预览结果中的 Skill。');
+  const selected = [...new Set(selectedNames)].map(name => saved.names.get(name));
+  if (!selected.length || selected.some(path => !path)) throw new Error('请选择预览结果中的 Skill。');
+  const paths = new Set(selected);
+  const names = saved.catalog.skills.filter(skill => paths.has(skill.path)).map(skill => skill.name.normalize('NFC').toLowerCase());
+  if (new Set(names).size !== names.length) throw new Error('所选 Skill 中有同名目录，会写入同一个安装位置。请分开安装并选择不同目标。');
+  const data = await runDirectoryJob('下载所选 Skill', (signal, progress) => directoryClient.prepare(saved.catalog, selected, progress, { signal }), onProgress);
+  return { ...data, gitSource: { ...data.gitSource, downloadMode: 'directory' } };
+}
+
+async function prepareRelease(repoUrl, selection, onProgress, inline = false) {
   let stage = 'download';
-  window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage, state: 'start' } }));
+  const emit = detail => { if (!inline) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail })); };
+  emit({ stage, state: 'start' });
   try {
     const result = await releaseClient.prepare(repoUrl, selection, progress => {
       if (progress.stage) stage = progress.stage;
-      releaseProgress(onProgress)(progress);
+      releaseProgress(onProgress, inline)(progress);
     });
-    window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage, state: 'done' } }));
+    emit({ stage, state: 'done' });
     return result;
   } catch (error) {
-    window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage, state: 'error', error: error.message } }));
+    emit({ stage, state: 'error', error: error.message });
     throw error;
   }
 }
 let pendingReleaseChoice = null;
+let choosingSource = false;
 async function previewSkills(repoUrl, onProgress) {
-  if (pendingReleaseChoice) throw new Error('请先完成或取消上一次发行附件选择');
+  if (choosingSource) throw new Error('请先完成或取消上一次下载方式选择。');
+  choosingSource = true;
+  try { return await chooseDownloadSource(repoUrl, onProgress); }
+  finally { choosingSource = false; }
+}
+async function chooseDownloadSource(repoUrl, onProgress) {
+  const parsed = parseGitHubSource(repoUrl);
+  const canBrowse = parsed.gitUrl.startsWith('https://github.com/');
+  const releaseRepo = canBrowse && !parsed.ref ? parsed.gitUrl.slice(0, -4) : null;
   let catalog;
-  try { catalog = await releaseClient.list(repoUrl); }
+  try { catalog = releaseRepo ? await releaseClient.list(releaseRepo) : { releases: [] }; }
   catch (error) {
-    if (onProgress) onProgress({ type: 'info', text: '[发行查询失败] ' + error.message + '\n请明确选择源码方式后继续。\n' });
+    if (error.code === 'CANCELLED') throw error;
     catalog = { releases: [], error: error.message };
   }
   const choice = await new Promise(resolve => {
     pendingReleaseChoice = resolve;
-    window.dispatchEvent(new CustomEvent('skill-release-choice', { detail: catalog }));
+    window.dispatchEvent(new CustomEvent('skill-release-choice', { detail: { ...catalog, canBrowse } }));
   });
-  if (!choice || choice.type === 'cancel') throw new Error('已取消下载');
+  if (!choice || choice.type === 'cancel') throw Object.assign(new Error('已取消下载。'), { code: 'CANCELLED' });
+  if (choice.type === 'directories' && canBrowse) return previewDirectory(repoUrl, onProgress);
   if (choice.type === 'source') return previewSourceSkills(repoUrl, onProgress);
+  const release = catalog.releases.find(item => choice.type === 'snapshot' ? item.source && item.tag === choice.tag
+    : choice.type === 'release' && item.assets.some(asset => asset.id === choice.assetId));
+  if (!releaseRepo || !release) throw new Error('下载方式已失效，请重新选择。');
   window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: true } }));
-  try { return await prepareRelease(repoUrl, choice.type === 'snapshot' ? { kind: 'source', tag: choice.tag } : choice.assetId, onProgress); }
+  try { return await prepareRelease(releaseRepo, choice.type === 'snapshot' ? { kind: 'source', tag: choice.tag } : choice.assetId, onProgress); }
   finally { window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: false } })); }
 }
 function resolveReleaseChoice(choice) {
@@ -499,22 +572,28 @@ function resolveReleaseChoice(choice) {
   const resolve = pendingReleaseChoice; pendingReleaseChoice = null; resolve(choice);
 }
 
-// ========== 第一步：预览仓库中的 Skills 列表 ==========
-function previewSourceSkills(repoUrl, onProgress) {
-  ensureRegistry();
-  const os = require('os');
-  const { gitUrl, subPath } = parseGitHubUrl(repoUrl);
-  const tempDir = path.join(os.tmpdir(), `ai_skills_preview_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`);
-
-  if (!fs.existsSync(tempDir)) {
-    fs.mkdirSync(tempDir, { recursive: true });
-  }
-
-  if (onProgress) onProgress({ type: 'info', text: `[准备] 正在连接仓库: ${gitUrl}\n` });
-
+async function downloadSkillSource(repoUrl, onProgress, locked, inline = false) {
+  const { gitUrl, subPath, ref } = parseGitHubSource(repoUrl);
+  const treeCandidates = locked ? null : getGitHubTreeCandidates(repoUrl);
+  const tempDir = await fs.promises.mkdtemp(path.join(require('node:os').tmpdir(), 'ai_skills_preview_'));
   const cloneDir = path.join(tempDir, 'repo');
+  try {
+    const resolved = await gitCloneWithFallback(inline, gitUrl, cloneDir, onProgress, {
+      ref: locked ? locked.ref : ref, kind: locked?.kind, treeCandidates
+    });
+    const gitSource = readGitSource(cloneDir, gitUrl, resolved ? resolved.ref : locked ? locked.ref : ref);
+    return { tempDir, cloneDir, gitUrl, gitSource, subPath: resolved ? resolved.subPath : subPath };
+  } catch (error) {
+    if (error.code !== 'PROCESS_STILL_RUNNING') cancelPreview(tempDir);
+    throw error;
+  }
+}
 
-  return gitCloneWithFallback(gitUrl, cloneDir, onProgress).then(() => {
+// ========== 第一步：预览仓库中的 Skills 列表 ==========
+async function previewSourceSkills(repoUrl, onProgress) {
+  const data = await downloadSkillSource(repoUrl, onProgress);
+  const { tempDir, cloneDir, gitUrl, subPath } = data;
+  try {
     let skills = [];
 
     // 1. 如果指定了子路径
@@ -530,6 +609,7 @@ function previewSourceSkills(repoUrl, onProgress) {
           }
         }
       }
+      if (!skills.length) throw new Error('指定的仓库路径中未找到 Skill；不会改用其他路径。');
     }
 
     // 2. 默认路径
@@ -576,44 +656,57 @@ function previewSourceSkills(repoUrl, onProgress) {
     }
 
     // 4. 为发现的每个技能补充描述
-    return Promise.all(skills.map(async (s) => {
+    const resolvedSkills = await Promise.all(skills.map(async (s) => {
       const sp = s.path === '.' ? cloneDir : path.join(cloneDir, ...s.path.split('/'));
       const description = await extractDescription(sp);
       return { ...s, description };
-    })).then(resolvedSkills => {
-      skills = resolvedSkills;
-      if (onProgress) onProgress({ type: 'info', text: `[成功] 发现 ${skills.length} 个技能: ${skills.map(s => s.name).join(', ')}\n` });
-      return { tempDir, cloneDir, skills, gitUrl };
-    });
-  }).catch(async (err) => {
-    if (err.code !== 'PROCESS_STILL_RUNNING') {
-      try {
-        await fs.promises.rm(tempDir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 });
-      } catch (cleanupError) {
-        try {
-          if (onProgress) onProgress({ type: 'info', text: `[警告] 临时目录清理失败，请稍后手动删除: ${tempDir}\n` });
-        } catch {}
-      }
-    }
+    }));
+    if (onProgress) onProgress({ type: 'info', text: `[成功] 发现 ${resolvedSkills.length} 个技能: ${resolvedSkills.map(s => s.name).join(', ')}\n` });
+    return { ...data, skills: resolvedSkills };
+  } catch (err) {
+    cancelPreview(tempDir);
     throw err;
-  });
+  }
 }
 
 // ========== 第二步：安装技能 ==========
 async function installFromPreview(previewData, selectedSkillNames, targetPaths, repoUrl, onProgress, keepTemp = false) {
+  return installSelected(previewData, selectedSkillNames, targetPaths, repoUrl, onProgress, keepTemp);
+}
+
+async function installSelected(previewData, selectedSkillNames, targetPaths, repoUrl, onProgress, keepTemp = false, confirmedPlan = null) {
+  const assertDestinationPlan = async () => {
+    if (!confirmedPlan) return;
+    const current = await estimateInstallFromPreview(previewData, selectedSkillNames, targetPaths);
+    if (JSON.stringify(current.destinations) !== JSON.stringify(confirmedPlan.destinations)) {
+      throw new Error('安装目标或备份状态已变化，请重新预览并确认。未改动目标文件。');
+    }
+  };
+  if (previewData.catalogId) {
+    await assertDestinationPlan();
+    const downloaded = await prepareDirectorySelection(previewData.catalogId, selectedSkillNames, onProgress);
+    return installSelected(downloaded, downloaded.skills.map(skill => skill.name), targetPaths, repoUrl, onProgress, keepTemp, confirmedPlan);
+  }
   const { tempDir, cloneDir, skills } = previewData;
   window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage: 'install', state: 'start' } }));
 
   try {
+    await assertDestinationPlan();
     const selectedSkills = skills.filter(s => selectedSkillNames.includes(s.name));
 
     if (selectedSkills.length === 0) {
       throw new Error("未选择任何待安装技能");
     }
 
+    ensureRegistry();
+    let destinationIndex = 0;
     for (const skill of selectedSkills) {
       const sourcePath = skill.path === '.' ? cloneDir : path.join(cloneDir, ...skill.path.split('/'));
-      const skillSpecificUrl = previewData.local ? '本地/未托管' : constructSpecificUrl(repoUrl, skill.sourcePath || skill.path);
+      const skillSpecificUrl = previewData.local ? '本地/未托管' : previewData.gitSource ? displayGitSource(previewData.gitSource, skill.path) : repoUrl;
+      const originPath = previewData.local ? null : skill.path;
+      const contentHash = previewData.gitSource || previewData.release ? await fingerprint(sourcePath) : null;
+      const identity = previewData.directoryKeys?.get(skill.path);
+      const gitSource = identity ? { ...previewData.gitSource, directoryKey: identity.key, treeSha: identity.treeSha } : previewData.gitSource || null;
 
       for (const tp of targetPaths) {
         if (allAgentConfigs().find(agent => agent.id === tp)?.scanOnly) throw new Error('只读扫描目录不能作为安装目标');
@@ -625,9 +718,14 @@ async function installFromPreview(previewData, selectedSkillNames, targetPaths, 
         if (!safeName || safeName === "." || safeName === "..") continue;
         const finalDir = path.join(baseDir, safeName);
         window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage: 'install', state: 'start', label: skill.name } }));
-        const installed = await require('./install.cjs').installFolderAsync(sourcePath, baseDir, safeName, { onProgress: progress => {
-          window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { ...progress, label: skill.name } }));
-        } });
+        const expected = confirmedPlan?.destinations[destinationIndex++];
+        const installed = await require('./install.cjs').installFolderAsync(sourcePath, baseDir, safeName, {
+          expectedDestination: expected?.destination,
+          expectedBackup: expected?.willBackup,
+          onProgress: progress => {
+            window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { ...progress, label: skill.name } }));
+          }
+        });
         if (installed.backupPath && onProgress) onProgress({ type: 'info', text: '旧版本已保留备份：' + installed.backupPath + '\n' });
 
         // 写入元数据
@@ -639,7 +737,9 @@ async function installFromPreview(previewData, selectedSkillNames, targetPaths, 
             installed_at: new Date().toISOString(),
             type: previewData.local ? 'local' : previewData.release ? 'release' : 'git',
             local_import: previewData.local || null,
-            source_path: skill.sourcePath || null,
+            source_path: originPath,
+            git_source: gitSource,
+            content_hash: contentHash,
             release: previewData.release || null
           }, null, 2));
         } catch (e) { throw new Error('安装文件已写入，但保存元数据失败：' + e.message); }
@@ -661,7 +761,9 @@ async function installFromPreview(previewData, selectedSkillNames, targetPaths, 
             sourceUrl: previewData.release ? previewData.gitUrl : skillSpecificUrl,
             release: previewData.release || null,
             localImport: previewData.local || null,
-            sourcePath: skill.sourcePath || null,
+            sourcePath: originPath,
+            gitSource,
+            contentHash,
             installedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString()
           };
@@ -702,172 +804,259 @@ function cancelPreview(tempDir) {
   }
 }
 
-// ========== 删除技能 ==========
-async function uninstallSkill(skillId) {
-  const allSkills = await getSkillsList();
-  const skill = allSkills.find(s => s.id === skillId);
+// ========== 手动更新：单项和批量共用同一条路径 ==========
+const readOnlyRoots = () => allAgentConfigs().filter(agent => agent.scanOnly).flatMap(agent => [agent.path, ...(agent.absolutePaths || [])]);
+const needsAssociation = () => Object.assign(new Error('无法确认 GitHub 分支、标签或 Skill 路径，请在该技能的「检查更新」入口指定来源。'), { code: 'UPDATE_SOURCE_REQUIRED' });
 
-  if (skill?.scanOnly) throw new Error('该 Skill 来自只读扫描目录，请在原 AI 工具中管理；扫描配置不会删除文件');
-  if (skill && fs.existsSync(skill.localPath)) {
-    fs.rmSync(skill.localPath, { recursive: true, force: true });
-  }
-
-  try {
-    let registry = readRegistrySync();
-    await saveRegistry(registry.filter(s => s.id !== skillId));
-  } catch (e) { }
-
-  CACHED_SKILLS = null; // 废弃缓存
-  return true;
-}
-
-// ========== 更新技能 ==========
-async function updateSkill(skillId, onProgress) {
-  const all = await getSkillsList();
-  const skill = all.find(s => s.id === skillId);
-
-  if (!skill) return Promise.reject(new Error("找不到该技能记录"));
-  if (skill.scanOnly) throw new Error('该 Skill 来自只读扫描目录，请在原 AI 工具中更新');
-  if (skill.sourceUrl === '本地/未托管') {
-    return Promise.reject(new Error("本地技能无源地址，请先卸载后重新通过 GitHub 安装"));
-  }
-
-  const parentDir = path.dirname(skill.localPath);
-  if (skill.release) {
-    const catalog = await releaseClient.list(skill.sourceUrl);
-    const latest = catalog.releases[0];
-    const snapshot = skill.release.kind === 'source';
-    const asset = latest?.assets.find(a => a.name === skill.release.assetName);
-    if (snapshot ? !latest?.source : !asset) throw new Error('最新版没有对应下载项，请重新添加并手动选择；不会自动切换下载类型');
-    if (latest.tag === skill.release.tag && (snapshot || asset.id === skill.release.assetId)) {
-      if (onProgress) onProgress({ type: 'info', text: '当前已是最新版 ' + latest.tag + '，无需下载。\n' });
-      return { status: 'current', version: latest.tag };
-    }
-    const data = await prepareRelease(skill.sourceUrl, snapshot ? { kind: 'source', tag: latest.tag } : asset.id, onProgress);
+async function getUpdateSource(skill, previews, onProgress, targetPath, inline) {
+  if (!skill.sourcePath) throw needsAssociation();
+  const git = skill.gitSource;
+  if (!skill.sourceUrl || (!skill.release && (!git?.ref || !['branch', 'tag'].includes(git.kind) || !git.gitUrl))) throw needsAssociation();
+  const onGitHub = !skill.release && parseGitHubSource(git.gitUrl).gitUrl.startsWith('https://github.com/');
+  const byDirectory = onGitHub && skill.sourcePath !== '.';
+  const hasBaseline = isContentFingerprint(skill.contentHash);
+  const report = (stage, text) => onProgress?.({ stage, type: 'info', text: `${text}\n` });
+  const key = JSON.stringify(skill.release
+    ? ['release', skill.sourceUrl, skill.release.kind, skill.release.tag, skill.release.assetName]
+    : ['git', git.gitUrl, git.ref, git.kind, onGitHub ? skill.sourcePath : null]);
+  let catalog;
+  let identity;
+  if (onGitHub) {
     try {
-      const matched = data.skills.find(s => s.name.toLowerCase() === skill.name.toLowerCase());
-      if (!matched) throw new Error('新版发行包中未找到同名 Skill');
-      await installFromPreview(data, [matched.name], [parentDir], skill.sourceUrl, onProgress, true);
-      return true;
-    } finally { cancelPreview(data.tempDir); }
-  }
-
-  const tryUpdate = (targetUrl) => {
-    return previewSourceSkills(targetUrl, onProgress).then(async previewData => {
-      // 允许模糊匹配：如果名字不完全一致（如大小写），尝试寻找最接近的
-      const matched = previewData.skills.find(s => skill.sourcePath ? s.path === skill.sourcePath : s.name.toLowerCase() === skill.name.toLowerCase());
-      if (!matched) {
-        cancelPreview(previewData.tempDir);
-        const available = previewData.skills.map(s => s.name).join(', ');
-        throw new Error(`更新失败：仓库中未找到名为 "${skill.name}" 的技能 (该仓库包含: ${available || '无'})`);
+      report('check', '正在读取 GitHub 上的 Skill 文件清单…');
+      catalog = await runDirectoryJob('检查 Skill 目录', (signal, progress) => directoryClient.list(git.gitUrl, {
+        signal, locked: git, skillPath: skill.sourcePath, knownTree: hasBaseline ? git.treeSha : undefined, onProgress: progress
+      }), onProgress, inline);
+      if (catalog.unchangedTree) return { current: true };
+      identity = directoryClient.identify(catalog, skill.sourcePath, { allowRepositoryRoot: !byDirectory });
+      report('check', '正在比对文件清单，不下载技能文件…');
+      if ((hasBaseline && git.directoryKey === identity.key) || await matchesDirectoryManifest(targetPath, identity.manifest)) return { current: true };
+    } catch (error) {
+      if (['REF_NOT_FOUND', 'REF_MISMATCH', 'PATH_NOT_FOUND', 'NO_SKILLS'].includes(error.code)) {
+        throw Object.assign(new Error('记录的分支、标签或 Skill 目录已不可用，请重新指定更新来源。'), { code: 'UPDATE_SOURCE_REQUIRED', cause: error });
       }
-      if (skill.sourcePath) {
-        const localName = path.basename(skill.localPath);
-        previewData.skills = [{ ...matched, name: localName, sourcePath: matched.path }];
-        await installFromPreview(previewData, [localName], [parentDir], targetUrl, onProgress);
-      } else await installFromPreview(previewData, [matched.name], [parentDir], targetUrl, onProgress);
-      return true;
-    });
-  };
-
-  // 1. 尝试原地址
-  return tryUpdate(skill.sourceUrl).catch(err => {
-    if (['CANCELLED', 'PROCESS_STILL_RUNNING', 'CERTIFICATE_ERROR', 'AUTH_OR_NOT_FOUND', 'GIT_NOT_FOUND'].includes(err.code)) throw err;
-    // 2. 自动回退主仓库地址 (剥离子路径)
-    const { gitUrl } = parseGitHubUrl(skill.sourceUrl);
-    if (gitUrl && (gitUrl !== skill.sourceUrl && gitUrl + '.git' !== skill.sourceUrl)) {
-      if (onProgress) onProgress({ type: 'info', text: `[回馈] 精确同步失败，正在启动主仓库自动发现策略...\n` });
-      return tryUpdate(gitUrl);
+      // Root directories can be intentionally installed from a clone even when too large for the directory API.
+      if (byDirectory || error.code !== 'DIRECTORY_LIMIT') throw error;
     }
-    throw err;
-  });
-}
-
-// ========== 批量更新技能 ==========
-async function batchUpdateSkills(skillIds, onProgress) {
-  const all = await getSkillsList();
-  const results = { success: [], failed: [] };
-
-  // 1. 提取所有待更新的有效技能，按仓库分组
-  const groups = new Map();
-  for (const id of skillIds) {
-    const skill = all.find(s => s.id === id);
-    if (!skill) {
-      results.failed.push({ id, error: "找不到该技能记录" });
-      continue;
-    }
-    if (skill.sourceUrl === '本地/未托管' || !skill.sourceUrl) {
-      results.failed.push({ id, error: "本地技能无源地址" });
-      continue;
-    }
-
-    if (skill.release || skill.sourcePath) {
-      try { await updateSkill(id, onProgress); results.success.push(id); }
-      catch (error) { results.failed.push({ id, error: error.message }); }
-      continue;
-    }
-    const { gitUrl } = parseGitHubUrl(skill.sourceUrl);
-    if (!groups.has(gitUrl)) groups.set(gitUrl, []);
-    groups.get(gitUrl).push(skill);
   }
-
-  const totalGroups = groups.size;
-  if (onProgress) onProgress({ type: 'batch', text: `[批量] 准备更新 ${skillIds.length} 个技能 (涉及 ${totalGroups} 个仓库)...\n` });
-
-  // 2. 按仓库进行批量更新（仓库内部串行，确保进度日志清晰）
-  for (const [gitUrl, skills] of groups.entries()) {
-    if (onProgress) onProgress({ type: 'batch', text: `[仓库] 正在同步: ${gitUrl}\n` });
-
-    let previewData = null;
-    try {
-      // 克隆一次仓库
-      previewData = await previewSourceSkills(gitUrl, onProgress);
-
-      for (const skill of skills) {
-        try {
-          // 在克隆结果中寻找对应的技能（模糊匹配名字）
-          const matched = previewData.skills.find(s => skill.sourcePath ? s.path === skill.sourcePath : s.name.toLowerCase() === skill.name.toLowerCase());
-          if (!matched) {
-            throw new Error(`仓库中未找到名为 "${skill.name}" 的技能`);
+  let catalogRelease;
+  let selection;
+  if (skill.release) {
+    report('check', '正在检查 GitHub 上的稳定 Release…');
+    catalogRelease = await releaseClient.list(skill.sourceUrl);
+    if (typeof skill.release.repo !== 'string' || catalogRelease.repo.toLowerCase() !== skill.release.repo.toLowerCase()) throw needsAssociation();
+    ({ selection } = selectReleaseUpdate(catalogRelease, skill.release));
+    const latest = catalogRelease.releases[0];
+    const asset = latest.assets.find(item => item.id === selection);
+    if (hasBaseline && latest.tag === skill.release.tag && asset && asset.id === skill.release.assetId &&
+        /^sha256:[a-f0-9]{64}$/i.test(asset.digest || '') && asset.digest === skill.release.digest) return { current: true };
+  }
+  if (!previews.has(key)) {
+    previews.set(key, (async () => {
+      if (!skill.release) {
+        if (!byDirectory && await window.skillStackFeedback?.confirmAction({
+          title: '下载整仓以更新 Skill？',
+          message: '该来源不能按子目录下载。继续会下载仓库当前版本的全部文件。',
+          details: [{ label: '仓库', value: git.gitUrl }, { label: '技能', value: skill.name }],
+          confirmLabel: '下载整仓'
+        }) !== true) throw Object.assign(new Error('已取消整仓下载。'), { code: 'SOURCE_DOWNLOAD_DECLINED' });
+        if (byDirectory) {
+          try {
+            report('download', '文件清单与本地记录不匹配，正在下载所选 Skill 核对内容…');
+            const data = await runDirectoryJob('更新所选 Skill 目录', (signal, progress) =>
+              directoryClient.prepare(catalog, [skill.sourcePath], progress, { signal }), onProgress, inline);
+            return { ...data, gitSource: { ...data.gitSource, downloadMode: 'directory', directoryKey: identity.key, treeSha: identity.treeSha } };
+          } catch (error) {
+            if (['REF_NOT_FOUND', 'REF_MISMATCH', 'PATH_NOT_FOUND', 'NO_SKILLS'].includes(error.code)) {
+              throw Object.assign(new Error('记录的分支、标签或 Skill 目录已不可用，请重新指定更新来源。'), { code: 'UPDATE_SOURCE_REQUIRED', cause: error });
+            }
+            if (error.code !== 'DIRECTORY_DOWNLOAD_LIMIT') throw error;
+            if (await window.skillStackFeedback?.confirmAction({
+              title: '该 Skill 文件太多，改用 Git 下载整仓？',
+              message: `${error.message} 若继续，将用 Git 下载同一分支或标签的完整仓库，只检查原 Skill 目录，不安装其他内容。`,
+              details: [{ label: '仓库', value: git.gitUrl }, { label: 'Skill 目录', value: skill.sourcePath }],
+              confirmLabel: '用 Git 下载整仓'
+            }) !== true) throw Object.assign(new Error('未授权下载整仓，已跳过；本地文件未修改。'), { code: 'SOURCE_DOWNLOAD_DECLINED' });
           }
-
-          const parentDir = path.dirname(skill.localPath);
-          // 执行安装（保留临时目录供该组后续技能使用）
-          await installFromPreview(previewData, [matched.name], [parentDir], gitUrl, onProgress, true);
-
-          results.success.push(skill.id);
-          if (onProgress) onProgress({ type: 'batch', text: `[批量] ✓ ${skill.name} 更新成功\n` });
-        } catch (innerErr) {
-          results.failed.push({ id: skill.id, error: innerErr.message });
-          if (onProgress) onProgress({ type: 'batch', text: `[批量] ✗ ${skill.name} 失败: ${innerErr.message}\n` });
+        }
+        try {
+          report('download', '正在下载仓库，以核对 Skill 内容…');
+          const data = await downloadSkillSource(git.gitUrl, onProgress && (event => onProgress({ stage: 'download', ...event })), git, inline);
+          return identity ? { ...data, expectedDirectoryIdentity: identity } : data;
+        }
+        catch (error) {
+          if (error.code === 'REF_NOT_FOUND' || error.code === 'REF_MISMATCH') {
+            throw Object.assign(new Error('记录的分支或标签不再可用，请为该技能重新指定更新来源。', { cause: error }), { code: 'UPDATE_SOURCE_REQUIRED' });
+          }
+          throw error;
         }
       }
-    } catch (repoErr) {
-      // 整个仓库克隆/预览失败
-      for (const skill of skills) {
-        results.failed.push({ id: skill.id, error: `仓库同步失败: ${repoErr.message}` });
-      }
-      if (onProgress) onProgress({ type: 'batch', text: `[批量] ✗ 仓库 ${gitUrl} 同步失败: ${repoErr.message}\n` });
-    } finally {
-      // 最后统一清理临时目录
-      if (previewData && previewData.tempDir) {
-        cancelPreview(previewData.tempDir);
-      }
-    }
+      if (!inline) window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: true } }));
+      try {
+        report('download', '需要下载发行包才能核对内容，尚未替换本地文件…');
+        const data = await prepareRelease(skill.sourceUrl, selection, onProgress, inline);
+        if (data.release.tag !== catalogRelease.releases[0].tag || data.release.kind !== skill.release.kind ||
+            (data.release.kind === 'asset' && data.release.assetName !== skill.release.assetName)) {
+          cancelPreview(data.tempDir);
+          throw new Error('发行包在检查后发生了变化，请重试；此次未更新。');
+        }
+        return data;
+      } finally { if (!inline) window.dispatchEvent(new CustomEvent('skill-download-state', { detail: { active: false } })); }
+    })());
   }
-
-  return results;
+  return previews.get(key);
 }
+
+function saveUpdateRegistry(registry) {
+  const temporary = path.join(SKILLS_DIR, `.registry-update-${randomUUID()}.tmp`);
+  try {
+    fs.writeFileSync(temporary, JSON.stringify(registry, null, 2), { flag: 'wx' });
+    fs.renameSync(temporary, REGISTRY_FILE);
+    MEM_REGISTRY = registry;
+  } finally {
+    try { fs.rmSync(temporary, { force: true }); } catch { /* Do not mask write failures. */ }
+  }
+}
+
+function readWritableRegistry() {
+  ensureRegistry();
+  const registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf8'));
+  if (!Array.isArray(registry)) throw new Error('技能注册记录无效，未保存。');
+  return registry;
+}
+
+let mutationQueue = Promise.resolve();
+function serializeMutation(work) {
+  const result = mutationQueue.then(work);
+  mutationQueue = result.catch(() => {});
+  return result;
+}
+
+async function getFreshSkills() {
+  CACHED_SKILLS = null;
+  MEM_REGISTRY = null;
+  return getSkillsList();
+}
+
+const recovery = require('./skill-recovery.cjs').createSkillRecovery({
+  getSkills: getFreshSkills, readOnlyRoots, describe: extractDescription,
+  readRegistry: readWritableRegistry, writeRegistry: saveUpdateRegistry,
+  invalidate: () => { CACHED_SKILLS = null; },
+  getTrashItem: () => {
+    const { shell } = require('electron');
+    return typeof shell?.trashItem === 'function' ? shell.trashItem.bind(shell) : null;
+  },
+  confirmUndo: ({ name, localPath, targetPath, backupPath, changesSource, currentSource, backupSource }) => window.skillStackFeedback?.confirmAction({
+    title: '恢复此 Skill 的上一版？',
+    message: '将用备份替换当前版本，并保留当前文件的副本。' + (changesSource ? ' 也会恢复备份中的来源关联，替换当前来源设置。' : ''),
+    details: [{ label: '技能', value: name }, { label: '原路径', value: localPath }, { label: '实际目录', value: targetPath }, { label: '上一版备份', value: backupPath },
+      ...(changesSource ? [{ label: '当前来源', value: currentSource }, { label: '备份来源', value: backupSource }] : [])],
+    confirmLabel: '恢复上一版'
+  }),
+  confirmPermanent: ({ name, targetPath }) => window.skillStackFeedback?.confirmAction({
+    title: '回收站不可用，仍要永久删除？',
+    message: '此 Skill 未能移入回收站。永久删除无法撤销，和普通卸载不同。',
+    details: [{ label: '技能', value: name }, { label: '实际目录', value: targetPath }],
+    confirmLabel: '永久删除', danger: true
+  })
+});
+
+async function uninstallSkill(id) {
+  try { return await recovery.uninstall(id); }
+  catch (error) {
+    if (error.code !== 'TRASH_UNAVAILABLE') throw error;
+    // A failed or uncertain recycle attempt never triggers permanent deletion.
+    return recovery.uninstall(id, { permanent: true });
+  }
+}
+
+async function replaceForUpdate({ skill, data, source, targetPath, contentHash, verify, verifyContents, onProgress, inline }) {
+  const base = path.dirname(targetPath);
+  const folder = path.basename(targetPath);
+  const description = await extractDescription(source);
+  const installedAt = skill.installedAt || new Date().toISOString();
+  const updatedAt = new Date().toISOString();
+  const release = data.release || null;
+  const identity = data.expectedDirectoryIdentity;
+  let gitSource = data.gitSource || null;
+  // A Git checkout can transform files or race with a moving branch. Only reuse
+  // the API identity after verifying the actual files from the checkout.
+  if (gitSource && identity && await matchesDirectoryManifest(source, identity.manifest)) {
+    gitSource = { ...gitSource, directoryKey: identity.key, treeSha: identity.treeSha };
+  }
+  const name = skill.name || folder;
+  const metadata = { name, description, source_url: skill.sourceUrl, installed_at: installedAt,
+    type: release ? 'release' : 'git', local_import: null, source_path: skill.sourcePath, git_source: gitSource, content_hash: contentHash, release };
+  const emit = detail => {
+    const event = { stage: 'install', label: name, unit: 'files', ...detail };
+    if (!inline) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: event }));
+    else onProgress?.({ ...event, text: Number.isInteger(event.current) ? `正在复制文件：${event.current}/${event.total}` : undefined });
+  };
+  emit({ state: 'start' });
+  try {
+    const installed = await require('./install.cjs').installFolderAsync(source, base, folder, {
+      updateOnly: true,
+      expectedDestination: targetPath,
+      beforeSwap: verify,
+      beforeReplace: verifyContents,
+      onProgress: emit,
+      prepareStage: stage => fs.promises.writeFile(path.join(stage, 'metadata.json'), JSON.stringify(metadata, null, 2), { flag: 'wx' }),
+      commit: () => {
+        const registry = JSON.parse(fs.readFileSync(REGISTRY_FILE, 'utf8'));
+        if (!Array.isArray(registry)) throw new Error('技能注册记录无效，未更新。');
+        const index = registry.findIndex(item => item.id === skill.id && path.relative(item.localPath, skill.localPath) === '');
+        if (index < 0 && registry.some(item => item.id === skill.id || path.relative(item.localPath, skill.localPath) === '')) {
+          throw new Error('技能注册记录已变化，请刷新后重试。');
+        }
+        const entry = { ...skill, name, description, release, gitSource, contentHash, localImport: null, associationPending: false, installedAt, updatedAt };
+        if (index < 0) registry.push(entry); else registry[index] = entry;
+        saveUpdateRegistry(registry);
+      }
+    });
+    CACHED_SKILLS = null;
+    emit({ state: 'done' });
+    if (installed.backupPath && onProgress) onProgress({ stage: 'install', type: 'info', text: `旧版本已保留备份：${installed.backupPath}\n` });
+    return installed;
+  } catch (error) {
+    CACHED_SKILLS = null;
+    emit({ state: 'error', error: error.message });
+    throw error;
+  }
+}
+
+const updater = createSkillUpdater({
+  getSkills: getFreshSkills, readOnlyRoots, getSource: getUpdateSource, replace: replaceForUpdate, cleanup: cancelPreview,
+  confirmRedirect: details => window.skillStackFeedback?.confirmRedirect(details),
+  confirmLocalChanges: details => window.skillStackFeedback?.confirmLocalChanges?.(details)
+});
+async function updateSkill(id, onProgress, options) {
+  try { return await updater.update(id, onProgress, options); }
+  catch (error) {
+    if (error.code !== 'UPDATE_SOURCE_REQUIRED') throw error;
+    const skill = (await getSkillsList()).find(item => item.id === id);
+    if (!skill) throw error;
+    let suggestedRepo = '';
+    try {
+      const { gitUrl } = parseGitHubSource(skill.sourceUrl);
+      if (gitUrl.startsWith('https://github.com/')) suggestedRepo = gitUrl.slice(0, -4);
+    } catch { /* Legacy records may not have a usable GitHub link. */ }
+    return { status: 'source-required', skillPath: skill.localPath, suggestedRepo, reason: error.message };
+  }
+}
+const batchUpdateSkills = updater.batch;
 
 // ========== 批量删除技能 ==========
 async function batchDeleteSkills(skillIds) {
-  const results = { success: [], failed: [] };
-  for (const id of skillIds) {
+  const results = { success: [], failed: [], skipped: [] };
+  const skills = new Map((await getFreshSkills()).map(skill => [skill.id, skill.name]));
+  for (const id of new Set(skillIds)) {
     try {
-      await uninstallSkill(id);
+      const result = await recovery.uninstall(id);
+      if (result.status === 'cancelled') { results.skipped.push({ id, name: skills.get(id), error: '已取消卸载。' }); continue; }
       results.success.push(id);
     } catch (err) {
-      results.failed.push({ id, error: err.message });
+      const group = ['READ_ONLY', 'TRASH_UNAVAILABLE'].includes(err.code) ? 'skipped' : 'failed';
+      results[group].push({ id, name: skills.get(id), error: err.message });
     }
   }
   return results;
@@ -1153,10 +1342,14 @@ function getSupportedAgents() {
 }
 
 const associations = require('./association.cjs').createAssociations({
-  getSkills: getSkillsList,
-  previewRepo: repo => previewSourceSkills(repo),
-  loadRegistry: getRawRegistry,
-  saveRegistry,
+  getSkills: getFreshSkills,
+  previewRepo: (repo, onProgress) => runDirectoryJob('验证 GitHub Skill 目录', (signal, progress) => directoryClient.list(repo, {
+    signal, onProgress: progress
+  }), onProgress, !!onProgress),
+  checkWritable: skill => identifyTarget(skill, readOnlyRoots, { allowRedirect: true }),
+  confirmRedirect: details => window.skillStackFeedback?.confirmRedirect({ ...details, sourceOnly: true }),
+  loadRegistry: readWritableRegistry,
+  saveRegistry: saveUpdateRegistry,
   invalidate: () => { CACHED_SKILLS = null; },
   cleanup: async dir => { try { await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 2, retryDelay: 100 }); } catch {} }
 });
@@ -1173,8 +1366,11 @@ window.preloadAPI = {
   addScanRoot: async value => { const result = await scanRoots.add(value); CACHED_SKILLS = null; return result; },
   removeScanRoot: async id => { await scanRoots.remove(id); CACHED_SKILLS = null; },
   chooseScanRoot: () => chooseImportPath({ title: '选择 AI 工具的 Skill 目录', properties: ['openDirectory'] }),
-  previewAssociation: (skillPath, repo) => associations.preview(skillPath, repo),
-  commitAssociation: (token, selectedPath) => associations.commit(token, selectedPath),
+  previewAssociation: (skillPath, repo, onProgress) => associations.preview(skillPath, repo, onProgress),
+  commitAssociation: (token, selectedPath) => serializeMutation(() => associations.commit(token, selectedPath)),
+  unlinkAssociation: skillPath => serializeMutation(() => associations.unlink(skillPath)),
+  getUndoInfo: id => recovery.getUndoInfo(id),
+  undoSkillUpdate: id => serializeMutation(() => recovery.undo(id)),
   getCodexPath: () => path.join(process.env.CODEX_HOME || path.join(require('os').homedir(), '.codex'), 'skills'),
   chooseImportTarget: () => chooseImportPath({ title: '选择安装目标目录', properties: ['openDirectory', 'createDirectory'] }),
   chooseLocalImport: async (kind) => {
@@ -1192,10 +1388,24 @@ window.preloadAPI = {
     return require('./docs.cjs').readDocs(skill.localPath);
   },
   resolveReleaseChoice,
-  cancelDownloads: () => { resolveReleaseChoice({ type: 'cancel' }); return Promise.all([downloader.cancelAll(), releaseClient.cancelAll()]); },
-  getSkillsList, getSupportedAgents, previewSkills, installFromPreview, distributeSkill, cancelPreview,
-  openLocalPath, openUrl, selectSavePath, uninstallSkill, updateSkill, batchUpdateSkills, batchDeleteSkills,
-  exportSkillsConfig, importSkillsConfig, saveFileDialog, migrateLegacyData,
+  discardDirectoryCatalog,
+  estimateInstallFromPreview,
+  cancelDownloads: () => {
+    resolveReleaseChoice({ type: 'cancel' });
+    const jobs = [...directoryJobs];
+    for (const job of jobs) job.controller.abort();
+    return Promise.all([downloader.cancelAll(), releaseClient.cancelAll(), Promise.allSettled(jobs.map(job => job.done))]);
+  },
+  getSkillsList, getSupportedAgents, previewSkills, cancelPreview,
+  installFromPreview: (...args) => serializeMutation(() => installFromPreview(...args)),
+  installConfirmedPreview: (preview, names, targets, repo, plan, progress) => serializeMutation(() => installSelected(preview, names, targets, repo, progress, false, plan)),
+  distributeSkill: (...args) => serializeMutation(() => distributeSkill(...args)),
+  openLocalPath, openUrl, selectSavePath,
+  uninstallSkill: id => serializeMutation(() => uninstallSkill(id)),
+  updateSkill: (...args) => serializeMutation(() => updateSkill(...args)),
+  batchUpdateSkills: (...args) => serializeMutation(() => batchUpdateSkills(...args)),
+  batchDeleteSkills: ids => serializeMutation(() => batchDeleteSkills(ids)),
+  exportSkillsConfig, importSkillsConfig: (...args) => serializeMutation(() => importSkillsConfig(...args)), saveFileDialog, migrateLegacyData,
   refreshRegistry: async () => {
     CACHED_SKILLS = null;
     ensureRegistry();

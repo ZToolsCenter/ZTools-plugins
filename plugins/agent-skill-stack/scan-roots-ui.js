@@ -22,7 +22,7 @@
     const title = node('h2', '扫描目录');
     title.id = 'scan-roots-title';
     dialog.setAttribute('aria-labelledby', title.id);
-    const hint = node('p', '只扫描选定目录，DeepSeek需指定实际客户端目录；不删除Skill', 'scan-roots-hint');
+    const hint = node('p', '扫描是只读的。移除扫描目录只会删除配置，不会删除本地 Skill。', 'scan-roots-hint');
     const list = node('div', undefined, 'scan-roots-list');
     list.setAttribute('aria-label', '已配置的扫描目录');
     const form = node('form', undefined, 'scan-roots-form');

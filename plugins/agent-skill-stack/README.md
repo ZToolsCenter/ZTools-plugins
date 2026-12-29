@@ -1,47 +1,67 @@
 # SkillStack · 技能工作台
 
-在 ZTools 里集中管理多个 AI 工具的 Skill：从 GitHub 或本地导入，预览后按需安装到 Codex、Claude Code 等工具的技能目录。
+![SkillStack：在 ZTools 中发现、导入和分发 AI 工具的 Skill](./docs/images/skillstack-banner.svg)
 
-当前版本：**2.5.0（测试候选）** · 插件 ID：`agent-skill-stack` · 插件作者：**Joel**
+在 **ZTools** 里集中管理 Codex、Claude Code 等 AI 工具的 Skill。不用逐个找技能目录：先预览来源，再选择要安装的 Skill 和目标工具。
+
+**开发版本：2.5.1 · 当前下载安装包：2.5.0 · 平台：Windows · 作者：ZJHAO(Joel)**
+
+[下载安装包](https://github.com/ZJHAO233/skillstack/releases/tag/v2.5.0) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/ZJHAO233/skillstack/issues)
 
 ## 能做什么
 
-- **查看本机技能**：按工具查看已发现的 Skill，并打开目录或查看说明。
-- **预览并导入**：支持 GitHub 仓库、本地文件夹和 ZIP，先选择要导入的 Skill，再选择安装目标。
-- **维护与分发**：将技能分发到其他工具；对支持的来源进行更新，或卸载不再使用的技能。
-- **导入与导出配置**：保存安装来源和目标等信息；导出的 JSON 不含 Skill 源文件。
+| 你想做的事 | SkillStack 提供的功能 |
+| --- | --- |
+| 找到本机已有的 Skill | 按 AI 工具查看技能；可添加自定义只读扫描目录、打开技能目录、查看说明或设置本地昵称。 |
+| 安装新的 Skill | 支持 GitHub 仓库、本地文件夹和 ZIP。可先浏览 GitHub Skill 目录，查看所选文件数量和预计大小，再确认实际安装位置及同名备份。整仓下载会另行确认。 |
+| 更新已有的 Skill | 手动检查单项或批量更新；只读目录跳过，能用文件清单或附件校验值确认未变化时不下载、不重装。单项进度在弹窗内显示，批量操作会列出未完成的项目及原因。通过「来源与版本」可取消 GitHub 关联（保留文件）或从备份恢复上一版。 |
+| 整理多个工具的技能 | 将已有 Skill 分发到其他工具，也可卸载可写目录中的技能，包括扫描发现但未登记的 Skill。同名安装或更新会保留旧目录的备份。 |
+| 迁移安装配置 | 用 JSON 导入、导出技能名称、来源和目标信息。导出的是配置，**不包含 Skill 文件本身**。 |
 
-## 安装与试用
+## 界面预览
 
-本项目面向 **[ZToolsCenter 客户端](https://github.com/ZToolsCenter/ZTools)**。建议先在 Windows 上试用；macOS 和 Linux 的客户端兼容性尚未确认。
+| 从 GitHub 导入 | 添加只读扫描目录 |
+| :---: | :---: |
+| <img src="./docs/images/github-import.png" width="410" alt="在 SkillStack 中输入 GitHub 仓库地址，进入导入预览" /> | <img src="./docs/images/scan-directories.png" width="410" alt="在 SkillStack 中选择 AI 客户端并指定只读扫描目录" /> |
 
-1. 克隆本仓库，或通过 GitHub 下载 ZIP 后解压。
-2. 打开 ZTools 的「开发者工具 → 应用开发」，添加本地项目，选择 [plugin.json](./plugin.json)。
-3. 点击 **安装（开发模式）**。回到 ZTools 主搜索框，输入 `skillstack` 或 `技能工作台` 打开插件。
-4. 首次试用建议导入一个包含 `SKILL.md` 的示例文件夹，选择自建的测试目录，检查安装与卸载是否符合预期。
+## 安装与使用
 
-通过 Git 克隆仓库源码时，需要本机已安装 Git 并能访问 GitHub。本地文件夹和 ZIP 导入无需访问 GitHub。
+本插件面向 [ZToolsCenter 客户端](https://github.com/ZToolsCenter/ZTools)，当前仅声明支持 Windows。
+
+**普通用户**：到 [GitHub Releases](https://github.com/ZJHAO233/skillstack/releases) 下载 `skillstack-2.5.0-win32.zpx`，双击安装，或用 ZTools 的本地插件安装入口打开。GitHub Release 是独立下载渠道，不代表已在 ZTools 插件市场上架。
+
+**开发模式**：
+
+1. 克隆仓库，或在 GitHub 页面选择 **Code → Download ZIP**，下载后解压。
+2. 在 ZTools 中打开 **开发者工具 → 应用开发**，添加本地项目，选择 [插件清单](./plugin.json)。
+3. 点击 **安装（开发模式）**，然后在 ZTools 主搜索框输入 `skillstack` 或 `技能工作台`。
+4. 第一次使用，建议找一个含 `SKILL.md` 的示例文件夹或 ZIP，预览后安装到自建的测试目录。
+
+在 ZTools 搜索框粘贴 GitHub 仓库链接，也可以触发快捷安装入口。选择通过 Git 获取仓库源码时，需要本机已安装 Git；导入本地文件夹或 ZIP 不需要访问 GitHub。
+
+**大仓库**：没有合适的 Release ZIP 时，选「浏览 Skill 目录」，勾选需要的项目再安装。此方式不需要 Git，仅支持可通过 GitHub 公共 API 读取的子目录；不会自动下载整个仓库。仓库根目录的 Skill 可以改选作者附件，或确认下载完整源码。如果 Skill 依赖其目录之外的文件，优先使用作者提供的安装包，或按仓库说明安装依赖。
+
+## 数据与权限
+
+- 扫描会读取配置的技能目录；安装、更新、分发和卸载会修改对应的本地目录。卸载优先使用系统回收站；批量卸载不会永久删除。若宿主不支持回收站，单项卸载必须再次明确确认才会永久删除。恢复上一版会另存操作前的 Skill 文件。
+- GitHub 导入与更新会访问 GitHub 及其相关下载域名。预览不代表内容已经过安全审核，请仅从可信来源安装 Skill。
+- 上游未变时保留本地文件；上游和本地都改过，或无法判断本地是否改过时，单项检查更新默认「保留本地」，也可选择「备份并替换」。批量更新跳过这些 Skill 并注明原因，不会尝试合并。
+- 之前的自定义版本和本版仍共用 `~/.ai-skills-manager`，不要同时使用两个版本修改这份记录。新版迁移不会覆盖已有注册表或删除旧注册表；界面昵称等数据不保证迁移。
 
 ## 开发与验证
 
-本仓库基于 SkillHub 2.4.0 的安装包整理，包含可读的本地逻辑和已编译的 Vue 前端。未找到原始 Vue 组件和构建配置，因此可以直接加载试用，但**目前无法从仓库重新构建前端**。
+仓库包含可读的本地逻辑和已编译的 Vue 前端，可直接通过 ZTools 加载试用。目前未包含原始 Vue 工程与构建配置，无法从本仓库重新编译前端。
 
-在项目根目录使用 Node.js 运行自动检查：
+在项目根目录运行：
 
 ```powershell
-node --test tests/release.test.cjs
+node --test tests/*.test.cjs
 ```
 
-自动检查覆盖插件入口、显示名称、保存对话框调用及旧记录迁移，不替代客户端实测。见 [更新记录](./CHANGELOG.md) 和 [发布检查清单](./RELEASE-CHECKLIST.md)。
-
-## 数据与网络
-
-- 安装、分发、更新和卸载会修改涉及的本地目录。仅从可信来源安装 Skill；预览不代表内容经过安全验证。
-- GitHub 导入会访问 GitHub 及相关下载域名。
-- 新旧版插件 ID 不同，但仍使用 `~/.ai-skills-manager` 保存历史数据，不要同时用两个版本修改。新版迁移会保留旧注册表；旧版界面昵称等数据不保证迁移。
+自动检查覆盖插件入口、旧记录迁移与手动更新规则，不替代 ZTools 客户端实测。
 
 ## 许可与反馈
 
-本仓库尚未声明项目级开源许可证；第三方依赖保留原许可，见 [JSZip 许可](./vendor/JSZip-LICENSE.txt)。
+本仓库尚未声明项目级开源许可证。第三方依赖保留原许可，见 [JSZip 许可](./vendor/JSZip-LICENSE.txt)。
 
-欢迎在 [GitHub Issues](https://github.com/ZJHAO233/skillstack/issues) 反馈问题。请附上系统、ZTools 版本和复现步骤，避免贴出私有目录、令牌或未公开的 Skill 内容。
+反馈问题时，请附上 Windows 和 ZTools 版本、复现步骤及相关报错。请勿附带私有仓库地址、令牌或未公开的 Skill 内容。

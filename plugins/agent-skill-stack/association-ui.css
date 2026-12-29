@@ -23,7 +23,18 @@
 .association-candidate strong,.association-candidate small { display: block; }
 .association-candidate small { color: #64748b; margin-top: 3px; }
 .association-warning { padding: 10px 12px; margin: 16px 0; border: 1px solid #fcd34d; border-radius: 8px; color: #92400e; background: #fffbeb; }
+.skill-update-progress-dialog { width: 460px; }
+.association-progress { margin: 14px 0; padding: 12px; border: 1px solid #e2e8f0; border-radius: 8px; background: #f8fafc; }
+.association-stage { margin: 0 0 6px; color: #0f172a; font: 600 13px/1.5 system-ui, sans-serif; }
+.association-progress progress { display: block; width: 100%; height: 10px; accent-color: #4f46e5; }
+.association-metrics,.association-progress-detail { margin: 6px 0 0; overflow-wrap: anywhere; }
+.association-metrics { color: #475569; font-variant-numeric: tabular-nums; }
+.association-metrics:empty,.association-status:empty { display: none; }
+.association-progress-detail { color: #64748b; white-space: pre-wrap; }
 .association-status { min-height: 20px; margin: 14px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.association-status[data-tone="success"] { color: #047857; }
+.association-status[data-tone="warning"] { color: #92400e; }
+.association-status[data-tone="error"] { color: #b91c1c; }
 .association-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 14px; border-top: 1px solid #e2e8f0; }
 body:has(.skills-container.dark-theme) .skill-association-dialog { background: #1e293b; color: #cbd5e1; border-color: #334155; color-scheme: dark; }
 body:has(.skills-container.dark-theme) .skill-association-dialog h2 { color: #f1f5f9; }
@@ -34,4 +45,11 @@ body:has(.skills-container.dark-theme) .skill-association-dialog .association-pr
 body:has(.skills-container.dark-theme) .association-candidate:hover,body:has(.skills-container.dark-theme) .skill-association-dialog button:hover:not(:disabled),.skills-container.dark-theme .skill-association-button:hover { background: #312e55; color: #c7d2fe; }
 .skills-container.dark-theme .skill-association-button { color: #94a3b8; }
 body:has(.skills-container.dark-theme) .association-warning { background: #422f16; border-color: #a16207; color: #fde68a; }
+body:has(.skills-container.dark-theme) .association-progress { background: #182333; border-color: #475569; }
+body:has(.skills-container.dark-theme) .association-stage { color: #f1f5f9; }
+body:has(.skills-container.dark-theme) :is(.association-metrics,.association-progress-detail) { color: #a8b5c9; }
+body:has(.skills-container.dark-theme) .association-progress progress { accent-color: #a5b4fc; }
+body:has(.skills-container.dark-theme) .association-status[data-tone="success"] { color: #6ee7b7; }
+body:has(.skills-container.dark-theme) .association-status[data-tone="warning"] { color: #fde68a; }
+body:has(.skills-container.dark-theme) .association-status[data-tone="error"] { color: #fca5a5; }
 @media (max-width: 480px) { .skill-association-dialog { padding: 18px; } .association-repo-row { flex-wrap: wrap; } }

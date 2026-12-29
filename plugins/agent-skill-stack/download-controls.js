@@ -27,7 +27,7 @@
     const total = progress.total;
     const measured = Number.isFinite(current) && current >= 0 && Number.isFinite(total) && total > 0;
     if (measured) { meter.max = total; meter.value = Math.min(current, total); }
-    status.textContent = label + (measured ? ' · ' + current + ' / ' + total + (progress.stage === 'download' ? ' 字节' : ' 文件') : ' · 正在处理，等待实际进度…');
+    status.textContent = label + (measured ? ' · ' + current + ' / ' + total + (progress.unit === 'files' || progress.stage !== 'download' ? ' 文件' : ' 字节') : ' · 正在处理，等待实际进度…');
   });
   const metadata = window.preloadAPI?.pluginMetadata;
   if (metadata) {
@@ -38,32 +38,55 @@
   }
   const dialog = document.createElement('dialog'); dialog.id = 'release-picker';
   const heading = document.createElement('h2'); heading.textContent = '选择 Skill 下载方式';
+  heading.id = 'release-picker-title'; dialog.setAttribute('aria-labelledby', heading.id);
   const hint = document.createElement('p'); const list = document.createElement('div'); list.className = 'release-assets';
+  hint.id = 'release-picker-hint'; dialog.setAttribute('aria-describedby', hint.id);
   const actions = document.createElement('div'); actions.className = 'release-actions';
-  const source = document.createElement('button'); source.textContent = '使用仓库源码（可能较大）';
+  const browse = document.createElement('button'); browse.textContent = '浏览 Skill 目录'; browse.className = 'browse-skill-directories';
+  const source = document.createElement('button'); source.textContent = '下载整个仓库…';
   const cancel = document.createElement('button'); cancel.textContent = '取消';
-  actions.append(source, cancel); dialog.append(heading, hint, list, actions); document.body.append(dialog);
+  cancel.autofocus = true;
+  actions.append(cancel, source); dialog.append(heading, hint, list, actions); document.body.append(dialog);
   const finish = choice => { dialog.close(); window.preloadAPI.resolveReleaseChoice(choice); };
-  cancel.onclick = () => finish({ type: 'cancel' }); source.onclick = () => finish({ type: 'source' });
+  const confirmWhole = async (choice, message) => {
+    const approved = await window.skillStackFeedback?.confirmAction({ title: '下载整份源码？', message, confirmLabel: '下载整仓' });
+    if (approved && dialog.open) finish(choice);
+  };
+  cancel.onclick = () => finish({ type: 'cancel' });
+  browse.onclick = () => finish({ type: 'directories' });
+  source.onclick = () => confirmWhole({ type: 'source' }, '即使稍后只安装一个 Skill，也会先下载仓库当前版本的全部文件。');
   dialog.oncancel = e => { e.preventDefault(); finish({ type: 'cancel' }); };
   window.addEventListener('skill-release-choice', e => {
     list.replaceChildren();
     const releases = e.detail.releases || [];
-    hint.textContent = e.detail.error ? '无法查询发行附件：' + e.detail.error : releases.some(r => r.assets.length) ? '以下是作者上传的 ZIP 附件，不含自动生成的 Source code。附件不一定都是 Skill 包，选择后将检查内容。' : releases.some(r => r.source) ? '作者未上传 ZIP 发行附件。可选择下方版本源码快照（可能包含整个仓库），也可使用仓库源码或取消。' : '未找到可用的 ZIP 发行附件或版本源码快照。你可以明确选择仓库源码，或取消。';
+    browse.hidden = !e.detail.canBrowse;
+    const hasAssets = releases.some(r => r.assets.length);
+    hint.textContent = (e.detail.error ? '查不到 Release 附件：' + e.detail.error + ' ' : hasAssets
+      ? '优先考虑作者上传、与所需 Skill 对应的小 ZIP。附件可能包含多个 Skill，下载后会预览内容。'
+      : '没有可用的作者 ZIP 附件。') + (e.detail.canBrowse ? ' 也可以先浏览目录，再下载选中的 Skill。' : ' 若要继续，请明确选择下载整仓。');
+    if (hasAssets) {
+      const label = document.createElement('strong'); label.textContent = '作者上传的 Release ZIP'; list.append(label);
+    }
     for (const release of releases) for (const asset of release.assets) {
       const item = document.createElement('button'); item.type = 'button';
       item.textContent = release.tag + ' · ' + asset.name + ' · ' + (asset.size / 1048576).toFixed(1) + ' MB';
       item.onclick = () => finish({ type: 'release', assetId: asset.id }); list.append(item);
     }
-    for (const release of releases) if (release.source) {
-      const item = document.createElement('button'); item.type = 'button';
-      item.textContent = release.tag + ' · 源码快照 ZIP（可能包含整个仓库，非精简安装包）';
-      item.onclick = () => finish({ type: 'snapshot', tag: release.tag }); list.append(item);
+    if (e.detail.canBrowse) list.append(browse);
+    const snapshots = releases.filter(release => release.source);
+    if (snapshots.length) {
+      const label = document.createElement('strong'); label.textContent = '整仓备选：Release 源码快照'; list.append(label);
     }
-    dialog.showModal();
+    for (const release of snapshots) {
+      const item = document.createElement('button'); item.type = 'button';
+      item.textContent = release.tag + ' · 整仓源码 ZIP…';
+      item.onclick = () => confirmWhole({ type: 'snapshot', tag: release.tag }, `将下载 ${release.tag} 的整仓源码快照，而不是单个 Skill 的安装包。`); list.append(item);
+    }
+    if (!dialog.open) dialog.showModal();
   });
   const docs = document.createElement('dialog'); docs.id = 'skill-docs';
   const docsTitle = document.createElement('h2'); docsTitle.textContent = 'Skill 使用说明';
+  docsTitle.id = 'skill-docs-title'; docs.setAttribute('aria-labelledby', docsTitle.id);
   const tabs = document.createElement('div'); tabs.className = 'release-actions';
   const content = document.createElement('pre');
   const close = document.createElement('button'); close.textContent = '关闭'; close.onclick = () => docs.close();
@@ -88,6 +111,7 @@
   });
   const nicknameDialog = document.createElement('dialog'); nicknameDialog.id = 'skill-nickname';
   const nicknameTitle = document.createElement('h2'); nicknameTitle.textContent = 'Skill 昵称';
+  nicknameTitle.id = 'skill-nickname-title'; nicknameDialog.setAttribute('aria-labelledby', nicknameTitle.id);
   const nicknameInput = document.createElement('input'); nicknameInput.type = 'text'; nicknameInput.maxLength = 60; nicknameInput.placeholder = '最多 60 字，留空恢复原名'; nicknameInput.setAttribute('aria-label', 'Skill 昵称');
   const nicknameHint = document.createElement('p'); nicknameHint.textContent = '仅保存在本插件的本机存储，不修改 Skill 文件。';
   const nicknameSave = document.createElement('button'); nicknameSave.textContent = '保存昵称';

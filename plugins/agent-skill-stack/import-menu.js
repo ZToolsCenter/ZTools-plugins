@@ -19,6 +19,12 @@
   let menu = null;
   let github = null;
   let bypass = false;
+  window.addEventListener('skillstack-feedback-error', event => {
+    if (!github?.busy || event.detail.title !== '预览失败') return;
+    github.error = event.detail.message;
+    github.status.textContent = `预览失败：${github.error}`;
+    event.preventDefault();
+  });
   const originalControls = () => ({
     input: document.querySelector('.control-panel .install-box input'),
     submit: document.querySelector('.control-panel .install-box button.btn-glow')
@@ -57,7 +63,7 @@
       }
       if (github.started && originalInput && !originalInput.disabled) {
         github.busy = false;
-        github.status.textContent = '未能生成仓库预览，请按错误提示检查地址后重试。';
+        github.status.textContent = github.error ? `预览失败：${github.error}` : '未能生成仓库预览，请检查地址后重试。';
       }
     }
     github.input.disabled = github.busy || !!(originalInput && originalInput.disabled);
@@ -71,9 +77,9 @@
     const heading = node('h2', '从 GitHub 导入');
     heading.id = 'skill-import-github-heading';
     dialog.setAttribute('aria-labelledby', heading.id);
-    const hint = node('p', '输入 GitHub 仓库根地址，预览后选择技能与安装目录。', 'skill-import-hint');
+    const hint = node('p', '粘贴 GitHub 仓库或 Skill 子目录链接，再选择下载方式。', 'skill-import-hint');
     const form = node('form');
-    const label = node('label', 'GitHub 仓库根地址');
+    const label = node('label', 'GitHub 仓库或子目录链接');
     label.htmlFor = 'skill-import-github-url';
     const input = node('input');
     input.id = label.htmlFor;
@@ -83,8 +89,10 @@
     input.spellcheck = false;
     input.placeholder = 'https://github.com/owner/repository';
     const status = node('p', '', 'skill-import-status');
+    status.id = 'skill-import-github-status';
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
+    input.setAttribute('aria-describedby', status.id);
     const actions = node('div', undefined, 'skill-import-actions');
     const cancel = button('取消', closeGithub);
     const submit = node('button', '预览仓库', 'skill-import-primary');
@@ -97,12 +105,11 @@
     form.addEventListener('submit', async event => {
       event.preventDefault();
       if (!github || submit.disabled) return;
-      let url;
+      const value = input.value.trim();
       try {
-        url = new URL(input.value.trim());
-        if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.port || url.username || url.password || url.search || url.hash || !/^\/[^/\s]+\/[^/\s]+\/?$/.test(url.pathname)) throw new Error();
+        if (!/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+(?:\/tree\/[^\s?#\\]+)?\/?$/i.test(value)) throw new Error();
       } catch {
-        status.textContent = '请输入 HTTPS GitHub 仓库根地址，不包含分支、子目录或查询参数。';
+        status.textContent = '请输入 HTTPS GitHub 仓库、分支、标签或子目录链接，不含查询参数。';
         input.focus();
         return;
       }
@@ -111,9 +118,10 @@
       const state = github;
       state.busy = true;
       state.started = false;
+      state.error = '';
       status.textContent = '正在读取仓库并查找技能，请稍候…';
       syncGithub();
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(originalInput, url.href.replace(/\/$/, ''));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(originalInput, value);
       originalInput.dispatchEvent(new Event('input', { bubbles: true }));
       await Promise.resolve();
       if (originalSubmit.disabled) {

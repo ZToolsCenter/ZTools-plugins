@@ -4,14 +4,14 @@ const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { parseGitHubSource, displayGitSource } = require('./git-source.cjs');
 const MAX_METADATA = 1024 * 1024;
 const TTL = 10 * 60 * 1000;
 
 function repository(value) {
-  if (typeof value !== 'string') throw new Error('Invalid GitHub repository');
-  const match = value.match(/^(?:https:\/\/github\.com\/)?([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
-  if (!match || match[2] === '.' || match[2] === '..') throw new Error('Invalid GitHub repository');
-  return `https://github.com/${match[1]}/${match[2]}`;
+  if (typeof value !== 'string' || !/^https:\/\/github\.com\//i.test(value)) throw new Error('请输入 HTTPS GitHub 仓库、分支或标签链接。');
+  parseGitHubSource(value);
+  return value;
 }
 function samePath(a, b) { return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b; }
 async function identity(localPath) {
@@ -62,7 +62,7 @@ function candidate(skill) {
   return { name: skill.name, path: skill.path, description: skill.description };
 }
 
-function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry, invalidate = () => {}, cleanup = tempDir => fs.rm(tempDir, { recursive: true, force: true }) }) {
+function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry, checkWritable = async () => {}, confirmRedirect, invalidate = () => {}, cleanup = tempDir => fs.rm(tempDir, { recursive: true, force: true }) }) {
   const pending = new Map();
   let commits = Promise.resolve();
   async function resolveSkill(skillPath) {
@@ -72,21 +72,23 @@ function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry
     if (!skill) throw new Error('Unknown skill');
     return skill;
   }
-  async function preview(skillPath, repo) {
+  async function preview(skillPath, repo, onProgress) {
     const skill = await resolveSkill(skillPath);
+    await checkWritable(skill);
     const root = await identity(skill.localPath);
     const normalizedRepo = repository(repo);
     let result;
     let token;
     try {
-      result = await previewRepo(normalizedRepo);
+      result = await previewRepo(normalizedRepo, onProgress);
+      if (!result.gitSource?.ref) throw new Error('无法确认仓库分支或标签，关联没有保存。');
       const skills = result.skills.map(candidate);
       if (!skills.length) throw new Error('No repository skills found');
       await verifyRoot(skill.localPath, root);
       for (const [key, record] of pending) if (record.expires <= Date.now()) pending.delete(key);
       token = randomUUID();
-      pending.set(token, { localPath: skill.localPath, id: skill.id, root, repo: normalizedRepo, skills, expires: Date.now() + TTL });
-      return { token, skills: skills.map(item => ({ ...item })), repo: normalizedRepo };
+      pending.set(token, { localPath: skill.localPath, id: skill.id, root, gitSource: result.gitSource, skills, expires: Date.now() + TTL });
+      return { token, skills: skills.map(item => ({ ...item })), repo: normalizedRepo, ref: result.gitSource.ref, kind: result.gitSource.kind };
     } finally {
       if (result && result.tempDir) {
         try { await cleanup(result.tempDir); } catch {}
@@ -100,37 +102,60 @@ function createAssociations({ getSkills, previewRepo, loadRegistry, saveRegistry
     pending.delete(token);
     const skill = await resolveSkill(record.localPath);
     if (skill.id !== record.id) throw new Error('Skill identity changed');
-    const validate = () => verifyRoot(record.localPath, record.root);
+    const sourceUrl = displayGitSource(record.gitSource, selectedPath);
+    const gitSource = { ...record.gitSource, downloadMode: selectedPath === '.' ? 'repository' : 'directory' };
+    return writeSource(skill, record.root, { sourceUrl, release: null, sourcePath: selectedPath, gitSource, contentHash: null, associationPending: true });
+  }
+  async function unlink(skillPath) {
+    const skill = await resolveSkill(skillPath);
+    const root = await identity(skill.localPath);
+    if (!skill.release && !skill.gitSource && !/^https:\/\/github\.com\//i.test(skill.sourceUrl || '')) return { changed: false };
+    const result = await writeSource(skill, root, { sourceUrl: '未注册', release: null, sourcePath: null, gitSource: null, contentHash: null, associationPending: false });
+    return result === false ? { changed: false, cancelled: true } : { changed: true };
+  }
+  async function writeSource(skill, root, source) {
+    const validate = async () => {
+      const target = await checkWritable(skill);
+      await verifyRoot(skill.localPath, root);
+      return target;
+    };
+    const target = await validate();
+    if (target?.redirected && await confirmRedirect?.({ name: skill.name, originalPath: skill.localPath, actualPath: target.real }) !== true) return false;
     await validate();
-    const file = path.join(record.root.realPath, 'metadata.json');
+    const file = path.join(root.realPath, 'metadata.json');
     const backup = await readMetadata(file);
     const metadata = backup === null ? {} : JSON.parse(backup.toString('utf8'));
     if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) throw new Error('Invalid skill metadata');
     const registry = await loadRegistry();
-    const index = registry.findIndex(item => item.localPath === record.localPath);
-    const entry = { ...(index < 0 ? skill : registry[index]), id: (index < 0 ? skill.id : registry[index].id) || randomUUID(), sourceUrl: record.repo, release: null, sourcePath: selectedPath, associationPending: true };
+    const redirectedRegistry = item => typeof item.localPath === 'string' && samePath(item.localPath, skill.localPath);
+    const index = registry.findIndex(redirectedRegistry);
+    const entry = { ...(index < 0 ? skill : registry[index]), id: (index < 0 ? skill.id : registry[index].id) || randomUUID(), ...source };
     const nextRegistry = registry.map(item => ({ ...item }));
     if (index < 0) nextRegistry.push(entry); else nextRegistry[index] = entry;
-    const updated = { ...metadata, source_url: record.repo, type: 'git', release: null, source_path: selectedPath, associated_at: new Date().toISOString() };
+    const updated = { ...metadata, source_url: source.sourceUrl, type: source.gitSource ? 'git' : 'local', release: null, source_path: source.sourcePath, git_source: source.gitSource, content_hash: null };
+    if (source.gitSource) updated.associated_at = new Date().toISOString();
+    else delete updated.associated_at;
     await atomicWrite(file, JSON.stringify(updated, null, 2), validate);
     try { await validate(); await saveRegistry(nextRegistry); }
     catch (error) {
       try {
         if (backup === null) { await validate(); await fs.unlink(file); }
         else await atomicWrite(file, backup, validate);
-      } catch (rollbackError) { throw new AggregateError([error, rollbackError], 'Association failed and metadata rollback failed'); }
+      } catch (rollbackError) { throw new AggregateError([error, rollbackError], '保存来源失败，且无法恢复原元数据。'); }
       throw error;
     }
     await invalidate();
     return entry;
   }
+  function serialize(operation) {
+    const result = commits.then(operation);
+    commits = result.catch(() => {});
+    return result;
+  }
   return {
     preview,
-    commit(token, selectedPath) {
-      const result = commits.then(() => commit(token, selectedPath));
-      commits = result.catch(() => {});
-      return result;
-    }
+    commit: (token, selectedPath) => serialize(() => commit(token, selectedPath)),
+    unlink: skillPath => serialize(() => unlink(skillPath))
   };
 }
 

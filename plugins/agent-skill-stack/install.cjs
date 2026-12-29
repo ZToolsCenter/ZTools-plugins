@@ -94,11 +94,11 @@ function installFolder(sourcePath, baseDir, skillName, { fs: io = fs } = {}) {
   }
 }
 
-async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress } = {}) {
+async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress, beforeSwap, beforeReplace, prepareStage, commit, updateOnly = false, expectedDestination, expectedBackup } = {}) {
   if (typeof skillName !== 'string' || !skillName || skillName === '.' || skillName === '..' ||
       /[<>:"/\\|?*\x00-\x1f]/.test(skillName) || /[. ]$/.test(skillName) ||
       /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(skillName) ||
-      /^\.skill-(?:install|backup)-/i.test(skillName)) {
+      /^\.skill-(?:install|backup|undo)-/i.test(skillName)) {
     throw new Error('技能名称必须是安全的文件夹名称，不能包含路径或系统保留名称。');
   }
   const io = fs.promises;
@@ -118,6 +118,9 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress }
     if (stat && (stat.isSymbolicLink() || !stat.isDirectory())) {
       throw new Error(`安装目标必须是普通目录，不能是符号链接或目录联接：${destination}`);
     }
+    if (typeof expectedBackup === 'boolean' && !!stat !== expectedBackup) {
+      throw new Error('安装目标的备份状态已变化，请重新预览并确认。');
+    }
     return stat;
   }
   const entries = [];
@@ -130,7 +133,9 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress }
     entries.push({ relative, directory: stat.isDirectory(), size: stat.size });
     if (stat.isDirectory()) {
       for (const name of await io.readdir(target)) {
-        if (name.toLowerCase() !== '.git') await collect(path.join(target, name), path.join(relative, name));
+        if (name.toLowerCase() !== '.git' && !(updateOnly && !relative && name.toLowerCase() === 'metadata.json')) {
+          await collect(path.join(target, name), path.join(relative, name));
+        }
       }
     } else {
       total++;
@@ -141,7 +146,7 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress }
     await collect(sourcePath);
     if (!entries[0].directory) throw new Error('安装源必须是文件夹。');
     const source = await io.realpath(sourcePath);
-    await io.mkdir(baseDir, { recursive: true });
+    if (!updateOnly) await io.mkdir(baseDir, { recursive: true });
     const base = await io.realpath(baseDir);
     const relativeBase = path.relative(source, base);
     if (!relativeBase || (!relativeBase.startsWith(`..${path.sep}`) && relativeBase !== '..' && !path.isAbsolute(relativeBase))) {
@@ -152,7 +157,12 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress }
       destinationName = (await io.readdir(base)).find(name => name.toLowerCase() === skillName.toLowerCase()) || skillName;
     }
     destination = path.join(base, destinationName);
-    await checkDestination();
+    if (expectedDestination && path.relative(expectedDestination, destination) !== '') {
+      throw new Error('实际安装目录与确认的目标不一致，未替换。');
+    }
+    if (updateOnly && !(await checkDestination())) throw new Error('原安装目录不存在，未更新。');
+    if (!updateOnly) await checkDestination();
+    if (beforeSwap) await beforeSwap();
     stage = await io.mkdtemp(path.join(base, '.skill-install-'));
     let current = 0;
     let bytes = 0;
@@ -174,13 +184,27 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress }
         progress();
       }
     }
+    if (prepareStage) await prepareStage(stage);
+    if (beforeSwap) await beforeSwap();
+    if (expectedDestination && path.relative(base, await io.realpath(baseDir)) !== '') {
+      throw new Error('实际安装目录与确认的目标不一致，未替换。');
+    }
     if (await checkDestination()) {
       backupPath = path.join(base, `.skill-backup-${skillName}-${randomUUID()}`);
+      if (beforeReplace) await beforeReplace();
       await io.rename(destination, backupPath);
       movedOld = true;
-    }
+    } else if (updateOnly) throw new Error('原安装目录已消失，未更新。');
     if (await statIfPresent(destination)) throw new Error(`安装目标已发生变化：${destination}`);
     await io.rename(stage, destination);
+    if (commit) {
+      try { commit(); }
+      catch (error) {
+        try { await io.rename(destination, stage); }
+        catch { stage = undefined; }
+        throw error;
+      }
+    }
     stage = undefined;
     return backupPath ? { destination, backupPath } : { destination };
   } catch (cause) {

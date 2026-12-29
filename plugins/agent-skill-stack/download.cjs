@@ -3,6 +3,8 @@
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { StringDecoder } = require('node:string_decoder');
+const { readGitSource, validateGitRef } = require('./git-source.cjs');
 
 function sanitize(value) {
   return String(value)
@@ -56,6 +58,7 @@ function validateTarget(target) {
 
 function classify(tail, cause) {
   if (cause && cause.code === 'ENOENT') return failure('GIT_NOT_FOUND', '未找到 Git，请先安装 Git 并确认 PATH 配置。', tail);
+  if (/remote branch .* not found|remote ref .* not found/i.test(tail)) return failure('REF_NOT_FOUND', '仓库中找不到所选分支或标签。', tail);
   if (/certificate|ssl|tls|schannel|cert_verify/i.test(tail)) return failure('CERTIFICATE_ERROR', 'Git TLS/证书校验失败，请检查系统证书和代理配置。', tail);
   if (/authentication|authorization|could not read username|terminal prompts disabled|repository.*not found|\b(?:401|403|404)\b|access denied/i.test(tail)) return failure('AUTH_OR_NOT_FOUND', '仓库不存在或无访问权限，请检查仓库地址和授权。', tail);
   if (/permission denied|no space left|disk full|read-only file system|unable to create|cannot create|not enough space/i.test(tail) || (cause && ['EACCES', 'EPERM', 'ENOSPC'].includes(cause.code))) return failure('FILESYSTEM_ERROR', '无法写入下载目录，请检查权限和磁盘剩余空间。', tail);
@@ -80,6 +83,24 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
       validateUrl(gitUrl);
       validateTarget(cloneDir);
       if (targets.has(cloneDir)) throw failure('UNSAFE_TARGET', '该临时目录正在下载中。');
+      const ref = options.ref == null ? null : validateGitRef(options.ref);
+      const kind = options.kind;
+      const treeCandidates = options.treeCandidates;
+      if (kind != null && (ref == null || !['branch', 'tag'].includes(kind) || treeCandidates != null)) {
+        throw failure('INVALID_REF', '锁定源码必须指定有效的分支或标签名称与类型。');
+      }
+      let selected = ref == null ? null : { ref, kind };
+      let resolvedTree;
+      const matchingRefs = new Map();
+      if (treeCandidates != null) {
+        if (!Array.isArray(treeCandidates) || treeCandidates.length === 0) throw failure('INVALID_REF', '没有有效的源码引用。');
+        for (const candidate of treeCandidates) {
+          const candidateRef = validateGitRef(candidate?.ref);
+          const source = { ref: candidateRef, subPath: candidate.subPath ?? null };
+          matchingRefs.set(`refs/heads/${candidateRef}`, { ...source, kind: 'branch' });
+          matchingRefs.set(`refs/tags/${candidateRef}`, { ...source, kind: 'tag' });
+        }
+      }
       const mirrors = options.mirrors === undefined ? [] : options.mirrors;
       if (!Array.isArray(mirrors)) throw failure('INVALID_URL', '镜像配置必须是地址前缀数组。');
       const urls = [gitUrl, ...mirrors.map(prefix => {
@@ -99,7 +120,7 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
         }
         await fs.promises.rm(cloneDir, { recursive: true, force: true });
       }
-      function attempt(url) {
+      function attempt(url, lookup = false) {
         return new Promise((resolve, reject) => {
           let child;
           let tail = '';
@@ -113,10 +134,19 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
           let graceTimer;
           const pending = { stderr: '', stdout: '' };
           const dropping = { stderr: false, stdout: false };
+          const decoder = lookup ? new StringDecoder('utf8') : null;
+          const matches = new Set();
           const flush = stream => {
             if (!pending[stream]) return;
-            const text = sanitize(pending[stream]);
+            const raw = pending[stream];
             pending[stream] = '';
+            if (lookup && stream === 'stdout') {
+              const refLine = /^(?:[\da-f]{40}|[\da-f]{64})\t([^\r\n]+)\r?\n?$/.exec(raw);
+              const match = refLine && matchingRefs.get(refLine[1]);
+              if (match) matches.add(match);
+              return;
+            }
+            const text = sanitize(raw);
             if (stream === 'stderr') tail = (tail + text).slice(-4096);
             emit(text);
           };
@@ -131,7 +161,7 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
             if (error) {
               error.stderrTail = tail;
               reject(error);
-            } else resolve();
+            } else resolve(lookup ? [...matches] : undefined);
           };
           const stop = error => {
             if (closed || settled || stopError) return;
@@ -154,7 +184,9 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
             idleTimer = setTimeout(() => stop(failure('IDLE_TIMEOUT', 'Git 长时间没有输出，已停止下载。', tail)), idleMs);
           };
           try {
-            child = spawn('git', ['clone', '--progress', '--depth', '1', '--no-tags', '--', url, cloneDir], {
+            const args = lookup ? ['ls-remote', '--refs', '--', url] :
+              ['clone', '--progress', '--depth', '1', '--no-tags', ...(selected ? ['--branch', selected.ref] : []), '--', url, cloneDir];
+            child = spawn('git', args, {
               shell: false,
               windowsHide: true,
               stdio: ['ignore', 'pipe', 'pipe'],
@@ -174,6 +206,7 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
               targets.delete(cloneDir);
               return;
             }
+            if (decoder) output(decoder.end(), false);
             flush('stderr');
             flush('stdout');
             finish(stopError || (spawnError ? classify(tail, spawnError) : code === 0 ? null : classify(tail)));
@@ -189,7 +222,9 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
           const output = (data, stderr) => {
             if (settled || stopError) return;
             const stream = stderr ? 'stderr' : 'stdout';
-            for (const part of data.toString().split(/(?<=[\r\n])/)) {
+            const text = Buffer.isBuffer(data) && decoder && !stderr ? decoder.write(data) : data.toString();
+            if (!text) return;
+            for (const part of text.split(/(?<=[\r\n])/)) {
               if (!dropping[stream]) pending[stream] += part;
               if (/[\r\n]$/.test(part)) {
                 flush(stream);
@@ -219,8 +254,25 @@ function createDownloader({ spawn = childProcess.spawn, now = Date.now, idleMs =
             if (now() >= deadline) throw failure('TOTAL_TIMEOUT', '下载总时间已超限，已停止下载。');
             emit(index === 0 ? '[直连] 正在下载仓库…\n' : '[镜像] 正在使用已指定的镜像下载…\n');
             try {
+              if (matchingRefs.size && !resolvedTree) {
+                const matches = await attempt(urls[index], true);
+                if (job.cancelled) throw failure('CANCELLED', '下载已取消。');
+                if (matches.length === 0) throw failure('REF_NOT_FOUND', '仓库中找不到链接指定的分支或标签。');
+                if (matches.length !== 1) {
+                  const sameName = matches.every(match => match.ref === matches[0].ref);
+                  throw failure('AMBIGUOUS_REF', sameName ? '仓库中存在同名分支和标签，无法从链接确定源码类型。' :
+                    '源码链接匹配多个引用，无法确定分支或标签与路径的边界。请将引用名称内的斜杠编码为 %2F。');
+                }
+                selected = resolvedTree = matches[0];
+                if (now() >= deadline) throw failure('TOTAL_TIMEOUT', '下载总时间已超限，已停止下载。');
+              }
               await attempt(urls[index]);
-              return;
+              if (job.cancelled) throw failure('CANCELLED', '下载已取消。');
+              if (selected) {
+                const actual = readGitSource(cloneDir, gitUrl, selected.ref);
+                if (selected.kind && actual.kind !== selected.kind) throw failure('REF_MISMATCH', '实际检出类型与锁定的分支或标签不一致。');
+              }
+              return resolvedTree;
             } catch (error) {
               if (error.code === 'PROCESS_STILL_RUNNING') throw error;
               try { await cleanup(); }

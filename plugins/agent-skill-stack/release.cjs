@@ -1,8 +1,7 @@
 'use strict';
 
 const https = require('node:https');
-const tls = require('node:tls');
-const agent = new https.Agent({ ca: [...tls.rootCertificates, ...(typeof tls.getCACertificates === 'function' ? tls.getCACertificates('system') : [])] });
+const { loadTrust, isCertificateError } = require('./github-tls.cjs');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
@@ -51,10 +50,13 @@ function repository(value) {
   if ([owner, name].some(part => !part || part === '.' || part === '..')) throw fail('INVALID_REPOSITORY', 'Invalid GitHub repository.');
   return `${owner}/${name}`;
 }
-function transfer(value, limit, onProgress, redirects = 0, signal) {
+async function transfer(value, limit, onProgress, redirects = 0, signal) {
+  const url = trusted(value);
+  signal?.throwIfAborted();
+  const ca = await loadTrust();
+  signal?.throwIfAborted();
   return new Promise((resolve, reject) => {
-    const url = trusted(value);
-    const req = https.get(url, { agent, signal, headers: { 'User-Agent': 'AI-Skills-Release-Preview', Accept: 'application/vnd.github+json' } }, res => {
+    const req = https.get(url, { ca, rejectUnauthorized: true, agent: false, signal, headers: { 'User-Agent': 'AI-Skills-Release-Preview', Accept: 'application/vnd.github+json' } }, res => {
       if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
         res.resume();
         if (redirects >= 5 || !res.headers.location) return reject(fail('REDIRECT_LIMIT', 'Too many release redirects.'));
@@ -81,7 +83,8 @@ function transfer(value, limit, onProgress, redirects = 0, signal) {
     req.setTimeout(30000, () => req.destroy(fail('NETWORK_TIMEOUT', 'GitHub request timed out.')));
     const timer = setTimeout(() => req.destroy(fail('NETWORK_TIMEOUT', 'GitHub request exceeded its time limit.')), 180000);
     req.on('close', () => clearTimeout(timer));
-    req.on('error', reject);
+    req.on('error', error => reject(isCertificateError(error.code)
+      ? fail('CERTIFICATE_ERROR', '无法验证 GitHub 的 HTTPS 证书，请检查系统时间或网络代理的受信任证书。') : error));
   });
 }
 function safeName(name) {
@@ -346,8 +349,7 @@ function createReleaseClient({ requestJSON = async (url, { signal } = {}) => JSO
     })) };
   }
   async function list(repoUrl, signal) {
-    const result = await fetchReleases(repoUrl, signal);
-    return { repo: result.repo, releases: result.releases.map(r => ({ ...r, assets: r.assets.map(({ digest, ...asset }) => asset) })) };
+    return fetchReleases(repoUrl, signal);
   }
   async function prepare(repoUrl, selection, onProgress, signal) {
     const result = await fetchReleases(repoUrl, signal);
@@ -361,11 +363,12 @@ function createReleaseClient({ requestJSON = async (url, { signal } = {}) => JSO
     checkCancelled(signal);
     if (!Buffer.isBuffer(buffer) || buffer.length > MAX_ZIP) throw fail('DOWNLOAD_TOO_LARGE', 'Invalid or oversized release download.');
     if (!isSource && buffer.length !== asset.size) throw fail('SIZE_MISMATCH', 'Release download size does not match GitHub metadata.');
-    if (asset.digest) {
+    if (!isSource && asset.digest) {
       if (!/^sha256:[a-f0-9]{64}$/i.test(asset.digest) || crypto.createHash('sha256').update(buffer).digest('hex') !== asset.digest.slice(7).toLowerCase()) throw fail('DIGEST_MISMATCH', 'Release SHA-256 verification failed.');
     }
     const prepared = await prepareArchive(buffer, { name: result.repo.split('/')[1], onProgress, signal });
-    return { ...prepared, gitUrl: `https://github.com/${result.repo}`, release: { kind: isSource ? 'source' : 'asset', repo: result.repo, tag: release.tag, assetId: isSource ? null : asset.id, assetName: asset.name } };
+    return { ...prepared, gitUrl: `https://github.com/${result.repo}`, release: { kind: isSource ? 'source' : 'asset', repo: result.repo, tag: release.tag, assetId: isSource ? null : asset.id, assetName: asset.name,
+      ...(!isSource && asset.digest ? { digest: asset.digest } : {}) } };
   }
   return {
     list: repoUrl => run(signal => list(repoUrl, signal)),
@@ -378,4 +381,70 @@ function createReleaseClient({ requestJSON = async (url, { signal } = {}) => JSO
   };
 }
 
-module.exports = { createReleaseClient, prepareArchive };
+function parseVersion(tag) {
+  if (typeof tag !== 'string') return null;
+  const match = /^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/.exec(tag);
+  if (!match || match[0] !== tag) return null;
+  const prerelease = match[4]?.split('.') || [];
+  if (prerelease.some(id => /^0[0-9]+$/.test(id))) return null;
+  return { core: match.slice(1, 4), prerelease };
+}
+
+function compareText(a, b) { return a === b ? 0 : a < b ? -1 : 1; }
+function compareNumber(a, b) { return a.length - b.length || compareText(a, b); }
+
+function compareVersions(a, b) {
+  for (let i = 0; i < 3; i++) {
+    const diff = compareNumber(a.core[i], b.core[i]);
+    if (diff) return diff;
+  }
+  const left = a.prerelease;
+  const right = b.prerelease;
+  if (!left.length || !right.length) return right.length - left.length;
+  for (let i = 0; i < Math.min(left.length, right.length); i++) {
+    const leftNumber = /^[0-9]+$/.test(left[i]);
+    const rightNumber = /^[0-9]+$/.test(right[i]);
+    const diff = leftNumber !== rightNumber ? (leftNumber ? -1 : 1) :
+      leftNumber ? compareNumber(left[i], right[i]) : compareText(left[i], right[i]);
+    if (diff) return diff;
+  }
+  return left.length - right.length;
+}
+
+function selectReleaseUpdate(catalog, installedRelease) {
+  const latest = catalog?.releases?.[0];
+  if (!latest) throw fail('NO_STABLE_RELEASE', '未找到可用于更新的稳定 Release。');
+  if (!installedRelease || !['source', 'asset'].includes(installedRelease.kind)) {
+    throw fail('INVALID_RELEASE_SOURCE', '已安装的 Release 来源类型不明确，已停止更新。');
+  }
+  const { tag, kind, assetName } = installedRelease;
+  if (typeof tag !== 'string' || !tag || typeof latest.tag !== 'string' || !latest.tag) {
+    throw fail('UNCERTAIN_RELEASE_TAG', '缺少已安装或最新稳定 Release 的标签，无法确认更新版本。');
+  }
+  // Exact tag identity can still have changed bytes; the caller compares the prepared content.
+  if (latest.tag !== tag) {
+    const installedVersion = parseVersion(tag);
+    const latestVersion = parseVersion(latest.tag);
+    const order = installedVersion && latestVersion ? compareVersions(latestVersion, installedVersion) : null;
+    if (order === null || order === 0) {
+      throw fail('UNCERTAIN_RELEASE_TAG', `无法确认最新稳定 Release 标签「${latest.tag}」比已安装标签「${tag}」更新，已停止更新。`);
+    }
+    if (order < 0) {
+      throw fail('RELEASE_DOWNGRADE', `最新稳定 Release「${latest.tag}」低于已安装版本「${tag}」，已阻止降级。`);
+    }
+  }
+  if (kind === 'source') {
+    if (!latest.source) throw fail('RELEASE_ASSET_UNAVAILABLE', `最新稳定 Release「${latest.tag}」没有源码 ZIP 快照，已停止更新。`);
+    return { selection: { kind: 'source', tag: latest.tag } };
+  }
+  if (typeof assetName !== 'string' || !assetName) {
+    throw fail('INVALID_RELEASE_SOURCE', '缺少已安装的 Release 附件文件名，无法查找同名附件。');
+  }
+  const matches = (latest.assets || []).filter(asset => asset.name === assetName);
+  if (matches.length !== 1 || !Number.isSafeInteger(matches[0].id) || matches[0].id <= 0) {
+    throw fail('RELEASE_ASSET_UNAVAILABLE', `最新稳定 Release「${latest.tag}」没有唯一可用的同名 ZIP 附件「${assetName}」，已停止更新。`);
+  }
+  return { selection: matches[0].id };
+}
+
+module.exports = { createReleaseClient, prepareArchive, selectReleaseUpdate };
