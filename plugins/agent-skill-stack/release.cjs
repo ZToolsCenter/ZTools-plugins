@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { setTimeout, clearTimeout } = require('node:timers');
 const { setImmediate: yieldImmediate } = require('node:timers/promises');
 const JSZip = require('./vendor/jszip.js');
 
@@ -15,6 +16,9 @@ const MAX_FILE = 10 * MiB;
 const MAX_TOTAL = 100 * MiB;
 const MAX_ENTRIES = 20000;
 const HOSTS = new Set(['github.com', 'api.github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
+// A slow public CDN can take several minutes for a valid ZIP. Keep the
+// shorter idle limit separate from a deadline shared by all redirect hops.
+const RELEASE_LIMITS = { headerMs: 30000, idleMs: 45000, catalogMs: 90000, archiveMs: 20 * 60000 };
 
 function fail(code, message) { return Object.assign(new Error(message), { code }); }
 function trusted(value) {
@@ -50,42 +54,112 @@ function repository(value) {
   if ([owner, name].some(part => !part || part === '.' || part === '..')) throw fail('INVALID_REPOSITORY', 'Invalid GitHub repository.');
   return `${owner}/${name}`;
 }
-async function transfer(value, limit, onProgress, redirects = 0, signal) {
-  const url = trusted(value);
-  signal?.throwIfAborted();
-  const ca = await loadTrust();
-  signal?.throwIfAborted();
+function readResponse(url, { get, ca, signal, limit, limits, archive, onProgress }) {
   return new Promise((resolve, reject) => {
-    const req = https.get(url, { ca, rejectUnauthorized: true, agent: false, signal, headers: { 'User-Agent': 'AI-Skills-Release-Preview', Accept: 'application/vnd.github+json' } }, res => {
-      if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
-        res.resume();
-        if (redirects >= 5 || !res.headers.location) return reject(fail('REDIRECT_LIMIT', 'Too many release redirects.'));
-        let next;
-        try { next = trusted(new URL(res.headers.location, url).href).href; } catch (error) { reject(error); return; }
-        resolve(transfer(next, limit, onProgress, redirects + 1, signal));
-        return;
-      }
-      if (res.statusCode !== 200) { res.resume(); reject(fail('HTTP_ERROR', `GitHub returned HTTP ${res.statusCode}.`)); return; }
-      const length = Number(res.headers['content-length']);
-      const total = Number.isSafeInteger(length) && length >= 0 ? length : null;
-      if (total > limit) { res.destroy(); reject(fail('DOWNLOAD_TOO_LARGE', 'Response exceeds the download limit.')); return; }
-      const chunks = [];
-      let size = 0;
-      res.on('error', reject);
-      res.on('data', chunk => {
-        size += chunk.length;
-        if (size > limit) { res.destroy(); reject(fail('DOWNLOAD_TOO_LARGE', 'Response exceeds the download limit.')); return; }
-        chunks.push(chunk);
-        progress(onProgress, { stage: 'download', current: size, total, text: `Downloading release: ${size} bytes` });
+    const phase = archive ? '下载 Release ZIP' : '读取 Release 列表';
+    let req, res, timer, settled = false;
+    function finish(error, value, destroy = false) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal.removeEventListener('abort', stop);
+      if (destroy) { res?.destroy(); req?.destroy(); }
+      if (error) reject(error); else resolve(value);
+    }
+    function stop() { finish(signal.reason, undefined, true); }
+    function network(error) {
+      finish(isCertificateError(error?.code)
+        ? fail('CERTIFICATE_ERROR', '无法验证 GitHub 的 HTTPS 证书，请检查系统时间或网络代理的受信任证书')
+        : fail('NETWORK_ERROR', `${phase}时连接中断（${url.hostname}）`), undefined, true);
+    }
+    function arm(ms, detail) {
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(fail('NETWORK_TIMEOUT', `${phase}超时（${url.hostname}：${detail}）`), undefined, true), ms);
+    }
+    if (signal.aborted) { stop(); return; }
+    signal.addEventListener('abort', stop, { once: true });
+    arm(limits.headerMs, '等待服务器响应');
+    try {
+      req = get(url, { ca, rejectUnauthorized: true, agent: false, headers: {
+        'User-Agent': 'AI-Skills-Release-Preview', Accept: archive ? 'application/octet-stream' : 'application/vnd.github+json', 'Accept-Encoding': 'identity'
+      } }, response => {
+        res = response;
+        res.on('error', network);
+        if (settled) { res.destroy(); return; }
+        if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+          try {
+            if (!res.headers.location) throw fail('REDIRECT_LIMIT', `${phase}时 GitHub 未提供重定向地址`);
+            finish(null, { next: trusted(new URL(res.headers.location, url).href) }, true);
+          } catch (error) { finish(error, undefined, true); }
+          return;
+        }
+        if (res.statusCode !== 200) { finish(fail('HTTP_ERROR', `${phase}失败（${url.hostname}，HTTP ${res.statusCode}）`), undefined, true); return; }
+        const length = Number(res.headers['content-length']);
+        const total = Number.isSafeInteger(length) && length >= 0 ? length : null;
+        const tooLarge = () => fail('DOWNLOAD_TOO_LARGE', `${phase}超过大小限制`);
+        if (total > limit) { finish(tooLarge(), undefined, true); return; }
+        const chunks = [];
+        let size = 0, updatedAt = 0, reported = -1;
+        function notify(knownTotal) {
+          reported = size;
+          progress(onProgress, { stage: 'download', current: size, total: knownTotal, unit: 'bytes',
+            text: knownTotal === null ? `已接收 ${(size / MiB).toFixed(1)} MiB` : '' });
+        }
+        arm(limits.idleMs, '连接建立后长时间未收到数据');
+        res.on('aborted', network);
+        res.on('close', () => { if (!settled) network(); });
+        res.on('data', chunk => {
+          if (settled || !chunk.length) return;
+          size += chunk.length;
+          if (size > limit) { finish(tooLarge(), undefined, true); return; }
+          if (total !== null && size > total) { finish(fail('SIZE_MISMATCH', `${phase}的响应长度不符`), undefined, true); return; }
+          timer.refresh();
+          chunks.push(chunk);
+          const now = Date.now();
+          if (now - updatedAt >= 200 || size === total) {
+            updatedAt = now;
+            notify(total);
+          }
+        });
+        res.on('end', () => {
+          if (settled) return;
+          if (total !== null && size !== total) { network(); return; }
+          if (size !== reported || total === null) notify(total ?? size);
+          finish(null, { buffer: Buffer.concat(chunks, size) });
+        });
       });
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-    });
-    req.setTimeout(30000, () => req.destroy(fail('NETWORK_TIMEOUT', 'GitHub request timed out.')));
-    const timer = setTimeout(() => req.destroy(fail('NETWORK_TIMEOUT', 'GitHub request exceeded its time limit.')), 180000);
-    req.on('close', () => clearTimeout(timer));
-    req.on('error', error => reject(isCertificateError(error.code)
-      ? fail('CERTIFICATE_ERROR', '无法验证 GitHub 的 HTTPS 证书，请检查系统时间或网络代理的受信任证书。') : error));
+      req.on('error', network);
+      if (settled && res?.destroyed) req.destroy();
+    } catch (error) { network(error); }
   });
+}
+async function transfer(value, limit, { archive = false, onProgress, signal, get, trustLoader, limits }) {
+  const controller = new AbortController();
+  const cancel = () => controller.abort(signal.reason);
+  if (signal?.aborted) cancel(); else signal?.addEventListener('abort', cancel, { once: true });
+  const deadline = setTimeout(() => controller.abort(fail('NETWORK_TIMEOUT', archive
+    ? '下载 Release ZIP 超过总时限；网络较慢，请换网络或稍后重试' : '读取 Release 列表超过总时限，请稍后重试')), archive ? limits.archiveMs : limits.catalogMs);
+  const active = controller.signal;
+  try {
+    let url = trusted(value);
+    active.throwIfAborted();
+    const ca = await new Promise((resolve, reject) => {
+      const stop = () => reject(active.reason);
+      active.addEventListener('abort', stop, { once: true });
+      function finish(callback, result) { active.removeEventListener('abort', stop); callback(result); }
+      Promise.resolve().then(trustLoader).then(result => finish(resolve, result), error => finish(reject, error));
+    });
+    for (let redirects = 0; redirects <= 5; redirects++) {
+      active.throwIfAborted();
+      const { next, buffer } = await readResponse(url, { get, ca, signal: active, limit, limits, archive, onProgress });
+      if (buffer) return buffer;
+      url = next;
+    }
+    throw fail('REDIRECT_LIMIT', 'GitHub 重定向次数过多');
+  } finally {
+    clearTimeout(deadline);
+    signal?.removeEventListener('abort', cancel);
+  }
 }
 function safeName(name) {
   if (typeof name !== 'string' || !name || /[\\:\x00-\x1f\x7f]/.test(name) || name.startsWith('/')) throw fail('UNSAFE_ARCHIVE', 'Unsafe archive path.');
@@ -266,7 +340,7 @@ function metadata(text, fallback) {
   return { name: values.name || fallback, description: values.description || '' };
 }
 function checkCancelled(signal) {
-  if (signal.aborted) throw fail('CANCELLED', 'Release download cancelled.');
+  if (signal.aborted) throw fail('CANCELLED', '已取消 Release 下载或预览。');
 }
 async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal = new AbortController().signal } = {}) {
   checkCancelled(signal);
@@ -309,7 +383,7 @@ async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal
         skills.push({ ...metadata(content.toString('utf8'), skillPath === '.' ? name : parts[parts.length - 2]), path: skillPath });
       }
       extracted++;
-      progress(onProgress, { stage: 'extract', current: extracted, total: files.length, text: `Extracting release: ${extracted}/${files.length} files` });
+      progress(onProgress, { stage: 'extract', current: extracted, total: files.length, text: `正在解压 ZIP：${extracted}/${files.length} 个文件` });
       if (extracted % 32 === 0) await yieldImmediate();
     }
     checkCancelled(signal);
@@ -324,16 +398,21 @@ async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal
     throw error;
   }
 }
-function createReleaseClient({ requestJSON = async (url, { signal } = {}) => JSON.parse((await transfer(url, 5 * MiB, undefined, 0, signal)).toString('utf8')), download = (url, onProgress, { signal } = {}) => transfer(url, MAX_ZIP, onProgress, 0, signal) } = {}) {
+function createReleaseClient({ get = https.get, trustLoader = loadTrust, limits: overrides, requestJSON, download } = {}) {
+  const limits = { ...RELEASE_LIMITS, ...overrides };
+  requestJSON ??= async (url, { signal }) => JSON.parse((await transfer(url, 5 * MiB, { signal, get, trustLoader, limits })).toString('utf8'));
+  download ??= (url, onProgress, { signal }) => transfer(url, MAX_ZIP, { archive: true, signal, onProgress, get, trustLoader, limits });
   const jobs = new Set();
-  function run(operation) {
+  function run(operation, signal) {
     const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (signal?.aborted) cancel(); else signal?.addEventListener('abort', cancel, { once: true });
     const job = { controller, done: null };
     jobs.add(job);
     job.done = Promise.resolve().then(() => operation(controller.signal)).catch(error => {
       checkCancelled(controller.signal);
       throw error;
-    }).finally(() => jobs.delete(job));
+    }).finally(() => { signal?.removeEventListener('abort', cancel); jobs.delete(job); });
     return job.done;
   }
   async function fetchReleases(repoUrl, signal) {
@@ -372,7 +451,7 @@ function createReleaseClient({ requestJSON = async (url, { signal } = {}) => JSO
   }
   return {
     list: repoUrl => run(signal => list(repoUrl, signal)),
-    prepare: (repoUrl, assetId, onProgress) => run(signal => prepare(repoUrl, assetId, onProgress, signal)),
+    prepare: (repoUrl, assetId, onProgress, { signal } = {}) => run(active => prepare(repoUrl, assetId, onProgress, active), signal),
     cancelAll: async () => {
       const active = [...jobs];
       for (const job of active) job.controller.abort();

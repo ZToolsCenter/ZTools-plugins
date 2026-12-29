@@ -40,7 +40,7 @@ function setup(preloadAPI = {}) {
   let refreshed = 0;
   document.querySelector = selector => selector === '.btn-refresh' ? { click() { refreshed++; } } : null;
   const window = { preloadAPI };
-  vm.runInNewContext(script, { document, window, URL });
+  vm.runInNewContext(script, { document, window, URL, AbortController });
   const find = predicate => document.body.descendants().find(predicate);
   const get = className => find(node => node.className?.split(' ').includes(className));
   const button = text => find(node => node.tagName === 'button' && node.textContent === text);
@@ -285,6 +285,32 @@ test('failed release download does not fall back to Git, and can be retried', as
   assert.equal(ui.button('继续使用已关联的 Git 来源').hidden, true);
   await ui.button('下载并预览 ZIP').click();
   assert.equal(attempts, 2);
+});
+
+test('cancelling an active ZIP preview keeps the attachment selected and never applies it', async () => {
+  const work = wait();
+  let previewSignal;
+  const ui = setup({
+    previewSkillRelease: async (_local, _repo, _id, report, signal) => {
+      previewSignal = signal;
+      report({ stage: 'download', current: 1024, total: 2048, unit: 'bytes' });
+      signal.addEventListener('abort', () => work.reject(Object.assign(new Error('cancelled'), { code: 'CANCELLED' })));
+      return work.promise;
+    },
+    applySkillRelease: () => assert.fail('must not apply'),
+    cancelDownloads: () => assert.fail('must not cancel unrelated downloads')
+  });
+  ui.window.openSkillUpdateSource(request);
+  pick(ui, 'one-v2.zip');
+  const done = ui.button('下载并预览 ZIP').click();
+  assert.equal(ui.get('association-metrics').textContent, '1,024 / 2,048 字节');
+  assert.equal(ui.button('取消下载').disabled, false);
+  await ui.button('取消下载').click();
+  await done;
+  assert.equal(previewSignal.aborted, true);
+  assert.equal(ui.byTag('dialog').open, true);
+  assert.equal(ui.button('下载并预览 ZIP').disabled, false);
+  assert.match(ui.get('association-status').textContent, /已取消下载和预览。本地文件未替换/);
 });
 
 test('when release options cannot be loaded a saved Git source runs only after explicit selection', async () => {

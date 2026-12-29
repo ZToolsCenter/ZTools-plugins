@@ -497,7 +497,7 @@ async function prepareDirectorySelection(id, selectedNames, onProgress) {
   return { ...data, gitSource: { ...data.gitSource, downloadMode: 'directory' } };
 }
 
-async function prepareRelease(repoUrl, selection, onProgress, inline = false) {
+async function prepareRelease(repoUrl, selection, onProgress, inline = false, signal) {
   let stage = 'download';
   const emit = detail => { if (!inline) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail })); };
   emit({ stage, state: 'start' });
@@ -505,7 +505,7 @@ async function prepareRelease(repoUrl, selection, onProgress, inline = false) {
     const result = await releaseClient.prepare(repoUrl, selection, progress => {
       if (progress.stage) stage = progress.stage;
       releaseProgress(onProgress, inline)(progress);
-    });
+    }, { signal });
     emit({ stage, state: 'done' });
     return result;
   } catch (error) {
@@ -804,17 +804,18 @@ async function cleanReleaseStage(data) {
 
 async function cancelSkillRelease(token) { await cleanReleaseStage(takeReleasePreview(token)?.data); }
 
-async function previewSkillRelease(skillPath, repo, assetId, onProgress) {
+async function previewSkillRelease(skillPath, repo, assetId, onProgress, signal) {
   if (!Number.isSafeInteger(assetId) || assetId <= 0) throw new Error('请选择一个作者发布的 ZIP 附件。');
   const skill = (await getFreshSkills()).find(item => item.localPath === skillPath);
   if (!skill) throw new Error('找不到该技能记录，请刷新后重试。');
   const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect: true });
   const originalSource = releasePreviewSource(skill);
-  const data = await prepareRelease(releaseRepository(repo), assetId, onProgress, true);
+  const data = await prepareRelease(releaseRepository(repo), assetId, onProgress, true, signal);
   try {
     if (data.release.kind !== 'asset' || data.release.assetId !== assetId) throw new Error('发行包已变化，请重新选择。');
     const token = randomUUID();
     while (releasePreviews.size >= 4) await cancelSkillRelease(releasePreviews.keys().next().value);
+    if (signal?.aborted) throw Object.assign(new Error('已取消下载。'), { code: 'CANCELLED' });
     const timer = releaseTimers.setTimeout(() => { void cancelSkillRelease(token); }, previewTTL);
     timer.unref();
     releasePreviews.set(token, { skillId: skill.id, originalSource, target, data, timer });

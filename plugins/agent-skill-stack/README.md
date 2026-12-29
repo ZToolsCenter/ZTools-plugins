@@ -4,11 +4,11 @@
 
 在 **ZTools** 里集中管理 Codex、Claude Code 等 AI 工具的 Skill。不用逐个找技能目录：先预览来源，再选择要安装的 Skill 和目标工具。
 
-**当前版本：2.5.1 · 平台：Windows · 作者：ZJHAO(Joel)**
+**当前版本：2.5.2 · 平台：Windows · 作者：ZJHAO(Joel)**
 
-[下载 v2.5.1](https://github.com/ZJHAO233/skillstack/releases/tag/v2.5.1) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/ZJHAO233/skillstack/issues)
+[下载 v2.5.2](https://github.com/ZJHAO233/skillstack/releases/tag/v2.5.2) · [更新记录](./CHANGELOG.md) · [反馈问题](https://github.com/ZJHAO233/skillstack/issues)
 
-**2.5.1 更新重点**：GitHub 可按目录选装 Skill；更新优先预览作者上传的 Release ZIP，默认保护本地修改；覆盖安装可恢复上一版，并按目录保留最近 2 份可验证的普通备份。
+**2.5.2 更新重点**：修复 Release ZIP 在持续下载时被旧版 3 分钟上限中断的问题。慢速下载会继续显示进度，预览窗口可取消，不会替换本地文件。
 
 ## 能做什么
 
@@ -30,7 +30,7 @@
 
 本插件面向 [ZToolsCenter 客户端](https://github.com/ZToolsCenter/ZTools)，当前仅声明支持 Windows。
 
-**普通用户**：下载 [skillstack-2.5.1-win32.zpx](https://github.com/ZJHAO233/skillstack/releases/download/v2.5.1/skillstack-2.5.1-win32.zpx)，双击安装，或用 ZTools 的本地插件安装入口打开。GitHub Release 是独立下载渠道；[ZTools 插件市场审核进度](https://github.com/ZToolsCenter/ZTools-plugins/pull/902)以官方 PR 为准。
+**普通用户**：下载 [skillstack-2.5.2-win32.zpx](https://github.com/ZJHAO233/skillstack/releases/download/v2.5.2/skillstack-2.5.2-win32.zpx)，双击安装，或用 ZTools 的本地插件安装入口打开。GitHub Release 是独立下载渠道；[ZTools 插件市场审核进度](https://github.com/ZToolsCenter/ZTools-plugins/pull/902)以官方 PR 为准。
 
 **开发模式**：
 

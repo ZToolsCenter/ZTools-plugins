@@ -174,6 +174,7 @@
     let verified = null;
     let selected = null;
     let mode = 'release';
+    let previewController = null;
     const dialog = el('dialog', undefined, 'skill-association-dialog');
     const heading = el('h2', updateRequest?.status === 'release-choice' ? '选择更新用的 Release ZIP' : updateRequest ? '指定更新来源' : '来源与版本'); heading.id = 'skill-association-heading';
     dialog.setAttribute('aria-labelledby', heading.id);
@@ -229,6 +230,11 @@
       } finally { saving = false; syncControls(); }
     }
     async function close() {
+      if (previewController && !previewController.signal.aborted) {
+        previewController.abort();
+        syncControls();
+        return;
+      }
       if (closed || saving) return;
       if (archive && !await discardArchive()) return;
       closed = true; verified = null; dialog.close(); dialog.remove(); active = false;
@@ -259,7 +265,8 @@
       browse.disabled = useGit.disabled = back.disabled = busy;
       if (unlink) unlink.disabled = busy || !!archive;
       if (undo) undo.disabled = busy || !!archive;
-      cancel.disabled = saving;
+      cancel.disabled = saving && (!previewController || previewController.signal.aborted);
+      cancel.textContent = changed ? '关闭' : previewController ? (previewController.signal.aborted ? '正在取消…' : '取消下载') : '取消';
       confirm.disabled = busy || selected === null;
       confirm.textContent = mode === 'archive' ? '确认更新此 Skill' : mode === 'git'
         ? updateRequest ? '保存来源并检查更新' : '确认关联' : '下载并预览 ZIP';
@@ -358,15 +365,26 @@
       finally { endWork(); }
     }
     async function previewArchive() {
+      const controller = new AbortController();
+      previewController = controller;
       startWork('download');
       try {
-        archive = await window.preloadAPI.previewSkillRelease(skillPath, catalog.repo, selected, report);
+        archive = await window.preloadAPI.previewSkillRelease(skillPath, catalog.repo, selected, event => {
+          if (!controller.signal.aborted) report(event);
+        }, controller.signal);
+        if (controller.signal.aborted) {
+          await window.preloadAPI.cancelSkillRelease(archive.token);
+          archive = null;
+          finish(status, 'info', '已取消下载和预览。本地文件未替换。');
+          return;
+        }
         mode = 'archive';
         showChoices('核对发行包内要安装的 Skill', archive.skills.map(skill => ({ title: skill.name, detail: skill.path === '.' ? '发行包根目录' : skill.path, value: skill.path })), { autoSelectSingle: true });
         finish(status, 'info', `已预览 ${archive.release.tag} · ${archive.release.assetName}。尚未替换本地文件。`);
       } catch (error) {
-        finish(status, 'error', `Release ZIP 未能下载或预览：${message(error)}。本地文件未替换。`);
-      } finally { endWork(); }
+        if (error?.code === 'CANCELLED') finish(status, 'info', '已取消下载和预览。本地文件未替换。');
+        else finish(status, 'error', `Release ZIP 未能下载或预览：${message(error)}。本地文件未替换。`);
+      } finally { previewController = null; endWork(); }
     }
     async function applyArchive() {
       const token = archive.token;
