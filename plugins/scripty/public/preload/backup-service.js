@@ -126,12 +126,12 @@ function projectLocalEntity(kind, entity, manifest) {
     return { id, name, managedFileName, relativePath, language, contentHash, note, createdAt, updatedAt }
   }
   if (kind === 'tasks') {
-    const { id, name, note, scriptId, args, cron, timeoutMs, enabled, concurrency, createdAt, updatedAt } = entity
-    return { id, name, note, scriptId, interpreter: { kind: entity.interpreter.kind, executable: null }, args, workingDirectory: null, cron, timeoutMs, enabled, concurrency, createdAt, updatedAt }
+    const { id, name, note, scriptId, args, cron, timeoutMs, enabled, concurrency, environmentIds, createdAt, updatedAt } = entity
+    return { id, name, note, scriptId, interpreter: { kind: entity.interpreter.kind, executable: null }, args, workingDirectory: null, cron, timeoutMs, enabled, concurrency, environmentIds: environmentIds ?? [], createdAt, updatedAt }
   }
-  const { id, name, note, scope, taskId, enabled, sensitive, createdAt, updatedAt } = entity
+  const { id, name, scope, taskId, enabled, sensitive, createdAt, updatedAt } = entity
   const valueIncluded = manifest.options.includeEnvironmentValues && (!sensitive || manifest.options.includeSensitiveValues)
-  return { id, name, value: valueIncluded ? entity.value : '', valueIncluded, note, scope, taskId, enabled, sensitive, createdAt, updatedAt }
+  return { id, name, value: valueIncluded ? entity.value : '', valueIncluded, note: entity.note, scope, taskId, enabled, sensitive, createdAt, updatedAt }
 }
 
 /** Projects device settings onto the shared subset represented by backup protocol 1.0. */

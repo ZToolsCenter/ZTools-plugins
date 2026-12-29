@@ -1,7 +1,12 @@
 'use strict'
 
 const { setTimeout, clearTimeout } = require('node:timers')
-const { parseFivePartCron } = require('./cron-utils')
+const {
+  getLocalDayKey,
+  getNextLocalMidnight,
+  isDailyOnceSchedule,
+  parseFivePartCron
+} = require('./cron-utils')
 const { RepositoryError } = require('./metadata-repository')
 
 const MAX_TIMER_DELAY_MS = 2147483647
@@ -28,7 +33,9 @@ function createSchedulerService({
   clearTimeout: cancelTimeout = clearTimeout,
   maxTimerDelayMs = MAX_TIMER_DELAY_MS,
   clockRecheckIntervalMs = CLOCK_RECHECK_INTERVAL_MS,
-  dedupeLimit = OCCURRENCE_DEDUPE_LIMIT
+  dedupeLimit = OCCURRENCE_DEDUPE_LIMIT,
+  getDailyRunDay = () => null,
+  setDailyRunDay = () => {}
 }) {
   const schedules = new Map()
   const claimedOccurrences = new Map()
@@ -89,10 +96,23 @@ function createSchedulerService({
 
   /** Creates and arms an uncommitted candidate from one consistent time and timezone sample. */
   function createCandidate(taskId, cron, sampledNow = currentDate(), timezone = timezoneSnapshot(sampledNow)) {
+    const daily = isDailyOnceSchedule(cron)
+    let nextRunAt
+    let lastRunDay = null
+    if (daily) {
+      try { lastRunDay = getDailyRunDay(taskId) ?? null } catch { lastRunDay = null }
+      nextRunAt = lastRunDay === getLocalDayKey(sampledNow)
+        ? getNextLocalMidnight(sampledNow)
+        : new Date(sampledNow.getTime())
+    } else {
+      nextRunAt = getNextDate(cron, sampledNow, timezone)
+    }
     const candidate = {
       taskId,
       cron,
-      nextRunAt: getNextDate(cron, sampledNow, timezone),
+      daily,
+      lastRunDay,
+      nextRunAt,
       timezoneKey: timezone.key,
       timeoutHandle: null,
       committed: false,
@@ -149,6 +169,23 @@ function createSchedulerService({
       return
     }
 
+    if (entry.daily) {
+      const today = getLocalDayKey(sampledNow)
+      if (entry.lastRunDay !== today) {
+        entry.lastRunDay = today
+        try { setDailyRunDay(entry.taskId, today) } catch {}
+        entry.nextRunAt = getNextLocalMidnight(sampledNow)
+        armEntry(entry, sampledNow)
+        if (claimOccurrence(entry.taskId, sampledNow)) {
+          Promise.resolve(startScheduledRun(entry.taskId)).catch(() => {})
+        }
+        return
+      }
+      entry.nextRunAt = getNextLocalMidnight(sampledNow)
+      armEntry(entry, sampledNow)
+      return
+    }
+
     if (sampledNow.getTime() < entry.nextRunAt.getTime()) {
       try {
         const recalculated = getNextDate(entry.cron, sampledNow, timezone)
@@ -197,7 +234,12 @@ function createSchedulerService({
     if (candidate) {
       const sampledNow = currentDate()
       const timezone = timezoneSnapshot(sampledNow)
-      if (candidate.elapsedBeforeCommit || candidate.timeoutHandle === null || candidate.nextRunAt.getTime() <= sampledNow.getTime() || candidate.timezoneKey !== timezone.key) {
+      if (
+        candidate.elapsedBeforeCommit ||
+        candidate.timeoutHandle === null ||
+        candidate.timezoneKey !== timezone.key ||
+        (!candidate.daily && candidate.nextRunAt.getTime() <= sampledNow.getTime())
+      ) {
         retireEntry(candidate)
         candidate = createCandidate(change.taskId, candidate.cron, sampledNow, timezone)
         change.candidateEntry = candidate

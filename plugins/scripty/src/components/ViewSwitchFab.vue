@@ -62,14 +62,13 @@ const FolderIcon = () =>
   bottom: 24px;
   z-index: 50;
   display: inline-flex;
-  /* padding clears the focus ring on inner buttons so the ring clears the
-     container border instead of sitting on it. */
+  /* padding clears the focus ring on inner buttons so the ring sits inside the
+     container edge instead of being clipped. */
   padding: 8px;
   gap: 2px;
-  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg);
-  box-shadow: 0 8px 24px var(--shadow-color);
+  background: var(--surface-popover);
+  box-shadow: var(--shadow-popover);
 }
 
 .view-switch-fab__btn {
@@ -93,17 +92,17 @@ const FolderIcon = () =>
 }
 
 .view-switch-fab__btn:hover {
-  background: var(--hover-bg);
+  background: var(--surface-hover);
   color: var(--text-color);
 }
 
 .view-switch-fab__btn--active {
-  background: var(--primary-light-bg);
+  background: var(--surface-primary);
   color: var(--primary-color);
 }
 
 .view-switch-fab__btn--active:hover {
-  background: var(--primary-light-bg);
+  background: var(--surface-primary-strong);
   color: var(--primary-color);
 }
 </style>

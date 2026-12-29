@@ -153,6 +153,7 @@ export interface TaskDraft {
   timeoutMs: number | null
   enabled: boolean
   concurrency: ConcurrencyConfig
+  environmentIds: EntityId[]
 }
 
 export type CreateTaskInput = TaskDraft

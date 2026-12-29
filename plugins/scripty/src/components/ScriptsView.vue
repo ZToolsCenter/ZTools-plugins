@@ -1,14 +1,17 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ZButton } from 'ztools-ui'
+import {ZButton, ZContextMenu, ZDrawer, ZDrawerContent, ZInput, ZModal,ContextMenuItem} from 'ztools-ui'
 import ZTree, { type TreeOption, type RenderFn } from './ZTree.vue'
-import { createEditor, type CodeMirrorHandle } from '../composables/useCodeMirror'
+import type { CodeMirrorHandle } from '../composables/useCodeMirror'
 import { fileIconUrl, folderIconUrl } from '../composables/fileIcons'
+import AppIcon from './AppIcon.vue'
 import type { ScriptFolderSummary, ScriptSummary } from '../types/api'
 import type { ScriptLanguage } from '../types/domain'
 
 const props = defineProps<{
   requestConfirmation: (options: { title: string; message: string; confirmText?: string; cancelText?: string }) => Promise<boolean>
+  /** Script to select and reveal after a task-card tag jump. */
+  focusScriptId?: string | null
 }>()
 const emit = defineEmits<{
   (event: 'feedback', type: 'success' | 'error', message: string): void
@@ -74,11 +77,19 @@ const editorName = computed(() => {
 const cmHostRef = ref<HTMLDivElement | null>(null)
 /** Active CodeMirror handle; null while the editor drawer is closed. */
 let editorHandle: CodeMirrorHandle | null = null
+/** Lazy CodeMirror module promise, loaded only when the source editor is opened. */
+let editorModulePromise: Promise<typeof import('../composables/useCodeMirror')> | null = null
+/** Guards against a slow lazy load mounting after the drawer closed or remounted. */
+let editorMountSequence = 0
 
-/** Mounts a fresh CodeMirror editor into `cmHostRef` with the current content + language. */
-function mountEditor() {
+/** Mounts the CodeMirror editor on demand so its bundle stays out of the initial load. */
+async function mountEditor() {
   const host = cmHostRef.value
   if (!host) return
+  const sequence = ++editorMountSequence
+  if (!editorModulePromise) editorModulePromise = import('../composables/useCodeMirror')
+  const { createEditor } = await editorModulePromise
+  if (sequence !== editorMountSequence || !editorVisible.value || cmHostRef.value !== host) return
   editorHandle = createEditor(host, {
     doc: content.value,
     fileName: editorFileName.value,
@@ -93,6 +104,7 @@ function mountEditor() {
 
 /** Tears down the CodeMirror editor and clears the handle. */
 function unmountEditor() {
+  editorMountSequence += 1
   editorHandle?.destroy()
   editorHandle = null
 }
@@ -103,7 +115,7 @@ function unmountEditor() {
 watch(editorVisible, async (visible) => {
   if (visible) {
     await nextTick()
-    mountEditor()
+    await mountEditor()
   } else {
     unmountEditor()
   }
@@ -213,6 +225,46 @@ function expandFolder(dir: string) {
   }
 }
 
+/** Expands every ancestor folder of a nested directory so its script becomes visible. */
+function expandPathAncestors(dir: string) {
+  if (!dir) return
+  const segments = dir.split('/').filter(Boolean)
+  let current = ''
+  for (const segment of segments) {
+    current = current ? `${current}/${segment}` : segment
+    expandFolder(current)
+  }
+}
+
+/** Finds one option in the rendered tree by its key. */
+function findTreeOptionByKey(nodes: TreeOption[], key: string): TreeOption | null {
+  for (const node of nodes) {
+    if (String(node.key) === key) return node
+    if (node.children?.length) {
+      const match = findTreeOptionByKey(node.children as TreeOption[], key)
+      if (match) return match
+    }
+  }
+  return null
+}
+
+/** Selects a script in the tree and scrolls its row into view after a task-card tag jump. */
+async function focusScript(scriptId: string) {
+  const script = scripts.value.find(item => item.id === scriptId)
+  if (!script) return
+  const parentDir = script.relativePath.split('/').slice(0, -1).join('/')
+  expandPathAncestors(parentDir)
+  const key = `script:${scriptId}`
+  selectedKeys.value = [key]
+  selectedOption.value = findTreeOptionByKey(treeOptions.value, key)
+  await nextTick()
+  await nextTick()
+  const row = document.querySelector<HTMLElement>('.script-tree .ztree-node__row--selected')
+  if (!row) return
+  row.scrollIntoView({ block: 'center' })
+  row.focus({ preventScroll: true })
+}
+
 /**
  * In-memory clipboard for cut/copy. Holding the item here keeps the tree-driven
  * paste logic simple: cut issues a move on paste, copy issues the new copy API.
@@ -227,6 +279,8 @@ const clipboard = ref<ClipItem | null>(null)
 
 /** Currently selected tree node; drives the directory the header "新建脚本" button targets. */
 const selectedOption = ref<TreeOption | null>(null)
+/** Controlled selection keys mirrored from ZTree so programmatic navigation can select a script. */
+const selectedKeys = ref<Array<string | number>>([])
 
 /**
  * 受控展开键集合。提升到 ScriptsView 管理后，loadScripts 重建 treeOptions 不会
@@ -241,7 +295,8 @@ const expandedKeys = ref<Array<string | number>>([])
 const selectedTargetDir = computed(() => targetDir(selectedOption.value))
 
 /** Updates the tracked selection from ZTree's selectedKeys emission. */
-function onTreeSelected(_keys: Array<string | number>, options: Array<TreeOption | null>) {
+function onTreeSelected(keys: Array<string | number>, options: Array<TreeOption | null>) {
+  selectedKeys.value = keys
   selectedOption.value = options[0] ?? null
 }
 
@@ -281,7 +336,7 @@ const renderSuffix: RenderFn = ({ option }) => {
   const folder = option.__folder as ScriptFolderSummary | undefined
   if (script) {
     return h('div', { class: 'script-row__actions' }, [
-      h(ZButton, { type: 'text', size: 'small', onClick: () => openEditEditor(script) }, () => '编辑')
+      h(ZButton, { type: 'text', size: 'small', class: 'icon-button', 'aria-label': '编辑脚本', title: '编辑', onClick: () => openEditEditor(script) }, { icon: () => h(AppIcon, { name: 'edit', size: 15 }) })
     ])
   }
   if (folder) {
@@ -314,11 +369,11 @@ const contextMenuVisible = ref(false)
 const contextMenuX = ref(0)
 const contextMenuY = ref(0)
 const contextMenuTarget = ref<TreeOption | null>(null)
-const contextMenuItems = computed(() => {
+const contextMenuItems = computed<ContextMenuItem[]>(() => {
   const target = contextMenuTarget.value
   const clip = clipboard.value
   if (target?.__folder) {
-    const items: Array<Record<string, unknown>> = [
+    const items: Array<ContextMenuItem> = [
       { type: 'item', key: 'new-script', label: '新建脚本' },
       { type: 'item', key: 'create-folder', label: '新建子目录' },
       { type: 'separator', key: 'sep1' },
@@ -344,7 +399,7 @@ const contextMenuItems = computed(() => {
       { type: 'item', key: 'remove-script', label: '删除', danger: true }
     ]
   }
-  const items: Array<Record<string, unknown>> = [
+  const items: Array<ContextMenuItem> = [
     { type: 'item', key: 'new-script-root', label: '新建脚本' },
     { type: 'item', key: 'create-root-folder', label: '新建目录' }
   ]
@@ -647,7 +702,10 @@ async function removeFolder(folder: ScriptFolderSummary) {
   emit('feedback', 'success', '目录已删除')
 }
 
-onMounted(loadScripts)
+onMounted(async () => {
+  await loadScripts()
+  if (props.focusScriptId) await focusScript(props.focusScriptId)
+})
 </script>
 
 <template>
@@ -658,8 +716,16 @@ onMounted(loadScripts)
         closable
         :body-content-style="{ height: '100%', display: 'flex', flexDirection: 'column' }"
       >
-        <form class="script-editor" @submit.prevent="saveSource(true)">
-          <label><span>文件名</span><ZInput v-model="editorFileName" placeholder="例如：daily.py" /></label>
+        <form class="settings-form script-editor" @submit.prevent="saveSource(true)">
+          <div class="settings-row">
+            <div class="settings-row__copy">
+              <span class="settings-row__title">文件名</span>
+              <span class="settings-row__desc">脚本位于当前目录，示例：daily.py</span>
+            </div>
+            <div class="settings-row__control settings-row__control--select">
+              <ZInput v-model="editorFileName" placeholder="例如：daily.py" />
+            </div>
+          </div>
           <div class="source-editor-wrap">
             <div ref="cmHostRef" class="source-editor__cm" aria-label="脚本源码"></div>
           </div>
@@ -669,10 +735,17 @@ onMounted(loadScripts)
     </ZDrawer>
 
     <ZModal v-model:show="pathDialogVisible" :mask-closable="false" trap-focus auto-focus>
-      <form class="path-form" @submit.prevent="applyPathOperation">
+      <form class="settings-form path-form" @submit.prevent="applyPathOperation">
         <h3>{{ pathOperation === 'create-folder' ? '新建目录' : '移动或重命名' }}</h3>
-        <label><span>相对路径</span><ZInput v-model="pathValue" placeholder="例如：reports/daily" /></label>
-        <p class="managed-copy-notice">使用 / 分隔；路径必须位于 Scripty 托管脚本根目录内。</p>
+        <div class="settings-row settings-row--stacked">
+          <div class="settings-row__copy">
+            <span class="settings-row__title">相对路径</span>
+            <span class="settings-row__desc">使用 / 分隔，路径必须位于 Scripty 托管脚本根目录内</span>
+          </div>
+          <div class="settings-row__control">
+            <ZInput v-model="pathValue" placeholder="例如：reports/daily" />
+          </div>
+        </div>
         <div class="drawer-actions"><ZButton type="default" @click="pathDialogVisible = false">取消</ZButton><ZButton type="primary" :disabled="!pathValue.trim()" @click="applyPathOperation">保存</ZButton></div>
       </form>
     </ZModal>
@@ -680,7 +753,7 @@ onMounted(loadScripts)
     <div class="section-heading">
       <div><h2 id="scripts-heading">托管脚本</h2></div>
       <div class="section-heading__actions">
-        <ZButton type="primary" @click="openCreateEditor(selectedTargetDir)">新建脚本</ZButton>
+        <ZButton type="default" @click="openCreateEditor(selectedTargetDir)"><template #icon><AppIcon name="plus" :size="15" /></template>新建脚本</ZButton>
       </div>
     </div>
 
@@ -696,6 +769,7 @@ onMounted(loadScripts)
         <ZTree
           :data="treeOptions"
           :expanded-keys="expandedKeys"
+          :selected-keys="selectedKeys"
           :indent="20"
           block-line
           selectable
@@ -734,15 +808,18 @@ onMounted(loadScripts)
      picker sits between the filename and the editor without a fixed row count. */
   height: 100%;
   min-height: 0;
-  gap: 16px;
+  gap: 0;
   padding: 4px;
 }
 
-.script-editor label {
-  display: grid;
-  gap: 8px;
-  color: var(--text-secondary);
-  font-size: 13px;
+.script-editor .settings-row {
+  padding-top: 4px;
+  padding-bottom: 14px;
+  flex: 0 0 auto;
+}
+
+.script-editor .settings-row__control--select {
+  width: 320px;
 }
 
 /* Editor frame: a single CodeMirror host fills it; scrolling stays inside CM. */
@@ -751,6 +828,7 @@ onMounted(loadScripts)
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
+  margin-top: 10px;
   border: 1px solid var(--input-border);
   border-radius: 10px;
   background: var(--input-bg);
