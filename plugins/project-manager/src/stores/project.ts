@@ -11,6 +11,8 @@ import { useNavMemoryStore } from './navMemory.ts';
 import { useWorkspaceEditorStore } from './workspaceEditor';
 import { useRunHistoryStore } from './runHistory';
 import {
+  ensureJavaCommands,
+  ensureNodeInstallCommand,
   getCustomCommandDisplayNameByLocale,
   getProjectCommandRunId,
   type ProjectCommandType,
@@ -19,9 +21,11 @@ import { resolveNodePathFromVersion, resolveProjectNodePath, resolveProjectRunti
 import { normalizeNodeVersion, projectNodeVersionHint } from '../utils/nvm';
 import { scanFrontendEnvProject } from '../utils/frontendEnvSwitcher';
 import { normalizeProjectTags } from '../utils/projectTags';
+import { buildProjectSearchIndex } from '../utils/projectSearch';
 import { createProjectId } from '../utils/projectId';
 import { flattenImportNodeTree } from '../utils/importProjectTree';
 import { MAX_PROJECT_DEPTH, normalizeProjectPath, assignSortOrders, aggregateRunningSubtreeCount, compareProjectsByPinnedThenOrder, computeManualOrderAssignments } from '../utils/projectTree';
+import { isFilesystemDescendant, joinAbsolutePath } from '../utils/workspacePath';
 import { classifyProjectExit, createRunSessionId, formatExitSummary, isActiveRunSession, isRunSessionActive } from '../utils/runSession';
 import { MAX_SESSION_LOG_LINES, trimLogEntries } from '../utils/consoleLogs';
 import {
@@ -33,6 +37,7 @@ import { ElMessage } from 'element-plus';
 export const useProjectStore = defineStore('project', () => {
   const projects = ref<Project[]>([]);
   const projectGroups = ref<ProjectGroup[]>([]);
+  const searchIndex = computed(() => buildProjectSearchIndex(projects.value, projectGroups.value));
   const runningStatus = ref<Record<string, boolean>>({});
   const runningProjectCount = ref<Record<string, number>>({});
   const logs = ref<Record<string, string[]>>({});
@@ -54,6 +59,10 @@ export const useProjectStore = defineStore('project', () => {
   const requestedRightTab = ref<WorkspaceTab | null>(null);
   const requestedRightTabProjectId = ref<string | null>(null);
   const requestedRightTabToken = ref(0);
+  /** 资源管理器定位请求：展开目录并选中文件 */
+  const requestedRevealProjectId = ref<string | null>(null);
+  const requestedRevealRelativePath = ref<string | null>(null);
+  const requestedRevealToken = ref(0);
   const requestedConsoleHistoryProjectId = ref<string | null>(null);
   const requestedConsoleHistoryId = ref<string | null>(null);
   const requestedConsoleHistoryToken = ref(0);
@@ -254,7 +263,7 @@ export const useProjectStore = defineStore('project', () => {
     activeProjectId.value = project.id;
     requestRightTab('console', project.id);
     setRunningState(commandKey, true);
-    try { useUsageStore().recordUsage(project.id); } catch {}
+    try { useUsageStore().recordUsage(getRootProjectId(project.id)); } catch {}
     return session;
   }
 
@@ -333,19 +342,128 @@ export const useProjectStore = defineStore('project', () => {
     finishRunSession(payload.sessionId, payload);
   });
 
+  /**
+   * 「安装依赖」命令名。
+   *
+   * store 拿不到 vue-i18n 实例，按持久化的 locale 取与界面一致的名称；
+   * 渲染时仍以 builtinId 翻译为准，这里只作为数据兜底。
+   */
+  /**
+   * 「安装依赖」命令名。
+   *
+   * 数据里的 name 只是兜底：渲染时仍会按 builtinId 翻译成当前语言。
+   * 这里直接读持久化的 locale，避免为了一条文案初始化整个 settings store。
+   */
+  function resolveInstallCommandName(): string {
+    try {
+      const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('settings') : null;
+      const locale = raw ? (JSON.parse(raw) as { locale?: string }).locale : undefined;
+      return locale === 'en' ? 'Install Dependencies' : '安装依赖';
+    } catch {
+      return '安装依赖';
+    }
+  }
+
+  /**
+   * 给 node 项目补齐「安装依赖」命令。
+   *
+   * 只在确实带 package.json（表现为已推断出包管理器）时补：
+   * 扫描导入会把纯静态目录也归为 node，不能给它们塞一条 npm install。
+   */
+  function withNodeInstallCommand(project: Project): Project {
+    if (project.type !== 'node' || !project.packageManager) return project;
+    return ensureNodeInstallCommand(project, resolveInstallCommandName());
+  }
+
   function addProject(project: Project) {
-    projects.value.unshift(project);
-    try { useUsageStore().markAdded(project.id); } catch {}
-    void scanFrontendEnvForProject(project.id).catch((error) => {
-      console.error(`Failed to scan frontend env for added project ${project.name}`, error);
+    const next = withNodeInstallCommand(project);
+    projects.value.unshift(next);
+    try { useUsageStore().markAdded(next.id); } catch {}
+    void scanFrontendEnvForProject(next.id).catch((error) => {
+      console.error(`Failed to scan frontend env for added project ${next.name}`, error);
     });
   }
 
   function updateProject(project: Project) {
     const index = projects.value.findIndex((p) => p.id === project.id);
     if (index !== -1) {
-      projects.value[index] = project;
+      const existing = projects.value[index];
+      const oldPath = existing.path;
+      const newPath = project.path;
+      projects.value[index] = {
+        ...existing,
+        ...project,
+        projectFiles: project.projectFiles !== undefined ? project.projectFiles : existing.projectFiles,
+        memo: project.memo !== undefined ? project.memo : existing.memo,
+      };
+
+      if (oldPath && newPath && normalizeProjectPath(oldPath) !== normalizeProjectPath(newPath)) {
+        const cleanOld = oldPath.replace(/\\/g, '/').replace(/\/+$/, '');
+        // 更新自身在原目录下的 projectFiles 路径
+        if (projects.value[index].projectFiles?.length) {
+          projects.value[index].projectFiles = projects.value[index].projectFiles.map(file => {
+            if (isFilesystemDescendant(oldPath, file.path)) {
+              const cleanChild = file.path.replace(/\\/g, '/').replace(/\/+$/, '');
+              const rel = cleanChild.slice(cleanOld.length + 1);
+              return { ...file, path: joinAbsolutePath(newPath, rel) };
+            }
+            return file;
+          });
+        }
+        // 更新后代项目及后代项目在原目录下的 projectFiles 路径
+        const descendants = collectDescendantIds(project.id);
+        for (const p of projects.value) {
+          if (descendants.has(p.id) && isFilesystemDescendant(oldPath, p.path)) {
+            const cleanChild = p.path.replace(/\\/g, '/').replace(/\/+$/, '');
+            const rel = cleanChild.slice(cleanOld.length + 1);
+            p.path = joinAbsolutePath(newPath, rel);
+            if (p.projectFiles?.length) {
+              p.projectFiles = p.projectFiles.map(file => {
+                if (isFilesystemDescendant(oldPath, file.path)) {
+                  const cleanFile = file.path.replace(/\\/g, '/').replace(/\/+$/, '');
+                  const fileRel = cleanFile.slice(cleanOld.length + 1);
+                  return { ...file, path: joinAbsolutePath(newPath, fileRel) };
+                }
+                return file;
+              });
+            }
+          }
+        }
+      }
     }
+  }
+
+  const activeFileManagerProjectId = ref<string | null>(null);
+
+  function setActiveFileManagerProject(id: string | null) {
+    activeFileManagerProjectId.value = id;
+  }
+
+  async function addProjectFiles(projectId: string, paths: string[]): Promise<number> {
+    const project = projects.value.find(p => p.id === projectId);
+    if (!project) return 0;
+    if (!project.projectFiles) project.projectFiles = [];
+
+    let added = 0;
+    for (const path of paths) {
+      if (project.projectFiles.some(f => f.path === path)) continue;
+      const name = path.split(/[/\\]/).pop() || path;
+      let isDirectory = false;
+      try {
+        await api.readDir(path);
+        isDirectory = true;
+      } catch {
+        isDirectory = false;
+      }
+      project.projectFiles.push({
+        id: crypto.randomUUID(),
+        name,
+        path,
+        isDirectory,
+      });
+      added++;
+    }
+    return added;
   }
 
   function removeProject(id: string) {
@@ -483,7 +601,6 @@ export const useProjectStore = defineStore('project', () => {
       projects.value.push(newProject);
       existingPaths.add(newProject.path);
       created.push(newProject);
-      try { useUsageStore().markAdded(newProject.id); } catch {}
       void scanFrontendEnvForProject(newProject.id).catch((error) => {
         console.error(`Failed to scan frontend env for added sub project ${newProject.name}`, error);
       });
@@ -531,14 +648,18 @@ export const useProjectStore = defineStore('project', () => {
       // 同批次内部可能出现的重复路径。
       if (existingByPath.has(key)) continue;
 
-      projects.value.push(newProject);
-      existingByPath.set(key, newProject.id);
-      created.push(newProject);
-      if (newProject.parentId) touchedParentIds.add(newProject.parentId);
+      // 扫描导入的前端/Node 模块同样要有「安装依赖」，否则命令菜单缺一项
+      const normalized = withNodeInstallCommand(newProject);
+      projects.value.push(normalized);
+      existingByPath.set(key, normalized.id);
+      created.push(normalized);
+      if (normalized.parentId) touchedParentIds.add(normalized.parentId);
 
-      try { useUsageStore().markAdded(newProject.id); } catch {}
-      void scanFrontendEnvForProject(newProject.id).catch((error) => {
-        console.error(`Failed to scan frontend env for added sub project ${newProject.name}`, error);
+      if (!normalized.parentId) {
+        try { useUsageStore().markAdded(normalized.id); } catch {}
+      }
+      void scanFrontendEnvForProject(normalized.id).catch((error) => {
+        console.error(`Failed to scan frontend env for added sub project ${normalized.name}`, error);
       });
     }
 
@@ -573,6 +694,22 @@ export const useProjectStore = defineStore('project', () => {
     requestedRightTab.value = tab;
     requestedRightTabProjectId.value = projectId;
     requestedRightTabToken.value += 1;
+  }
+
+  /** 请求左侧资源管理器定位并选中文件（用于搜索结果打开等） */
+  function requestExplorerReveal(projectId: string, relativePath: string): void {
+    requestedRevealProjectId.value = projectId;
+    requestedRevealRelativePath.value = relativePath;
+    requestedRevealToken.value += 1;
+  }
+
+  function consumeExplorerReveal(): { projectId: string; relativePath: string } | null {
+    const projectId = requestedRevealProjectId.value;
+    const relativePath = requestedRevealRelativePath.value;
+    if (!projectId || !relativePath) return null;
+    requestedRevealProjectId.value = null;
+    requestedRevealRelativePath.value = null;
+    return { projectId, relativePath };
   }
 
   function requestConsoleHistory(projectId: string, historyId?: string): void {
@@ -619,6 +756,98 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  /***********************命令运行环境*********************/
+  /** 脚本和自定义命令使用相同的 Runtime 解析、安装与包管理器校验。 */
+  async function prepareProjectCommand(project: Project, sessionId: string): Promise<{
+    nodePath: string;
+    pmCommandPath?: string;
+    pmNodePath?: string;
+  } | null> {
+    if (project.type !== 'node') return { nodePath: '' };
+
+    const nodeStore = useNodeStore();
+    await nodeStore.loadRuntimes();
+    if (runSessions.value[sessionId]?.status !== 'starting') return null;
+
+    const initialResolution = resolveProjectRuntime(project, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
+    let nodePath = initialResolution.runtime?.path || '';
+
+    if (initialResolution.unavailable && project.nodeRuntimeId) {
+      const message = '项目绑定的 Node Runtime 不可用，请重新选择 Runtime 后再运行。';
+      ElMessage.error(message);
+      failRunSession(sessionId, message);
+      return null;
+    }
+
+    // If a specific version is configured but not installed, auto-install managed runtime
+    if (!nodePath && isExplicitNodeVersion(project.nodeVersion) && nodeStore.managedSupported) {
+      const version = normalizeNodeVersion(project.nodeVersion!)!;
+      try {
+        ElMessage.info({ message: `正在自动安装 Node ${version}...`, duration: 3000 });
+        await nodeStore.installManagedNode(version);
+        ElMessage.success({ message: `Node ${version} 自动安装完成`, duration: 3000 });
+        nodePath = resolveProjectNodePath(project, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
+      } catch (installError) {
+        ElMessage.error(`Node ${version} 自动安装失败: ${String(installError)}`);
+        console.error('Failed to auto-install node version for project run', installError);
+      }
+    }
+
+    if (runSessions.value[sessionId]?.status !== 'starting') return null;
+
+    if (!nodePath) {
+      try {
+        const info = await api.scanProject(project.path);
+        const hint = projectNodeVersionHint(info);
+        nodePath = resolveNodePathFromVersion(hint, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
+        if (nodePath && hint) {
+          const runtime = nodeStore.versions.find(item => item.path === nodePath);
+          project.nodeVersion = runtime?.version || hint;
+          if (runtime) project.nodeRuntimeId = runtime.runtimeId;
+        }
+      } catch (error) {
+        console.warn('Failed to rescan project node version before running project', error);
+      }
+    }
+
+    if (runSessions.value[sessionId]?.status !== 'starting') return null;
+    if (!nodePath) {
+      const message = '项目 Node 环境不可用，请选择可用的 Runtime 后再运行。';
+      ElMessage.error(message);
+      failRunSession(sessionId, message);
+      return null;
+    }
+
+    let pmCommandPath: string | undefined;
+    let pmNodePath: string | undefined;
+    if (project.packageManager) {
+      const pmResult = await resolvePmForProject(project);
+      if (runSessions.value[sessionId]?.status !== 'starting') return null;
+      if (!pmResult.available) {
+        const message = `命令不可用：${pmResult.reason || '包管理器不可用'}`;
+        ElMessage.error(message);
+        failRunSession(sessionId, message);
+        return null;
+      }
+      pmCommandPath = pmResult.commandPath;
+
+      // 显式借用默认 Node 的包管理器时，将其目录一起传给后端。
+      if (project.packageManagerSource === 'default') {
+        pmNodePath = resolveAppDefaultNodePath(nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime) || undefined;
+      }
+    }
+
+    if (runSessions.value[sessionId]?.status !== 'starting') return null;
+    const runtime = nodeStore.versions.find(item => item.path === nodePath || item.runtimeId === project.nodeRuntimeId);
+    updateRunSession(sessionId, {
+      nodePath,
+      nodeRuntimeId: runtime?.runtimeId || project.nodeRuntimeId,
+      nodeVersion: runtime?.version || project.nodeVersion,
+      packageManager: project.packageManager,
+    });
+    return { nodePath, pmCommandPath, pmNodePath };
+  }
+
   async function runProject(project: Project, script: string) {
     const commandKey = getProjectCommandRunId(project.id, 'script', script);
     if (runningStatus.value[commandKey]) return;
@@ -628,85 +857,9 @@ export const useProjectStore = defineStore('project', () => {
     const sessionId = session.sessionId;
 
     try {
-      const nodeStore = useNodeStore();
-
-      if (project.type === 'node') {
-        await nodeStore.loadRuntimes();
-      }
-      if (runSessions.value[sessionId]?.status !== 'starting') return;
-
-      const initialResolution = resolveProjectRuntime(project, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
-      let nodePath = initialResolution.runtime?.path || '';
-
-      if (initialResolution.unavailable && project.nodeRuntimeId) {
-        const message = '项目绑定的 Node Runtime 不可用，请重新选择 Runtime 后再运行。';
-        ElMessage.error(message);
-        failRunSession(sessionId, message);
-        return;
-      }
-
-      // If a specific version is configured but not installed, auto-install managed runtime
-      if (!nodePath && isExplicitNodeVersion(project.nodeVersion) && nodeStore.managedSupported) {
-        const version = normalizeNodeVersion(project.nodeVersion!)!;
-        try {
-          ElMessage.info({ message: `正在自动安装 Node ${version}...`, duration: 3000 });
-          await nodeStore.installManagedNode(version);
-          ElMessage.success({ message: `Node ${version} 自动安装完成`, duration: 3000 });
-          nodePath = resolveProjectNodePath(project, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
-        } catch (installError) {
-          ElMessage.error(`Node ${version} 自动安装失败: ${String(installError)}`);
-          console.error('Failed to auto-install node version for project run', installError);
-        }
-      }
-
-      if (runSessions.value[sessionId]?.status !== 'starting') return;
-
-      if (!nodePath && project.type === 'node') {
-        try {
-          const info = await api.scanProject(project.path);
-          const hint = projectNodeVersionHint(info);
-          nodePath = resolveNodePathFromVersion(hint, nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime);
-          if (nodePath && hint) {
-            const runtime = nodeStore.versions.find(item => item.path === nodePath);
-            project.nodeVersion = runtime?.version || hint;
-            if (runtime) project.nodeRuntimeId = runtime.runtimeId;
-          }
-        } catch (error) {
-          console.warn('Failed to rescan project node version before running project', error);
-        }
-      }
-
-      if (runSessions.value[sessionId]?.status !== 'starting') return;
-
-      // 解析包管理器可用性
-      let pmCommandPath: string | undefined;
-      let pmNodePath: string | undefined;
-      if (project.type === 'node' && project.packageManager) {
-        const pmResult = await resolvePmForProject(project);
-        if (!pmResult.available) {
-          const message = `命令不可用：${pmResult.reason || '包管理器不可用'}`;
-          ElMessage.error(message);
-          failRunSession(sessionId, message);
-          return;
-        }
-        pmCommandPath = pmResult.commandPath;
-
-        // 当来源为 default 时，需要将默认 Node 目录传给后端加入 PATH
-        const source = project.packageManagerSource || 'project';
-        if (source === 'default') {
-          pmNodePath = resolveAppDefaultNodePath(nodeStore.versions, nodeStore.appDefault, nodeStore.systemNodeRuntime) || undefined;
-        }
-      }
-
-      if (runSessions.value[sessionId]?.status !== 'starting') return;
-
-      const runtime = nodeStore.versions.find(item => item.path === nodePath || item.runtimeId === project.nodeRuntimeId);
-      updateRunSession(sessionId, {
-        nodePath: nodePath || undefined,
-        nodeRuntimeId: runtime?.runtimeId || project.nodeRuntimeId,
-        nodeVersion: runtime?.version || project.nodeVersion,
-        packageManager: project.packageManager,
-      });
+      const environment = await prepareProjectCommand(project, sessionId);
+      if (!environment || runSessions.value[sessionId]?.status !== 'starting') return;
+      const { nodePath, pmCommandPath, pmNodePath } = environment;
       appendSessionLog(sessionId, `[Runner] Starting script: ${script}`);
       appendSessionLog(sessionId, `[Runner] Project: ${project.name}`);
       appendSessionLog(sessionId, `[Runner] Package Manager: ${project.packageManager || 'npm'}`);
@@ -752,24 +905,25 @@ export const useProjectStore = defineStore('project', () => {
     const sessionId = session.sessionId;
 
     try {
-      // Node 项目只要 PM 不可用，项目内所有命令都禁用
-      if (project.type === 'node' && project.packageManager) {
-        const pmResult = await resolvePmForProject(project);
-        if (!pmResult.available) {
-          const message = `命令不可用：${pmResult.reason || '包管理器不可用'}`;
-          ElMessage.error(message);
-          failRunSession(sessionId, message);
-          return;
-        }
-      }
-      if (runSessions.value[sessionId]?.status !== 'starting') return;
+      const environment = await prepareProjectCommand(project, sessionId);
+      if (!environment || runSessions.value[sessionId]?.status !== 'starting') return;
+      const { nodePath, pmCommandPath, pmNodePath } = environment;
+      // 内置安装命令使用已验证的 PM 入口，绕过指向旧版本 Corepack 的残留 shim。
+      const command = cmd.builtinId === 'install_dependencies' && pmCommandPath
+        ? `${pmCommandPath} install`
+        : cmd.command;
 
       appendSessionLog(sessionId, `[Runner] Starting custom command: ${displayName}`);
       appendSessionLog(sessionId, `[Runner] Command: ${cmd.command}`);
       appendSessionLog(sessionId, `[Runner] Project: ${project.name}`);
+      if (project.type === 'node') {
+        appendSessionLog(sessionId, `[Runner] Node Version: ${runSessions.value[sessionId]?.nodeVersion || 'Default'}`);
+        appendSessionLog(sessionId, `[Runner] Node Path: ${nodePath}`);
+        if (pmNodePath) appendSessionLog(sessionId, `[Runner] PM Node Path: ${pmNodePath}`);
+      }
 
       backendStartedSessionIds.add(sessionId);
-      await api.runCustomCommand(commandKey, sessionId, project.path, cmd.command);
+      await api.runCustomCommand(commandKey, sessionId, project.path, command, nodePath, pmNodePath);
       if (runSessions.value[sessionId]?.status === 'starting') {
         updateRunSession(sessionId, { status: 'running' });
       }
@@ -825,6 +979,45 @@ export const useProjectStore = defineStore('project', () => {
     }
   }
 
+  async function restartProject(project: Project, commandId: string, type?: ProjectCommandType): Promise<void> {
+    const commandType = type
+      ?? (project.customCommands?.some(command => command.id === commandId) ? 'custom' : 'script');
+    const commandKey = getProjectCommandRunId(project.id, commandType, commandId);
+
+    // 若当前正在运行或正在停止，先确保停止并等待进程完全退出
+    if (runningStatus.value[commandKey]) {
+      const sessionId = activeSessionIdByCommand.value[commandKey];
+      const session = sessionId ? runSessions.value[sessionId] : undefined;
+      if (session && session.status !== 'stopping') {
+        await stopProject(project, commandId, commandType);
+      }
+
+      // 等待进程退出事件触发并清理 runningStatus（最多等待 6 秒）
+      const startTime = Date.now();
+      while (runningStatus.value[commandKey] && Date.now() - startTime < 6000) {
+        await new Promise(resolve => setTimeout(resolve, 60));
+      }
+
+      // 超时兜底：若仍未结束，强制结束以防死锁
+      if (runningStatus.value[commandKey] && sessionId) {
+        finishRunSession(sessionId, {
+          commandKey,
+          sessionId,
+          exitCode: null,
+          stopped: true,
+          durationMs: Date.now() - (runSessions.value[sessionId]?.startedAt || startTime),
+        });
+      }
+    }
+
+    // 重新启动该命令
+    if (commandType === 'custom') {
+      await runCustomCommand(project, commandId);
+    } else {
+      await runProject(project, commandId);
+    }
+  }
+
   function clearSessionOutput(sessionId: string): void {
     const session = runSessions.value[sessionId];
     if (!session) return;
@@ -847,7 +1040,44 @@ export const useProjectStore = defineStore('project', () => {
     delete partialOutput.value[commandKey];
   }
 
+  /**
+   * 启动后在后台补齐 Java 项目的构建信息。
+   *
+   * 老数据里没有 springBootModule；不补的话聚合工程的「启动服务」
+   * 会一直对着根 pom 执行 spring-boot:run，永远报找不到插件。
+   * 只扫描 Java 项目，失败静默交给手动刷新。
+   */
+  async function refreshJavaBuildInfo(): Promise<void> {
+    const installCommandName = resolveInstallCommandName();
+    const targets = projects.value.filter(project => project.type === 'java' && project.buildTool);
+
+    await Promise.all(targets.map(async (project) => {
+      try {
+        const info = await api.scanProject(project.path);
+        if (info.projectType !== 'java' || !info.buildTool) return;
+        if (
+          project.springBootModule === info.springBootModule
+          && project.hasWrapper === !!info.hasWrapper
+          && project.buildTool === info.buildTool
+        ) {
+          return;
+        }
+        const index = projects.value.findIndex(candidate => candidate.id === project.id);
+        if (index === -1) return;
+        projects.value[index] = ensureJavaCommands({
+          ...projects.value[index],
+          buildTool: info.buildTool,
+          hasWrapper: !!info.hasWrapper,
+          springBootModule: info.springBootModule,
+        }, installCommandName);
+      } catch {
+        // 路径暂时不可用（外置盘未挂载等）时保持原状
+      }
+    }));
+  }
+
   async function refreshAll() {
+    const installCommandName = resolveInstallCommandName();
     const updates = await Promise.all(
       projects.value.map(async (p) => {
         try {
@@ -874,7 +1104,15 @@ export const useProjectStore = defineStore('project', () => {
         };
 
         if (info && p.type === 'node') {
-          return { ...nextProject, scripts: info.scripts || [] };
+          const refreshed: Project = {
+            ...nextProject,
+            scripts: info.scripts || [],
+            // 扫描不到 lockfile 时保留用户手选的包管理器
+            packageManager: info.packageManager ?? p.packageManager ?? 'npm',
+          };
+          // 后期才补上 package.json 的项目也能拿到「安装依赖」，
+          // 并按新的包管理器校正已有命令（npm install → pnpm install）
+          return ensureNodeInstallCommand(refreshed, installCommandName);
         }
 
         // Java：刷新构建工具与 wrapper 状态。
@@ -882,7 +1120,15 @@ export const useProjectStore = defineStore('project', () => {
         // 不刷新的话命令会一直用全局 mvn。已配好的自定义命令不动，
         // 免得覆盖用户手改过的参数。
         if (info && p.type === 'java' && info.buildTool) {
-          return { ...nextProject, buildTool: info.buildTool, hasWrapper: !!info.hasWrapper };
+          const updated: Project = {
+            ...nextProject,
+            buildTool: info.buildTool,
+            hasWrapper: !!info.hasWrapper,
+            springBootModule: info.springBootModule,
+          };
+          // 同一次刷新里补上「安装依赖」并校正 spring-boot 启动模块，
+          // 老项目不用删了重加
+          return ensureJavaCommands(updated, installCommandName);
         }
 
         return nextProject;
@@ -894,18 +1140,14 @@ export const useProjectStore = defineStore('project', () => {
   /***********************前端环境扫描*********************/
 
   async function scanFrontendEnvForProject(projectId: string) {
-    const index = projects.value.findIndex((p) => p.id === projectId);
-    if (index === -1) {
-      return [];
-    }
-
-    const project = projects.value[index];
-    const groups = await scanFrontendEnvProject(project.path, api);
-    projects.value[index] = {
-      ...project,
-      frontendEnvGroups: groups,
-      frontendEnvScannedAt: Date.now(),
-    };
+    const path = projects.value.find(p => p.id === projectId)?.path;
+    if (!path) return [];
+    const groups = await scanFrontendEnvProject(path, api);
+    // 扫描期间可能批量插入、编辑或移除项目，不能沿用旧下标或覆盖新字段。
+    const current = projects.value.find(p => p.id === projectId && p.path === path);
+    if (!current) return [];
+    current.frontendEnvGroups = groups;
+    current.frontendEnvScannedAt = Date.now();
 
     return groups;
   }
@@ -1076,6 +1318,7 @@ export const useProjectStore = defineStore('project', () => {
   return {
     projects,
     projectGroups,
+    searchIndex,
     runningStatus,
     runningProjectCount,
     runningSubtreeCount,
@@ -1094,6 +1337,12 @@ export const useProjectStore = defineStore('project', () => {
     requestedRightTab,
     requestedRightTabProjectId,
     requestedRightTabToken,
+    requestedRevealToken,
+    requestExplorerReveal,
+    consumeExplorerReveal,
+    activeFileManagerProjectId,
+    setActiveFileManagerProject,
+    addProjectFiles,
     addProject,
     updateProject,
     removeProject,
@@ -1119,10 +1368,12 @@ export const useProjectStore = defineStore('project', () => {
     runProject,
     runCustomCommand,
     stopProject,
+    restartProject,
     resolvePmForProject,
     clearLog,
     clearSessionOutput,
     refreshAll,
+    refreshJavaBuildInfo,
     scanFrontendEnvForProject,
     scanFrontendEnvForAll,
     pinProject,

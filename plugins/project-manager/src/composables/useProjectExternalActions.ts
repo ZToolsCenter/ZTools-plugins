@@ -11,7 +11,7 @@ import { resolveTerminalCommand } from '../utils/terminalConfig';
 
 /***********************项目外部打开操作*********************/
 /**
- * 列表行和快速管理弹窗共用的外部工具打开能力。
+ * 项目列表、工作区和快速管理弹窗共用的外部工具打开能力。
  * 这里保留现有 Node 版本解析与终端参数注入流程，不引入新的运行时行为。
  */
 export function useProjectExternalActions(projectSource: MaybeRefOrGetter<Project | null | undefined>) {

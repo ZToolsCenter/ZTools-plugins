@@ -15,26 +15,11 @@ import {
 } from '../utils/commitCalendar.ts';
 import type { Project } from '../types.ts';
 
-export interface CommitCalendarSkippedProject {
-  projectId: string;
-  projectName: string;
-  reason: 'not_git' | 'identity_missing' | 'load_failed';
-}
-
-function normalizeSkipReason(error: unknown): CommitCalendarSkippedProject['reason'] {
-  const message = String(error || '').toLowerCase();
-  if (message.includes('identity') || message.includes('user.name') || message.includes('user.email')) {
-    return 'identity_missing';
-  }
-  return 'load_failed';
-}
-
 export function useCommitCalendar() {
   const projectStore = useProjectStore();
   const loading = shallowRef(false);
   const loaded = shallowRef(false);
   const items = shallowRef<CommitCalendarItem[]>([]);
-  const skippedProjects = shallowRef<CommitCalendarSkippedProject[]>([]);
   /** 当前查看的月份范围（默认为本月，可切换到历史月） */
   const range = shallowRef<MonthRange>(resolveCurrentMonthRange());
 
@@ -57,32 +42,39 @@ export function useCommitCalendar() {
     isCurrentCalendarMonth(range.value.year, range.value.month)
   );
 
-  /***********************跨项目提交加载*********************/
+  /** 跨项目提交加载 */
+
+  // 每个项目是否 Git 仓库在一次会话内基本不变；缓存后切换月份不再重复检查 62 个项目。
+  const gitRepoCache = new Map<string, Promise<boolean>>();
+  // 已加载过的月份直接复用，来回切换月份无需重新跑 git log。
+  const monthCache = new Map<string, CommitCalendarItem[]>();
+  let cachedProjectsSignature = '';
+
+  function buildProjectsSignature(): string {
+    return projectStore.projects
+      .map(project => `${project.id}\0${project.path}\0${project.name}`)
+      .join('\n');
+  }
+
+  function checkGitRepo(project: Project): Promise<boolean> {
+    let pending = gitRepoCache.get(project.path);
+    if (!pending) {
+      pending = api.gitCheck(project.path).catch(error => {
+        gitRepoCache.delete(project.path);
+        throw error;
+      });
+      gitRepoCache.set(project.path, pending);
+    }
+    return pending;
+  }
 
   async function loadProjectCommits(
     project: Project,
     monthRange: MonthRange,
   ): Promise<CommitCalendarItem[]> {
-    let isGitRepo = false;
     try {
-      isGitRepo = await api.gitCheck(project.path);
-    } catch {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: 'not_git' },
-      ];
-      return [];
-    }
-
-    if (!isGitRepo) {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: 'not_git' },
-      ];
-      return [];
-    }
-
-    try {
+      const isGitRepo = await checkGitRepo(project);
+      if (!isGitRepo) return [];
       const result = await api.gitOwnCommits(
         project.path,
         monthRange.startDate,
@@ -94,11 +86,8 @@ export function useCommitCalendar() {
         projectName: project.name,
         projectPath: project.path,
       }));
-    } catch (error) {
-      skippedProjects.value = [
-        ...skippedProjects.value,
-        { projectId: project.id, projectName: project.name, reason: normalizeSkipReason(error) },
-      ];
+    } catch {
+      // 单个项目无法读取时，其他项目的提交仍可正常显示。
       return [];
     }
   }
@@ -106,24 +95,44 @@ export function useCommitCalendar() {
   /**
    * 按指定月份拉取数据。不传则刷新当前 range。
    * 注意：不会自动跳回「本月」，便于在历史月点刷新。
+   * force 为 true 时跳过缓存重新读取（用户手动点刷新）。
    */
-  async function refresh(target?: { year: number; month: number }): Promise<void> {
+  async function refresh(target?: { year: number; month: number }, force = false): Promise<void> {
     loading.value = true;
-    skippedProjects.value = [];
 
     if (target) {
       range.value = resolveMonthRange(target.year, target.month);
     }
 
     const monthRange = range.value;
+    const cacheKey = `${monthRange.startDate}|${monthRange.endDate}`;
+    const projectsSignature = buildProjectsSignature();
 
     try {
+      if (projectsSignature !== cachedProjectsSignature) {
+        monthCache.clear();
+        gitRepoCache.clear();
+        cachedProjectsSignature = projectsSignature;
+      }
+      if (force) {
+        monthCache.delete(cacheKey);
+        gitRepoCache.clear();
+      } else {
+        const cached = monthCache.get(cacheKey);
+        if (cached) {
+          items.value = cached;
+          loaded.value = true;
+          return;
+        }
+      }
       const results = await Promise.all(
         projectStore.projects.map(project => loadProjectCommits(project, monthRange)),
       );
-      items.value = results
+      const nextItems = results
         .flat()
         .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+      monthCache.set(cacheKey, nextItems);
+      items.value = nextItems;
       loaded.value = true;
     } finally {
       loading.value = false;
@@ -150,11 +159,11 @@ export function useCommitCalendar() {
   async function goCurrentMonth(): Promise<void> {
     if (loading.value) return;
     if (isViewingCurrentMonth.value) {
-      await refresh();
+      await refresh(undefined, true);
       return;
     }
     const current = resolveCurrentMonthRange();
-    await refresh({ year: current.year, month: current.month });
+    await refresh({ year: current.year, month: current.month }, true);
   }
 
   return {
@@ -162,7 +171,6 @@ export function useCommitCalendar() {
     loaded,
     range,
     items,
-    skippedProjects,
     calendarDays,
     totalCommits,
     canGoNextMonth,

@@ -118,39 +118,36 @@ export interface ShortcutBinding {
  * 挂载期间生效，写在 Dashboard 列表页里的只在列表页生效，不需要额外的
  * 作用域管理，也不用往 store 里加信号。
  */
-export function useAppShortcuts(bindings: ShortcutBinding[]) {
+export function useAppShortcuts(bindings: ShortcutBinding[], { capture = false } = {}) {
   function onKeydown(event: KeyboardEvent) {
     // 输入法组合输入过程中不要拦键
     if (event.isComposing) return;
-
-    const inEditable = isEditableTarget(event.target);
-    const dialogOpen = isDialogOpen();
 
     for (const binding of bindings) {
       if (binding.enabled && !binding.enabled()) continue;
 
       const keys = typeof binding.keys === 'function' ? binding.keys() : binding.keys;
-      if (!keys) continue;
+      if (!keys || !isShortcutEvent(event, keys)) continue;
 
       // 带修饰键的组合在输入框里不会和打字冲突，默认放行；裸键默认拦住
       const allowInEditable = binding.allowInEditable ?? hasModifier(keys);
-      if (inEditable && !allowInEditable) continue;
-      if (dialogOpen && !binding.allowInDialog) continue;
-
-      if (!isShortcutEvent(event, keys)) continue;
+      if (!allowInEditable && isEditableTarget(event.target)) continue;
+      if (!binding.allowInDialog && isDialogOpen()) continue;
 
       event.preventDefault();
+      // 工作区级搜索需要先于编辑器自身的键盘处理。
+      if (capture) event.stopPropagation();
       binding.handler();
       return;
     }
   }
 
   function attach() {
-    document.addEventListener('keydown', onKeydown);
+    document.addEventListener('keydown', onKeydown, capture);
   }
 
   function detach() {
-    document.removeEventListener('keydown', onKeydown);
+    document.removeEventListener('keydown', onKeydown, capture);
   }
 
   onMounted(attach);

@@ -1,5 +1,5 @@
 import type { Project, ProjectQuickCommand } from '../types';
-import { getRunnableProjectScripts } from './projectCommands';
+import { getCustomCommandDisplayName, getRunnableProjectScripts } from './projectCommands';
 
 /***********************快捷命令常量*********************/
 export const MAX_PROJECT_QUICK_COMMANDS = 3;
@@ -51,6 +51,18 @@ export function resolveProjectQuickCommands(
   }
 
   return resolved;
+}
+
+/** 快捷命令按钮与菜单共用名称，内置命令依当前语言显示。 */
+export function getProjectQuickCommandLabel(
+  project: Pick<Project, 'customCommands'>,
+  command: ProjectQuickCommand,
+  translate: (key: string) => string,
+): string {
+  const custom = command.type === 'custom'
+    ? project.customCommands?.find(item => item.id === command.id)
+    : undefined;
+  return custom ? getCustomCommandDisplayName(custom, translate) : command.id;
 }
 
 /** 编辑保存时只保留仍存在的命令，并限制最多 3 项。 */

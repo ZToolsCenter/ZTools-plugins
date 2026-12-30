@@ -132,6 +132,7 @@ export const useSettingsStore = defineStore('settings', () => {
     newProjectShortcut: DEFAULT_NEW_PROJECT_SHORTCUT,
     refreshProjectsShortcut: DEFAULT_REFRESH_PROJECTS_SHORTCUT,
     sidebarMenuShortcuts: [...DEFAULT_SIDEBAR_MENU_SHORTCUTS],
+    ...(import.meta.env?.VITE_TARGET === 'ztools' ? { gitAutoCheck: true, gitAutoFetch: false } : {}),
     gitAiEnabled: false,
     gitAiPrimaryService: createDefaultAiService(),
     gitAiStream: true,

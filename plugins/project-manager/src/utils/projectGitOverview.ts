@@ -1,4 +1,4 @@
-import type { GitFileStatus, GitStatusResult } from '../types';
+import type { GitFileStatus, GitStatusResult, GitSummary } from '../types';
 
 /***********************Git 一级页汇总类型*********************/
 export interface ProjectGitOverview {
@@ -9,6 +9,9 @@ export interface ProjectGitOverview {
   conflicted: number;
   total: number;
   clean: boolean;
+  /** 相对上游的分支领先/落后：behind > 0 表示远程有新提交待拉取 */
+  ahead: number;
+  behind: number;
 }
 
 const STATUS_PRIORITY: Record<GitFileStatus['status'], number> = {
@@ -34,10 +37,14 @@ function mergeStatus(current: GitFileStatus['status'] | undefined, next: GitFile
 export function summarizeGitStatus(
   status: GitStatusResult | undefined,
   isGitRepo: boolean | undefined,
+  summary?: GitSummary,
 ): ProjectGitOverview | undefined {
+  // 领先/落后来自最近一次 fetch 的远端跟踪分支，工作区状态还没拿到也要能显示
+  const ahead = summary?.ahead ?? status?.ahead ?? 0;
+  const behind = summary?.behind ?? status?.behind ?? 0;
   if (isGitRepo === undefined && !status) return undefined;
   if (isGitRepo === false) {
-    return { isGitRepo: false, modified: 0, added: 0, deleted: 0, conflicted: 0, total: 0, clean: true };
+    return { isGitRepo: false, modified: 0, added: 0, deleted: 0, conflicted: 0, total: 0, clean: true, ahead: 0, behind: 0 };
   }
 
   if (!status) return undefined;
@@ -62,5 +69,5 @@ export function summarizeGitStatus(
   }
 
   const total = modified + added + deleted + conflicted;
-  return { isGitRepo: true, modified, added, deleted, conflicted, total, clean: total === 0 };
+  return { isGitRepo: true, modified, added, deleted, conflicted, total, clean: total === 0, ahead, behind };
 }

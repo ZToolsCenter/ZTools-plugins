@@ -7,6 +7,10 @@ import type { Project, GitFileStatus } from '../../types';
 import { showPersistentGitError } from './message';
 import { api } from '../../api';
 import { useProjectExternalActions } from '../../composables/useProjectExternalActions';
+import { useProjectStore } from '../../stores/project';
+import { useWorkspaceEditorStore } from '../../stores/workspaceEditor';
+import { fileKind } from '../../utils/fileTypes';
+import { joinAbsolutePath } from '../../utils/workspacePath';
 import GitFileContextMenu from './GitFileContextMenu.vue';
 import {
   gitStatusSelectionKey,
@@ -27,8 +31,11 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 const gitStore = useGitStore();
+const projectStore = useProjectStore();
+const editorStore = useWorkspaceEditorStore();
 const { resolveEditorPath } = useProjectExternalActions(() => props.project);
 
+/***********************文件分组*********************/
 const statusResult = computed(() => gitStore.getStatus(props.project.id));
 const stagedFiles = computed(() => statusResult.value?.staged || []);
 const unstagedFiles = computed(() => [
@@ -36,10 +43,8 @@ const unstagedFiles = computed(() => [
   ...(statusResult.value?.untracked || []),
 ]);
 const conflictedFiles = computed(() => statusResult.value?.conflicted || []);
-
-const hasChanges = computed(() =>
-  stagedFiles.value.length > 0 || unstagedFiles.value.length > 0 || conflictedFiles.value.length > 0
-);
+const hasStagedFiles = computed(() => stagedFiles.value.length > 0);
+const hasPendingFiles = computed(() => unstagedFiles.value.length > 0 || conflictedFiles.value.length > 0);
 
 // Multi-select state
 const selectedFiles = ref<Set<string>>(new Set());
@@ -165,6 +170,23 @@ async function viewDiff(file: GitFileStatus) {
     await gitStore.getDiff(props.project.id, props.project.path, file.path, file.staged, file.old_path);
   } catch (e) {
     showPersistentGitError(t('git.diffLoadFailed', { error: String(e) }));
+  }
+}
+
+/** 双击文件跳到应用内编辑器；与资源管理器打开行为对齐 */
+async function openInEditor(file: GitFileStatus) {
+  try {
+    if (fileKind(file.path) === 'binary') {
+      await api.openPath(joinAbsolutePath(props.project.path, file.path));
+      return;
+    }
+    const opening = editorStore.openFile(props.project, file.path);
+    projectStore.requestRightTab('editor', props.project.id);
+    // 同一文件重复打开时 activePath 不变，编辑器侧不会再次触发定位，这里显式请求一次
+    projectStore.requestExplorerReveal(props.project.id, file.path);
+    await opening;
+  } catch (e) {
+    showPersistentGitError(String(e));
   }
 }
 
@@ -502,14 +524,18 @@ async function handleBatchDiscard() {
 <template>
   <div class="git-status-panel">
     <!-- No changes -->
-    <div v-if="!hasChanges" class="git-empty">
+    <div v-if="!hasStagedFiles && !hasPendingFiles" class="git-empty">
       <div class="i-mdi-check-circle-outline git-empty-icon" />
       <span>{{ t('git.noChanges') }}</span>
     </div>
 
     <template v-else>
       <!-- Staged area (top) -->
-      <div class="git-scm-section" :style="{ height: stagedRatio + '%' }">
+      <div
+        class="git-scm-section"
+        :class="{ 'has-files': hasStagedFiles }"
+        :style="{ '--git-scm-grow': stagedRatio }"
+      >
         <div class="git-scm-section-header is-staged">
           <span class="flex-1 min-w-0 truncate">
             {{ t('git.stagedChanges') }}
@@ -539,15 +565,13 @@ async function handleBatchDiscard() {
           </div>
         </div>
         <div class="git-scm-list">
-          <div v-if="stagedFiles.length === 0" class="git-scm-list-empty">
-            {{ t('git.noChanges') }}
-          </div>
           <div
             v-for="file in stagedFiles"
             :key="'s:' + file.path"
             class="git-scm-file-row"
             :class="{ 'is-selected': isFileSelected(file, 'staged') }"
             @click="handleFileClick($event, file, 'staged')"
+            @dblclick="openInEditor(file)"
             @contextmenu="handleFileContextMenu($event, file, 'staged')"
           >
             <span class="git-scm-file-status" :class="`is-${file.status}`">{{ statusIcon(file.status) }}</span>
@@ -565,12 +589,17 @@ async function handleBatchDiscard() {
 
       <!-- Staged/Unstaged drag handle -->
       <div
-        class="git-split-h"
+        class="git-split-h git-scm-split"
+        :class="{ 'has-empty-group': !hasStagedFiles || !hasPendingFiles }"
         @mousedown="emit('staged-split-mousedown', $event)"
       />
 
       <!-- Unstaged area (bottom) -->
-      <div class="git-scm-section" :style="{ height: (100 - stagedRatio) + '%' }">
+      <div
+        class="git-scm-section"
+        :class="{ 'has-files': hasPendingFiles }"
+        :style="{ '--git-scm-grow': 100 - stagedRatio }"
+      >
         <!-- Conflicted files at top of unstaged -->
         <template v-if="conflictedFiles.length > 0">
           <div class="git-scm-section-header is-conflict">
@@ -586,6 +615,7 @@ async function handleBatchDiscard() {
               class="git-scm-file-row"
               :class="{ 'is-selected': isFileSelected(file, 'conflicted') }"
               @click="handleFileClick($event, file, 'conflicted')"
+              @dblclick="openInEditor(file)"
               @contextmenu="handleFileContextMenu($event, file, 'conflicted')"
             >
               <span class="git-scm-file-status is-conflicted">C</span>
@@ -633,15 +663,13 @@ async function handleBatchDiscard() {
           </div>
         </div>
         <div class="git-scm-list">
-          <div v-if="unstagedFiles.length === 0" class="git-scm-list-empty">
-            {{ t('git.noChanges') }}
-          </div>
           <div
             v-for="file in unstagedFiles"
             :key="'u:' + file.path"
             class="git-scm-file-row"
             :class="{ 'is-selected': isFileSelected(file, 'unstaged') }"
             @click="handleFileClick($event, file, 'unstaged')"
+            @dblclick="openInEditor(file)"
             @contextmenu="handleFileContextMenu($event, file, 'unstaged')"
           >
             <span class="git-scm-file-status" :class="`is-${file.status}`">{{ statusIcon(file.status) }}</span>

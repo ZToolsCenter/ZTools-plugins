@@ -1,16 +1,19 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, useTemplateRef, watch } from 'vue';
 import type { Project } from '../../types';
 import { useProjectStore } from '../../stores/project';
 import { useNavMemoryStore } from '../../stores/navMemory.ts';
 import { useAppShortcuts } from '../../composables/useAppShortcuts.ts';
+import { useProjectExternalActions } from '../../composables/useProjectExternalActions';
 import { useI18n } from 'vue-i18n';
 import type { ProjectGitOverview } from '../../utils/projectGitOverview';
+import { formatProjectDisplayName } from '../../utils/projectDisplayName';
 import WorkspaceProjectExplorer from './WorkspaceProjectExplorer.vue';
 import ProjectManagementPanel from './ProjectManagementPanel.vue';
 import ProjectSwitcherPopover from './ProjectSwitcherPopover.vue';
 import SubProjectScanModal from '../SubProjectScanModal.vue';
 
+/***********************项目选择与切换*********************/
 const props = defineProps<{
   rootId: string;
   targetProjectId?: string | null;
@@ -31,6 +34,8 @@ const selectedProjectId = ref<string | null>(null);
 const scanTarget = ref<Project | null>(null);
 const showScanModal = ref(false);
 const switcherVisible = ref(false);
+const switcherPopoverRef = useTemplateRef<InstanceType<typeof ProjectSwitcherPopover>>('switcherPopoverRef');
+const managementPanel = useTemplateRef<InstanceType<typeof ProjectManagementPanel>>('managementPanel');
 
 const rootProject = computed(() => projectStore.projects.find(project => project.id === props.rootId) || null);
 const currentNode = rootProject;
@@ -118,6 +123,10 @@ function openHeaderScan(): void {
   if (project) openScan(project);
 }
 
+function handleSwitcherShow(): void {
+  switcherPopoverRef.value?.scrollToActive();
+}
+
 function handleBack(): void {
   emit('back');
 }
@@ -157,6 +166,20 @@ onBeforeUnmount(() => {
   }
 });
 
+/***********************当前项目的顶栏快捷操作*********************/
+const { openTerminal, openFolder, openEditor } = useProjectExternalActions(workspaceProject);
+const workspaceActions = computed(() => {
+  const project = workspaceProject.value;
+  if (!project) return [];
+  return [
+    { icon: 'i-mdi-console-line', label: t('dashboard.openInTerminal'), run: openTerminal },
+    { icon: 'i-mdi-folder-open', label: t('dashboard.openFolder'), run: openFolder },
+    { icon: 'i-mdi-code-tags', label: t('dashboard.openInEditor'), run: openEditor },
+    { icon: 'i-mdi-pencil', label: t('project.editProject'), run: () => emit('edit', project) },
+  ];
+});
+
+/***********************完整工作区快捷键*********************/
 useAppShortcuts([
   {
     keys: 'Escape', enabled: () => !!rootProject.value, handler: handleBack,
@@ -169,61 +192,79 @@ useAppShortcuts([
     handler: handleBack,
   },
 ]);
+
+useAppShortcuts([
+  {
+    keys: 'CommandOrControl+P',
+    enabled: () => !!workspaceProject.value,
+    handler: () => managementPanel.value?.openSearch('files'),
+  },
+  {
+    keys: 'CommandOrControl+Shift+F',
+    enabled: () => !!workspaceProject.value,
+    handler: () => managementPanel.value?.openSearch('content'),
+  },
+], { capture: true });
 </script>
 
 <template>
   <div class="project-workspace flex h-full w-full min-w-0 flex-col overflow-hidden">
-    <div class="workspace-header app-section-divider flex shrink-0 items-center gap-2 border-b px-3 py-2">
-      <button type="button" class="toolbar-icon-btn shrink-0" :title="t('dashboard.back')" @click="handleBack">
+    <div class="workspace-header app-section-divider flex shrink-0 items-center border-b">
+      <button type="button" class="workspace-header-action" :title="t('dashboard.back')" @click="handleBack">
         <div class="i-mdi-arrow-left text-base" />
       </button>
       <div class="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto scrollbar-none">
-        <template v-for="(node, index) in breadcrumb" :key="node.id">
-          <div v-if="index > 0" class="i-mdi-chevron-right shrink-0 text-xs text-slate-400" />
+        <template v-if="breadcrumb.length > 0">
           <el-popover
-            v-if="index === 0"
             v-model:visible="switcherVisible"
             placement="bottom-start"
             :width="360"
-            :teleported="false"
             :disabled="!rootProject"
             popper-class="project-switcher-popper"
+            @show="handleSwitcherShow"
           >
             <ProjectSwitcherPopover
+              ref="switcherPopoverRef"
               :projects="projectStore.projects"
               :current-project-id="selectedProject?.id"
               :git-overview-by-id="gitOverviewById"
               :running-count-by-project-id="runningCountByProjectId"
+              :visible="switcherVisible"
               @select="selectSwitcherProject"
             />
             <template #reference>
               <button
                 type="button"
                 class="breadcrumb-item workspace-project-switcher shrink-0"
-                :class="{ 'breadcrumb-item-active': index === breadcrumb.length - 1 }"
-                :title="node.path"
+                :class="{ 'breadcrumb-item-active': breadcrumb.length === 1 }"
+                :title="breadcrumb[0].name"
+                :aria-label="breadcrumb[0].name"
                 :disabled="!rootProject"
                 @click.stop
               >
-                <span class="truncate">{{ node.name }}</span>
+                <span class="truncate">{{ formatProjectDisplayName(breadcrumb[0].name) }}</span>
                 <span class="i-mdi-chevron-down shrink-0 text-sm" aria-hidden="true" />
               </button>
             </template>
           </el-popover>
-          <button
-            v-else
-            type="button"
-            class="breadcrumb-item shrink-0"
-            :class="{ 'breadcrumb-item-active': index === breadcrumb.length - 1 }"
-            @click="selectProject(node)"
-          >
-            {{ node.name }}
-          </button>
+          <template v-for="(node, index) in breadcrumb.slice(1)" :key="node.id">
+            <div class="i-mdi-chevron-right shrink-0 text-xs text-slate-400" />
+            <button
+              type="button"
+              class="breadcrumb-item shrink-0"
+              :class="{ 'breadcrumb-item-active': index === breadcrumb.length - 2 }"
+              :title="node.name"
+              :aria-label="node.name"
+              @click="selectProject(node)"
+            >
+              {{ formatProjectDisplayName(node.name) }}
+            </button>
+          </template>
         </template>
       </div>
       <button
         type="button"
-        class="toolbar-icon-btn shrink-0"
+        class="workspace-header-action"
         :title="t('dashboard.manageSubProjects')"
         :disabled="!selectedProject"
         @click="openHeaderScan"
@@ -235,12 +276,30 @@ useAppShortcuts([
     <div class="flex min-h-0 flex-1 min-w-0 overflow-hidden">
       <WorkspaceProjectExplorer
         :root-id="props.rootId"
+        :target-project-id="props.targetProjectId"
         :selected-project-id="selectedProject?.id || null"
         @select-project="selectProject"
         @edit-project="emit('edit', $event)"
         @scan-project="openScan"
       />
-      <ProjectManagementPanel :project="workspaceProject" />
+      <ProjectManagementPanel ref="managementPanel" :project="workspaceProject">
+        <template #toolbar-actions>
+          <div v-if="workspaceActions.length" class="workspace-project-actions">
+            <button
+              v-for="action in workspaceActions"
+              :key="action.icon"
+              type="button"
+              class="workspace-header-action workspace-project-action"
+              :title="action.label"
+              :aria-label="action.label"
+              @click.stop="action.run()"
+            >
+              <span :class="action.icon" class="shrink-0 text-sm" aria-hidden="true" />
+              <span class="workspace-project-action-label">{{ action.label }}</span>
+            </button>
+          </div>
+        </template>
+      </ProjectManagementPanel>
     </div>
 
     <SubProjectScanModal
@@ -254,7 +313,63 @@ useAppShortcuts([
 
 <style scoped>
 .workspace-header {
-  box-shadow: inset 0 -1px 0 var(--app-border);
+  padding: var(--app-toolbar-padding-y) var(--app-toolbar-padding-x);
+  gap: var(--app-toolbar-gap);
+}
+
+.workspace-header-action {
+  display: inline-grid;
+  place-items: center;
+  width: var(--app-toolbar-control-size);
+  height: var(--app-toolbar-control-size);
+  flex-shrink: 0;
+  border: 0;
+  border-radius: var(--app-radius-sm);
+  background: var(--app-surface-soft);
+  color: var(--app-text-secondary);
+}
+
+.workspace-header-action:hover:not(:disabled) {
+  background: var(--app-primary-soft);
+  color: var(--app-primary);
+}
+
+.workspace-project-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--app-toolbar-gap);
+  margin-inline-start: var(--app-toolbar-gap);
+}
+
+.workspace-project-action {
+  display: inline-flex;
+  justify-content: center;
+  width: auto;
+  min-width: var(--app-toolbar-control-size);
+  gap: var(--app-toolbar-gap);
+  padding-inline: var(--workspace-action-padding-x, var(--app-control-padding-x));
+  font-size: var(--app-font-control);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.workspace-project-action-label {
+  display: var(--workspace-action-label-display, inline);
+}
+
+@container project-management-panel (max-width: 1120px) {
+  .workspace-project-actions {
+    --workspace-action-label-display: none;
+    --workspace-action-padding-x: 0px;
+  }
+}
+
+@media (max-height: 720px) {
+  .workspace-project-actions {
+    --workspace-action-label-display: none;
+    --workspace-action-padding-x: 0px;
+  }
 }
 
 .scrollbar-none::-webkit-scrollbar {

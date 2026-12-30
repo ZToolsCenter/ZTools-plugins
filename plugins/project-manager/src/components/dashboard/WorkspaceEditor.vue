@@ -1,16 +1,38 @@
 <script setup lang="ts">
-import { computed, onActivated, onBeforeUnmount, onDeactivated, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { Project } from '../../types';
 import { api } from '../../api';
 import { useGitStore } from '../../stores/git';
+import { useProjectStore } from '../../stores/project';
 import { useSettingsStore } from '../../stores/settings';
 import { useWorkspaceEditorStore, type WorkspaceDocument } from '../../stores/workspaceEditor';
 import { joinAbsolutePath } from '../../utils/workspacePath';
+import {
+  areLineMarkersEqual,
+  isEmptyLineMarkers,
+  mergeLineMarkers,
+  parseUnifiedDiffLineMarkers,
+  toDisplayLineMarkers,
+  type EditorLineMarkers,
+} from '../../utils/editorGitMarkers';
 import LightweightEditor from './LightweightEditor.vue';
 import ImageDocumentView from './ImageDocumentView.vue';
+import type { WorkspaceSearchMode } from './WorkspaceSearchModal.vue';
+import { useI18n } from 'vue-i18n';
+import { getFileIconClass } from '../../utils/fileTypes';
 
-const props = defineProps<{ project: Project }>();
+/***********************编辑器状态*********************/
+const props = defineProps<{
+  project: Project;
+  revealTarget?: { relativePath: string; line?: number } | null;
+}>();
+const emit = defineEmits<{
+  openSearch: [mode: WorkspaceSearchMode];
+  openFile: [relativePath: string, line?: number];
+}>();
+const { t } = useI18n();
+const projectStore = useProjectStore();
 const editorStore = useWorkspaceEditorStore();
 const gitStore = useGitStore();
 const settingsStore = useSettingsStore();
@@ -18,6 +40,10 @@ const session = computed(() => editorStore.getSession(props.project.id));
 const activeDocument = computed(() => {
   const key = session.value.activePath;
   return key ? session.value.documents[key] || null : null;
+});
+const revealLine = computed(() => {
+  const target = props.revealTarget;
+  return target && activeDocument.value?.relativePath === target.relativePath ? target.line : undefined;
 });
 const saveBusy = ref(false);
 const conflictBusy = ref(false);
@@ -34,8 +60,33 @@ function documentForKey(key: string): WorkspaceDocument | null {
   return session.value.documents[key] || null;
 }
 
+/**
+ * 左侧文件树跟随当前编辑文档。
+ *
+ * 所有打开入口（资源管理器、Git 面板、文件/全文搜索、会话恢复）最终都会写
+ * session.activePath，所以这里以「当前文档」为唯一信号统一发起定位，
+ * 避免每个入口各自埋点、漏掉新入口。
+ */
+function revealActiveDocument(): void {
+  const document = activeDocument.value;
+  if (!document) return;
+  projectStore.requestExplorerReveal(props.project.id, document.relativePath);
+}
+
+/** KeepAlive 缓存的编辑器在后台时不抢文件树，等重新激活再定位 */
+const editorActive = ref(false);
+
+watch(
+  () => activeDocument.value?.relativePath || '',
+  path => {
+    if (!path || !editorActive.value) return;
+    revealActiveDocument();
+  },
+);
+
 function selectTab(key: string): void {
   editorStore.activateDocument(props.project.id, key);
+  void checkExternalChanges();
 }
 
 async function closeTab(document: WorkspaceDocument): Promise<void> {
@@ -73,6 +124,7 @@ function queueGitRefresh(): void {
     if (await gitStore.checkGitRepo(props.project.id, props.project.path, { force: true })) {
       await gitStore.ensureSummaryAndStatus(props.project.id, props.project.path, { force: true });
     }
+    queueGitLineMarkers(0);
   }, 400);
 }
 
@@ -81,6 +133,7 @@ async function saveDocument(document: WorkspaceDocument, force = false): Promise
   saveBusy.value = true;
   try {
     await editorStore.saveDocument(props.project, document.relativePath, force);
+    queueGitLineMarkers(0);
     queueGitRefresh();
     ElMessage.success(`已保存 ${document.name}`);
     return true;
@@ -183,11 +236,35 @@ function documentErrorLabel(document: WorkspaceDocument): string {
 
 /** KeepAlive 缓存的 Editor 在 deactivate 时不会 unmount，必须按激活状态绑定 focus。 */
 let focusBound = false;
+let unlistenTauriFocus: (() => void) | null = null;
+let externalCheckTimer: ReturnType<typeof setInterval> | null = null;
 
-function bindFocusListener(): void {
+function startAutoCheck(): void {
+  stopAutoCheck();
+  externalCheckTimer = setInterval(() => {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (session.value.tabs.length === 0) return;
+    void checkExternalChanges();
+  }, 2500);
+}
+
+function stopAutoCheck(): void {
+  if (externalCheckTimer) {
+    clearInterval(externalCheckTimer);
+    externalCheckTimer = null;
+  }
+}
+
+async function bindFocusListener(): Promise<void> {
   if (focusBound) return;
   window.addEventListener('focus', handleWindowFocus);
   document.addEventListener('visibilitychange', handleWindowFocus);
+  try {
+    unlistenTauriFocus = await api.onWindowFocus(handleWindowFocus);
+  } catch (e) {
+    console.warn('Failed to listen to window focus', e);
+  }
+  startAutoCheck();
   focusBound = true;
 }
 
@@ -195,25 +272,120 @@ function unbindFocusListener(): void {
   if (!focusBound) return;
   window.removeEventListener('focus', handleWindowFocus);
   document.removeEventListener('visibilitychange', handleWindowFocus);
+  if (unlistenTauriFocus) {
+    unlistenTauriFocus();
+    unlistenTauriFocus = null;
+  }
+  stopAutoCheck();
   focusBound = false;
 }
 
+onMounted(() => {
+  editorActive.value = true;
+  void bindFocusListener();
+  void checkExternalChanges();
+});
+
 onActivated(() => {
-  bindFocusListener();
+  editorActive.value = true;
+  void bindFocusListener();
+  void checkExternalChanges();
+  queueGitLineMarkers(120);
+  // 打开/切回编辑器页时，文件树立即定位到当前正在编辑的文件
+  revealActiveDocument();
 });
 
 onDeactivated(() => {
+  editorActive.value = false;
   unbindFocusListener();
 });
 
 onBeforeUnmount(() => {
   unbindFocusListener();
   if (gitRefreshTimer) clearTimeout(gitRefreshTimer);
+  if (gitMarkersTimer) clearTimeout(gitMarkersTimer);
 });
+
+/***********************Git 修改行标记*********************/
+const gitLineMarkers = ref<EditorLineMarkers | null>(null);
+let gitMarkersTimer: ReturnType<typeof setTimeout> | null = null;
+let gitMarkersToken = 0;
+let lastActiveDocumentKey = '';
+
+async function refreshGitLineMarkers(): Promise<void> {
+  const document = activeDocument.value;
+  const currentKey = document ? `${props.project.id}:${document.relativePath}` : '';
+
+  // 仅在切换到不同文件时才重置之前的标记；在当前文件保存/刷新时平滑保留，避免画面闪烁
+  if (currentKey !== lastActiveDocumentKey) {
+    lastActiveDocumentKey = currentKey;
+    gitLineMarkers.value = null;
+  }
+
+  if (!document || document.kind !== 'text' || document.loading || document.error || document.largeFile) {
+    if (gitLineMarkers.value !== null) gitLineMarkers.value = null;
+    return;
+  }
+
+  const isRepo = await gitStore.checkGitRepo(props.project.id, props.project.path);
+  if (!isRepo) {
+    if (gitLineMarkers.value !== null) gitLineMarkers.value = null;
+    return;
+  }
+
+  const token = ++gitMarkersToken;
+  try {
+    // 直接读 diff，不写入 git 选中桶，避免污染 Diff 页状态
+    const [unstaged, staged] = await Promise.all([
+      api.gitDiff(props.project.path, document.relativePath, false).catch(() => ''),
+      api.gitDiff(props.project.path, document.relativePath, true).catch(() => ''),
+    ]);
+    if (token !== gitMarkersToken) return;
+    // unstaged 与 staged 行号坐标系不完全一致，合并结果为近似显示
+    // deleted 存「删除块前一行」，编辑器画在两行之间
+    const display = toDisplayLineMarkers(mergeLineMarkers(
+      parseUnifiedDiffLineMarkers(unstaged),
+      parseUnifiedDiffLineMarkers(staged),
+    ));
+    const nextMarkers = isEmptyLineMarkers(display) ? null : display;
+    if (!areLineMarkersEqual(gitLineMarkers.value, nextMarkers)) {
+      gitLineMarkers.value = nextMarkers;
+    }
+  } catch {
+    if (token === gitMarkersToken && gitLineMarkers.value !== null) {
+      gitLineMarkers.value = null;
+    }
+  }
+}
+
+function queueGitLineMarkers(delay = 350): void {
+  if (gitMarkersTimer) clearTimeout(gitMarkersTimer);
+  gitMarkersTimer = setTimeout(() => {
+    gitMarkersTimer = null;
+    void refreshGitLineMarkers();
+  }, delay);
+}
+
+watch(
+  () => [props.project.id, activeDocument.value?.relativePath, activeDocument.value?.loading],
+  () => queueGitLineMarkers(80),
+  { immediate: true },
+);
+
+defineExpose({ refreshGitLineMarkers: () => queueGitLineMarkers(0) });
+
+/***********************外部链接*********************/
+async function handleOpenUrl(url: string): Promise<void> {
+  try {
+    await api.openUrl(url);
+  } catch (error) {
+    ElMessage.error(String(error));
+  }
+}
 </script>
 
 <template>
-  <div class="workspace-editor flex h-full min-h-0 flex-col">
+  <div class="workspace-editor flex h-full min-h-0 flex-col" @pointerenter="handleWindowFocus">
     <div class="workspace-editor-toolbar flex shrink-0 items-center gap-1 border-b px-2 py-1">
       <div class="workspace-editor-tabs flex min-w-0 flex-1 items-center overflow-x-auto">
         <button
@@ -224,11 +396,18 @@ onBeforeUnmount(() => {
           :class="{ active: session.activePath === key }"
           @click="selectTab(key)"
         >
+          <div :class="getFileIconClass(documentForKey(key)?.name || key, false)" class="text-xs shrink-0" />
           <span class="truncate">{{ documentForKey(key)?.name }}</span>
           <span v-if="documentForKey(key)?.dirty" class="workspace-editor-dirty" title="未保存">●</span>
           <span class="workspace-editor-close" title="关闭" @click.stop="documentForKey(key) && closeTab(documentForKey(key)!)">×</span>
         </button>
       </div>
+      <button type="button" class="editor-action-btn" :title="t('editor.searchFilesTitle')" @click="emit('openSearch', 'files')">
+        <div class="i-mdi-file-find-outline" />
+      </button>
+      <button type="button" class="editor-action-btn" :title="t('editor.searchContentTitle')" @click="emit('openSearch', 'content')">
+        <div class="i-mdi-text-search" />
+      </button>
       <button type="button" class="editor-action-btn" :disabled="saveBusy" title="保存当前文件" @click="saveCurrent">
         <div class="i-mdi-content-save-outline" />
       </button>
@@ -282,8 +461,14 @@ onBeforeUnmount(() => {
         :language="activeDocument.language"
         :read-only="activeDocument.readOnly || !!activeDocument.missing"
         :dark="isDark"
+        :line-markers="gitLineMarkers"
+        :initial-line="revealLine"
+        :project-path="props.project.path"
+        :current-path="activeDocument.relativePath"
         @update:model-value="editorStore.updateContent(props.project.id, activeDocument.relativePath, $event)"
         @save="saveCurrent"
+        @jump-to-file="emit('openFile', $event.relativePath, $event.line)"
+        @open-url="handleOpenUrl"
       />
     </template>
   </div>

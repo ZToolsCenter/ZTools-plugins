@@ -49,13 +49,31 @@ import {
   normalizeShortcut,
 } from './utils/shortcut';
 import { useAppShortcuts } from './composables/useAppShortcuts.ts';
+import { useProjectTypeWatch } from './composables/useProjectTypeWatch.ts';
 import { formatErrorDetails, getLatestCapturedError } from './utils/errorDetails';
 import { createLifecycleGuard, flushBeforeLifecycle } from './utils/lifecycle';
+import { buildPortableDownloadUrl } from './utils/updateChannel';
+import { isPortableMode, loadAppMode } from './utils/appMode';
+import { registerProjectTools } from './mcp/projectTools';
+
+type NativeMcpModule = typeof import('./mcp/native');
+let nativeMcpPromise: Promise<NativeMcpModule> | null = null;
+function loadNativeMcp(): Promise<NativeMcpModule> {
+  if (!nativeMcpPromise) nativeMcpPromise = import('./mcp/native');
+  return nativeMcpPromise;
+}
 
 const target = import.meta.env.VITE_TARGET;
 const isPlugin = target === 'utools' || target === 'ztools';
 
 const { t } = useI18n();
+const projectStore = useProjectStore();
+// 项目目录被外部改动（clone / pull / 切分支）后，提示把新的清单信息同步到项目配置
+const { start: startProjectTypeWatch } = useProjectTypeWatch();
+const activeFileManagerTargetProject = computed(() => {
+  if (!projectStore.activeFileManagerProjectId) return null;
+  return projectStore.projects.find(p => p.id === projectStore.activeFileManagerProjectId) || null;
+});
 type AppView = 'dashboard' | 'settings' | 'nodes' | 'ports' | 'commitCalendar';
 const currentView = ref<AppView>('dashboard');
 const loaded = ref(false);
@@ -73,6 +91,9 @@ const updateProgressIndeterminate = ref(false);
 const updateProgressPhase = ref<UpdateProgressPhase>('downloading');
 const processedImportInstallVersions = new Set<string>();
 const closeBehaviorDialogVisible = ref(false);
+const starPromptVisible = ref(false);
+const STAR_PROMPT_DISMISSED_KEY = 'star-prompt-dismissed';
+let starPromptTimer: ReturnType<typeof setTimeout> | null = null;
 const pluginQuickSearchVisible = ref(false);
 const rememberCloseAction = ref(false);
 let trayIcon: { close?: () => Promise<void> } | null = null;
@@ -162,11 +183,13 @@ async function handleImportProject(path: string) {
     if (info.projectType === 'java' && info.buildTool) {
       project.buildTool = info.buildTool;
       project.hasWrapper = !!info.hasWrapper;
+      project.springBootModule = info.springBootModule;
       project.customCommands = buildJavaPresetCommands(
         info.buildTool,
         !!info.hasWrapper,
         isWindowsPlatform(),
         () => crypto.randomUUID(),
+        info.springBootModule,
       );
     }
 
@@ -357,7 +380,9 @@ async function installDesktopUpdate(update: Update) {
         updateProgressPhase.value = progressState.phase;
       });
 
+      if (!isPlugin) await (await loadNativeMcp()).pauseMcp();
       if (!await waitForUpdateSave()) {
+        if (!isPlugin) (await loadNativeMcp()).resumeMcp();
         showUpdateProgress.value = false;
         await update.close();
         return;
@@ -368,6 +393,7 @@ async function installDesktopUpdate(update: Update) {
       await relaunch();
       return;
     } catch (error) {
+      if (!isPlugin) (await loadNativeMcp()).resumeMcp();
       showUpdateProgress.value = false;
       const action = await resolveUpdateFailure(error);
       if (action === 'retry') continue;
@@ -377,6 +403,34 @@ async function installDesktopUpdate(update: Update) {
       await update.close();
       return;
     }
+  }
+}
+
+/**
+ * 便携版更新入口。
+ *
+ * 便携版没有安装信息，调用 download/install 会被 NSIS 安装成普通版本，
+ * 因此这里只说明“下载新版压缩包 → 退出 → 覆盖 exe”，不执行任何安装动作。
+ */
+async function promptPortableUpdate(update: Update, version: string) {
+  try {
+    await ElMessageBox.confirm(
+      h('div', null, [
+        h('p', null, t('update.portableMessage', { version })),
+        h('p', { class: 'mt-2 text-xs' }, t('update.portableHint')),
+      ]),
+      t('update.title'),
+      {
+        confirmButtonText: t('update.portableDownload'),
+        cancelButtonText: t('update.cancel'),
+        type: 'info',
+      },
+    );
+    await api.openUrl(buildPortableDownloadUrl(version));
+  } catch {
+    // 用户取消
+  } finally {
+    await update.close().catch(() => undefined);
   }
 }
 
@@ -393,6 +447,12 @@ async function checkUpdate(manual = false) {
 
     const version = displayUpdateVersion(update.version);
     if (manual) dispatchManualUpdateResult({ status: 'available', version });
+
+    if (isPortableMode.value) {
+      await promptPortableUpdate(update, version);
+      update = null;
+      return;
+    }
 
     try {
       await ElMessageBox.confirm(
@@ -515,6 +575,7 @@ async function exitApp() {
   exiting = true;
 
   try {
+    if (!isPlugin) await (await loadNativeMcp()).pauseMcp();
     const flushResult = await flushBeforeLifecycle(
       flushPendingSave,
       () => runHistoryStore.flushStrict(),
@@ -526,6 +587,7 @@ async function exitApp() {
     await destroyTray();
     await api.exitApp();
   } finally {
+    if (!isPlugin && nativeMcpPromise) (await nativeMcpPromise).resumeMcp();
     exiting = false;
     exitGuard.leave();
   }
@@ -548,6 +610,35 @@ function resolveCloseDialog(action: 'tray' | 'exit' | 'cancel') {
     pendingCloseResolver(action);
     pendingCloseResolver = null;
   }
+}
+
+/***********************GitHub Star 引导弹窗*********************/
+
+function scheduleStarPrompt() {
+  try {
+    if (localStorage.getItem(STAR_PROMPT_DISMISSED_KEY)) return;
+  } catch {
+    return;
+  }
+  // 稍作延迟，避免与启动时的更新提示等弹窗撞在一起
+  starPromptTimer = setTimeout(() => {
+    starPromptTimer = null;
+    starPromptVisible.value = true;
+  }, 3000);
+}
+
+/** 关闭（含右上角 X / ESC）后永久不再显示 */
+function handleStarPromptClosed() {
+  try {
+    localStorage.setItem(STAR_PROMPT_DISMISSED_KEY, '1');
+  } catch {
+    // localStorage 不可用时本次会话内不再弹出
+  }
+}
+
+function starOnGitHub() {
+  void api.openUrl('https://github.com/cuteyuchen/project-manager');
+  starPromptVisible.value = false;
 }
 
 async function setupTray() {
@@ -649,6 +740,16 @@ async function setupCloseRequestedHandler() {
   });
 }
 
+async function loadProjectData() {
+  const loadResult = await loadData();
+  persistenceReadOnly.value = loadResult.state === 'read-only';
+  if (loadResult.state === 'read-only') {
+    lastPersistenceError.value = loadResult.error;
+    configDirectoryAvailable.value = await canOpenConfigDirectory().catch(() => false);
+  }
+  await runHistoryStore.load();
+}
+
 onMounted(async () => {
   unlistenPersistenceEvents = subscribePersistenceEvents(handlePersistenceEvent);
   if (!isPlugin) {
@@ -665,15 +766,23 @@ onMounted(async () => {
       console.error('Failed to setup native exit listener', error);
     }
   }
-  const loadResult = await loadData();
-  persistenceReadOnly.value = loadResult.state === 'read-only';
-  if (loadResult.state === 'read-only') {
-    lastPersistenceError.value = loadResult.error;
-    configDirectoryAvailable.value = await canOpenConfigDirectory().catch(() => false);
-  }
-  await runHistoryStore.load();
-  await nodeStore.loadRuntimes();
+  const ready = loadProjectData();
+  // MCP 冷启动不会触发 onPluginEnter，先注册，等配置和运行历史就绪再执行。
+  if (isPlugin) registerProjectTools(window, ready);
+  await ready;
+  if (!isPlugin) await (await loadNativeMcp()).attachMcp();
+  if (target === 'ztools') void nodeStore.loadRuntimes();
+  else await nodeStore.loadRuntimes();
   loaded.value = true;
+  scheduleStarPrompt();
+  // 等数据与首屏稳定后再开始轮询目录变化
+  startProjectTypeWatch();
+  // 后台补齐 Java 构建信息（老数据没有 spring-boot 模块信息），不阻塞首屏
+  if (target === 'ztools') {
+    window.setTimeout(() => void projectStore.refreshJavaBuildInfo(), 500);
+  } else {
+    void projectStore.refreshJavaBuildInfo();
+  }
   if (nativeExitRequestedBeforeLoad) {
     nativeExitRequestedBeforeLoad = false;
     void exitApp();
@@ -734,12 +843,25 @@ onMounted(async () => {
 
       const files = e.dataTransfer?.files;
       if (files && files.length > 0) {
+        const paths: string[] = [];
         for (let i = 0; i < files.length; i++) {
            const file = files[i] as any;
            // In Electron/uTools, File object has a 'path' property
            if (file.path) {
-             await handleImportProject(file.path);
+             paths.push(file.path);
            }
+        }
+        if (paths.length > 0) {
+          if (projectStore.activeFileManagerProjectId) {
+            const added = await projectStore.addProjectFiles(projectStore.activeFileManagerProjectId, paths);
+            if (added > 0) {
+              ElMessage.success(t('fileManager.addSuccess', { count: added }));
+            }
+          } else {
+            for (const path of paths) {
+              await handleImportProject(path);
+            }
+          }
         }
       }
     });
@@ -769,12 +891,19 @@ onMounted(async () => {
         isDragging.value = false;
       });
 
-      unlistenDragDrop = await listen<{ paths: string[] }>('tauri://drag-drop', (event) => {
+      unlistenDragDrop = await listen<{ paths: string[] }>('tauri://drag-drop', async (event) => {
         isDragging.value = false;
         if (event.payload.paths && event.payload.paths.length > 0) {
-           for (const path of event.payload.paths) {
-             handleImportProject(path);
-           }
+          if (projectStore.activeFileManagerProjectId) {
+            const added = await projectStore.addProjectFiles(projectStore.activeFileManagerProjectId, event.payload.paths);
+            if (added > 0) {
+              ElMessage.success(t('fileManager.addSuccess', { count: added }));
+            }
+          } else {
+            for (const path of event.payload.paths) {
+              handleImportProject(path);
+            }
+          }
         }
       });
 
@@ -797,6 +926,10 @@ onMounted(async () => {
   }
 
   // Default to true if undefined (legacy support)
+  if (!isPlugin) {
+    // 先确认运行形态：便携版的更新要走“下载压缩包替换”，不能拉起 NSIS 安装器
+    await loadAppMode();
+  }
   if (!isPlugin && useSettingsStore().settings.autoUpdate !== false) {
     checkUpdate();
   }
@@ -826,6 +959,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  if (starPromptTimer) clearTimeout(starPromptTimer);
   if (unlistenDragEnter) unlistenDragEnter();
   if (unlistenDragLeave) unlistenDragLeave();
   if (unlistenDragDrop) unlistenDragDrop();
@@ -936,7 +1070,6 @@ async function handleCopyErrorDetails(): Promise<void> {
 }
 
 // Watch stores and save
-const projectStore = useProjectStore();
 const settingsStore = useSettingsStore();
 const appBackgroundStyle = computed(() => ({
   backgroundImage: settingsStore.backgroundImageDataUrl
@@ -1056,9 +1189,11 @@ watch(
         <div v-if="isDragging" class="app-drag-overlay">
           <div class="text-center">
              <div class="text-6xl mb-4 text-blue-500 dark:text-blue-300 flex justify-center">
-               <div class="i-mdi-folder-upload" />
+               <div :class="activeFileManagerTargetProject ? 'i-mdi-paperclip' : 'i-mdi-folder-upload'" />
              </div>
-             <h2 class="text-2xl font-bold">{{ t('dashboard.dropToImport') || 'Drop folder to import' }}</h2>
+             <h2 class="text-2xl font-bold">
+               {{ activeFileManagerTargetProject ? t('fileManager.dropToBind', { name: activeFileManagerTargetProject.name }) : (t('dashboard.dropToImport') || 'Drop folder to import') }}
+             </h2>
           </div>
         </div>
       </main>
@@ -1111,6 +1246,29 @@ watch(
           </el-button>
           <el-button type="danger" @click="resolveCloseDialog('exit')">
             {{ t('settings.closeActionOptions.exit') }}
+          </el-button>
+        </div>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="starPromptVisible"
+      :title="t('settings.starPromptTitle')"
+      width="420px"
+      append-to-body
+      align-center
+      class="app-centered-dialog"
+      @close="handleStarPromptClosed"
+    >
+      <div class="space-y-3 text-sm text-slate-600 dark:text-slate-300">
+        <p>{{ t('settings.starPromptMessage') }}</p>
+      </div>
+      <template #footer>
+        <div class="flex justify-end gap-2">
+          <el-button @click="starPromptVisible = false">{{ t('common.close') }}</el-button>
+          <el-button type="primary" @click="starOnGitHub">
+            <div class="i-mdi-star-outline mr-1" />
+            {{ t('settings.starOnGitHub') }}
           </el-button>
         </div>
       </template>

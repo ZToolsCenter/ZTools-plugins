@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, shallowRef, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import { api } from '../api';
@@ -8,7 +8,7 @@ import type { PortEntry } from '../api/types';
 const { t } = useI18n();
 
 const loading = ref(false);
-const ports = ref<PortEntry[]>([]);
+const ports = shallowRef<PortEntry[]>([]);
 const searchQuery = ref('');
 const protocolFilter = ref<'all' | 'TCP' | 'UDP'>('all');
 const stateFilter = ref<'all' | 'LISTEN' | 'ESTABLISHED' | 'OTHER'>('all');
@@ -16,12 +16,21 @@ const detailVisible = ref(false);
 const selectedPort = ref<PortEntry | null>(null);
 const unsupportedMessage = ref('');
 
-const summary = computed(() => ({
-  total: ports.value.length,
-  tcp: ports.value.filter(item => item.protocol === 'TCP').length,
-  udp: ports.value.filter(item => item.protocol === 'UDP').length,
-  listening: ports.value.filter(item => item.state === 'LISTEN').length,
-}));
+/** 端口列表可能有几百条，分页渲染避免整表一次性挂载卡住界面 */
+const currentPage = ref(1);
+const pageSize = ref(100);
+
+const summary = computed(() => {
+  let tcp = 0;
+  let udp = 0;
+  let listening = 0;
+  for (const item of ports.value) {
+    if (item.protocol === 'TCP') tcp += 1;
+    else if (item.protocol === 'UDP') udp += 1;
+    if (item.state === 'LISTEN') listening += 1;
+  }
+  return { total: ports.value.length, tcp, udp, listening };
+});
 
 const filteredPorts = computed(() => {
   const query = searchQuery.value.trim().toLowerCase();
@@ -64,6 +73,20 @@ const filteredPorts = computed(() => {
 
     return searchPool.includes(query);
   });
+});
+
+const pagedPorts = computed(() => {
+  const start = (currentPage.value - 1) * pageSize.value;
+  return filteredPorts.value.slice(start, start + pageSize.value);
+});
+
+watch([searchQuery, protocolFilter, stateFilter, pageSize], () => {
+  currentPage.value = 1;
+});
+
+watch(() => filteredPorts.value.length, (total) => {
+  const maxPage = Math.max(1, Math.ceil(total / pageSize.value));
+  if (currentPage.value > maxPage) currentPage.value = maxPage;
 });
 
 function formatEndpoint(address?: string | null, port?: number | null) {
@@ -243,10 +266,11 @@ onMounted(() => {
         </div>
       </div>
 
-      <div v-else class="app-table-panel h-full">
+      <div v-else class="app-table-panel h-full flex flex-col">
+        <div class="min-h-0 flex-1">
         <el-table
             v-loading="loading"
-            :data="filteredPorts"
+            :data="pagedPorts"
             height="100%"
             stripe
             class="port-table"
@@ -295,6 +319,18 @@ onMounted(() => {
             </template>
           </el-table-column>
         </el-table>
+        </div>
+        <div class="flex shrink-0 items-center justify-end border-t px-3 py-2" style="border-color: var(--app-border)">
+          <el-pagination
+              v-model:current-page="currentPage"
+              v-model:page-size="pageSize"
+              :page-sizes="[50, 100, 200]"
+              :total="filteredPorts.length"
+              layout="total, sizes, prev, pager, next"
+              background
+              size="small"
+          />
+        </div>
       </div>
       </div>
     </div>

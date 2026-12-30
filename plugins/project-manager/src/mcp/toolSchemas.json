@@ -1,0 +1,145 @@
+{
+  "tools": {
+    "project_list": {
+      "description": "查询项目摘要和可用编辑器。query 支持空格分词、拼音和首字母，可跨名称、路径、分组、标签、描述、脚本名和命令名匹配所有词，按相关性排序。groupId 精确筛选分组。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": { "type": "string" },
+          "groupId": { "type": "string" }
+        }
+      }
+    },
+    "project_get": {
+      "description": "按项目 ID 查询详情、子项目 ID、脚本名和快捷命令配置，不返回命令正文。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" }
+        }
+      }
+    },
+    "project_add": {
+      "description": "登记已有本地目录，识别项目类型，不安装依赖，不执行命令。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path"],
+        "properties": {
+          "path": { "type": "string", "description": "项目目录的绝对路径" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "parentId": { "type": "string" },
+          "groupId": { "type": "string" },
+          "editorId": { "type": "string" },
+          "favorite": { "type": "boolean" },
+          "pinned": { "type": "boolean" }
+        }
+      }
+    },
+    "project_update": {
+      "description": "按 ID 局部更新项目。关联 ID 传 null 解除关联，tags 整体替换。改路径会同步调整目录下的子项目路径，不移动文件。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "path": { "type": "string" },
+          "name": { "type": "string" },
+          "description": { "type": "string" },
+          "tags": { "type": "array", "items": { "type": "string" } },
+          "parentId": { "type": ["string", "null"] },
+          "groupId": { "type": ["string", "null"] },
+          "editorId": { "type": ["string", "null"] },
+          "favorite": { "type": "boolean" },
+          "pinned": { "type": "boolean" }
+        }
+      }
+    },
+    "project_remove": {
+      "description": "仅从列表移除项目，不删除磁盘文件。有子项目时须显式指定 cascade=true。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "string" },
+          "cascade": { "type": "boolean" }
+        }
+      }
+    },
+    "project_group": {
+      "description": "管理分组。add 提供 name，rename 提供 id 和 name，remove 提供 id 且保留组内项目。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["action"],
+        "properties": {
+          "action": { "type": "string", "enum": ["list", "add", "rename", "remove"] },
+          "id": { "type": "string" },
+          "name": { "type": "string" }
+        }
+      }
+    },
+    "project_command": {
+      "description": "配置项目命令，绝不执行。add 需要 name 和 command，update/remove 需要 commandId。setQuick 用 quickCommands 替换快捷按钮。list 不返回命令正文。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "action"],
+        "properties": {
+          "id": { "type": "string", "description": "项目 ID" },
+          "action": { "type": "string", "enum": ["list", "add", "update", "remove", "setQuick"] },
+          "commandId": { "type": "string" },
+          "name": { "type": "string" },
+          "command": { "type": "string" },
+          "quickCommands": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "id"],
+              "properties": {
+                "type": { "type": "string", "enum": ["script", "custom"] },
+                "id": { "type": "string" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "project_batch": {
+      "description": "按顺序调用 1 至 50 个管理操作，参数沿用对应工具。遇错停止，返回已完成结果及失败下标，已保存的步骤不会回滚。",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["operations"],
+        "properties": {
+          "operations": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["tool", "arguments"],
+              "properties": {
+                "tool": {
+                  "type": "string",
+                  "enum": ["project_add", "project_update", "project_remove", "project_group", "project_command"]
+                },
+                "arguments": { "type": "object" }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

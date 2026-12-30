@@ -1,20 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import type { GitFileStatus, Project } from '../../types';
 import { api } from '../../api';
 import { useProjectStore } from '../../stores/project';
-import { fileExtension, isImageFile, isTextFile } from '../../utils/fileTypes';
+import { getFileIconClass } from '../../utils/fileTypes';
 import { joinAbsolutePath, joinWorkspacePath, pathsEqual } from '../../utils/workspacePath';
 import { explorerStateVersion, isExplorerExpanded, setExplorerExpanded } from '../../utils/workspaceExplorerState';
+import { isExplorerEntryVisible } from '../../utils/explorerVisibility';
 import ProjectExplorerNode from './ProjectExplorerNode.vue';
-import type { ExplorerContextPayload, ExplorerProjectAction } from './ProjectExplorerNode.vue';
-
-const HIDDEN_DIRS = new Set([
-  'node_modules', 'dist', 'build', 'out', 'target', 'coverage', 'vendor', '.next', '.nuxt',
-  '.cache', '.gradle', '.idea', '__pycache__',
-]);
-const COMMON_CONFIG = /^(\.env(?:\..*)?|\.gitignore|\.editorconfig|\.npmrc|\.nvmrc|\.prettierrc|\.eslintrc|\.gitattributes|\.gitmodules|\.dockerignore|\.prettierignore|\.eslintignore|\.stylelintignore)$/i;
+import type { ExplorerContextPayload, ExplorerOpenProjectMenu, ExplorerProjectAction } from './ProjectExplorerNode.vue';
 
 const props = defineProps<{
   project: Project;
@@ -28,6 +23,7 @@ const props = defineProps<{
   selectedFileKey?: string | null;
   gitStatusMap?: ReadonlyMap<string, GitFileStatus> | null;
   gitStatusMaps: Readonly<Record<string, ReadonlyMap<string, GitFileStatus>>>;
+  openProjectMenu?: ExplorerOpenProjectMenu | null;
 }>();
 
 const emit = defineEmits<{
@@ -45,7 +41,14 @@ const children = ref<{ name: string; isDirectory: boolean; size?: number }[]>([]
 const loading = ref(false);
 const loaded = ref(false);
 const fullPath = computed(() => props.relativePath);
-const selected = computed(() => props.selectedFileKey === `${props.project.id}:${props.relativePath}`);
+// 选中比较走平台路径规则：Windows 下 git 给出的路径大小写可能与磁盘不一致
+const selected = computed(() => {
+  const key = props.selectedFileKey;
+  if (!key) return false;
+  const separator = key.indexOf(':');
+  if (separator < 0 || key.slice(0, separator) !== props.project.id) return false;
+  return pathsEqual(key.slice(separator + 1), props.relativePath);
+});
 const nodeKey = computed(() => `dir:${props.project.id}:${props.relativePath}`);
 const expanded = computed(() => {
   void explorerStateVersion.value;
@@ -57,33 +60,16 @@ const registeredProject = computed(() => {
     return project.parentId === props.project.id && pathsEqual(project.path, target);
   }) || null;
 });
-const visibleChildren = computed(() => children.value.filter(entry => {
-  if (entry.name === '.git') return false;
-  if (!props.showHeavy && entry.isDirectory && HIDDEN_DIRS.has(entry.name.toLowerCase())) return false;
-  if (!props.showHidden && entry.name.startsWith('.') && !COMMON_CONFIG.test(entry.name)) return false;
-  return true;
-}));
+const visibleChildren = computed(() => children.value.filter(entry =>
+  isExplorerEntryVisible(entry, { showHidden: props.showHidden, showHeavy: props.showHeavy }),
+));
 const status = computed(() => {
   const path = props.relativePath.replace(/\\/g, '/');
   return props.gitStatusMap?.get(path);
 });
 
 function iconClass(): string {
-  if (props.entry.isDirectory) return 'i-mdi-folder-outline text-amber-500';
-  if (isImageFile(props.entry.name)) return 'i-mdi-file-image-outline text-pink-500';
-  if (/^\.env(?:\..*)?$/i.test(props.entry.name)) return 'i-mdi-key-variant text-amber-500';
-  switch (fileExtension(props.entry.name)) {
-    case 'vue': return 'i-mdi-vuejs text-green-500';
-    case 'ts':
-    case 'tsx': return 'i-mdi-language-typescript text-blue-500';
-    case 'js':
-    case 'jsx': return 'i-mdi-language-javascript text-yellow-500';
-    case 'json': return 'i-mdi-code-json text-yellow-600';
-    case 'md': return 'i-mdi-language-markdown text-slate-500';
-    case 'html': return 'i-mdi-language-html5 text-orange-500';
-    case 'css': return 'i-mdi-language-css3 text-blue-400';
-    default: return isTextFile(props.entry.name) ? 'i-mdi-file-document-outline text-slate-400' : 'i-mdi-file-outline text-slate-400';
-  }
+  return getFileIconClass(props.entry.name, props.entry.isDirectory);
 }
 
 async function loadChildren(): Promise<void> {
@@ -99,6 +85,11 @@ async function loadChildren(): Promise<void> {
     loading.value = false;
   }
 }
+
+// reveal 展开时节点可能已挂载但未加载过子目录
+watch(expanded, (open) => {
+  if (open) void loadChildren();
+});
 
 async function toggle(): Promise<void> {
   if (!props.entry.isDirectory) return;
@@ -150,6 +141,7 @@ onMounted(() => {
     :workspace-root-id="workspaceRootId"
     :depth="depth"
     :selected-project-id="selectedProjectId"
+    :open-project-menu="openProjectMenu"
     :selected-file-key="selectedFileKey"
     :show-hidden="showHidden"
     :show-heavy="showHeavy"
@@ -199,6 +191,7 @@ onMounted(() => {
         :show-hidden="showHidden"
         :show-heavy="showHeavy"
         :selected-project-id="selectedProjectId"
+        :open-project-menu="openProjectMenu"
         :selected-file-key="selectedFileKey"
         :git-status-map="gitStatusMap"
         :git-status-maps="gitStatusMaps"

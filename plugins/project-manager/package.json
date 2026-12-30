@@ -5,7 +5,7 @@
     "type": "git",
     "url": "https://github.com/cuteyuchen/project-manager.git"
   },
-  "version": "1.7.0",
+  "version": "1.12.1",
   "type": "module",
   "engines": {
     "node": "^20.19.0 || >=22.0.0"
@@ -21,6 +21,9 @@
     "tauri": "tauri",
     "tauri-dev": "tauri dev",
     "tauri-build": "tauri build",
+    "prebuild:portable": "node scripts/check-node.cjs",
+    "build:portable": "tauri build --no-bundle && node scripts/package-portable.cjs",
+    "package:portable": "node scripts/package-portable.cjs",
     "prebuild:utools": "node scripts/check-node.cjs",
     "build:utools": "vue-tsc --noEmit && vite build --mode utools && node scripts/post-build-utools.cjs",
     "prebuild:ztools": "node scripts/check-node.cjs",
@@ -35,6 +38,7 @@
     "bump:version": "node scripts/release-prepare.cjs"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.3",
     "@codemirror/commands": "^6.11.0",
     "@codemirror/lang-cpp": "^6.0.3",
     "@codemirror/lang-css": "^6.3.1",

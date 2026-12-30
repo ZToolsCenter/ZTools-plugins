@@ -67,6 +67,8 @@ export interface ProjectInfo {
     buildTool?: 'maven' | 'gradle';
     /** 是否存在 mvnw / gradlew，有则优先用 wrapper */
     hasWrapper?: boolean;
+    /** Maven 聚合工程里带 spring-boot-maven-plugin 的模块（相对路径） */
+    springBootModule?: string;
 }
 
 /** 导入候选（批量导入列表项的展示形状） */
@@ -198,7 +200,8 @@ export interface PlatformAPI {
 
     // Runner
     runProjectCommand(commandKey: string, sessionId: string, path: string, script: string, packageManager: string, nodePath: string, commandPath?: string, pmNodePath?: string): Promise<void>;
-    runCustomCommand(commandKey: string, sessionId: string, path: string, command: string): Promise<void>;
+    /** 自定义命令也需继承项目 Node 与显式借用的包管理器目录。 */
+    runCustomCommand(commandKey: string, sessionId: string, path: string, command: string, nodePath?: string, pmNodePath?: string): Promise<void>;
     stopProjectCommand(commandKey: string): Promise<void>;
     sendProjectInput(commandKey: string, input: string): Promise<void>;
     closeProjectInput(commandKey: string): Promise<void>;
@@ -254,6 +257,8 @@ export interface PlatformAPI {
     workspaceTrashMode(): Promise<'recycle_bin' | 'permanent'>;
 
     getAppVersion(): Promise<string>;
+    /** 是否为免安装便携版（exe 同目录存在 portable.marker），决定更新走安装器还是替换压缩包 */
+    isPortableBuild(): Promise<boolean>;
 
     // Dialogs
     openDialog(options?: {

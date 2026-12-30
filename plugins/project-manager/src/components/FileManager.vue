@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { ref, computed, watch, onBeforeUnmount, nextTick, useTemplateRef } from 'vue';
+import { ref, computed, watch, onMounted, onActivated, onDeactivated, onBeforeUnmount, nextTick, useTemplateRef } from 'vue';
 import type { Project, ProjectFileEntry } from '../types';
 import { useProjectStore } from '../stores/project';
 import { api } from '../api';
 import { useI18n } from 'vue-i18n';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { pinyin } from 'pinyin-pro';
+import { useOverlayZIndex } from '../composables/useOverlayZIndex';
+import { getFileIconClass } from '../utils/fileTypes';
 
 const { t, locale } = useI18n();
 const props = defineProps<{ project: Project }>();
@@ -36,6 +38,10 @@ const contextMenuRef = useTemplateRef<HTMLElement>('contextMenuRef');
 
 // File preview
 const previewVisible = ref(false);
+/***********************浮层层级*********************/
+const contextMenuZIndex = useOverlayZIndex(() => contextMenuVisible.value);
+const previewZIndex = useOverlayZIndex(() => previewVisible.value);
+
 const previewFile = ref<{ name: string; path: string; content: string; type: 'image' | 'text' | 'unsupported' } | null>(null);
 const fileListContainerRef = useTemplateRef<HTMLElement>('fileListContainerRef');
 const showBackToTop = ref(false);
@@ -289,8 +295,29 @@ function openSearchResult(result: IndexEntry) {
 }
 // ---- End deep search index ----
 
+onMounted(() => {
+    projectStore.setActiveFileManagerProject(props.project.id);
+});
+
+onActivated(() => {
+    projectStore.setActiveFileManagerProject(props.project.id);
+});
+
+onDeactivated(() => {
+    if (projectStore.activeFileManagerProjectId === props.project.id) {
+        projectStore.setActiveFileManagerProject(null);
+    }
+});
+
+watch(() => props.project.id, (newId) => {
+    projectStore.setActiveFileManagerProject(newId);
+});
+
 onBeforeUnmount(() => {
     resetSearchIndex();
+    if (projectStore.activeFileManagerProjectId === props.project.id) {
+        projectStore.setActiveFileManagerProject(null);
+    }
 });
 
 async function loadDirContents(path: string) {
@@ -551,21 +578,7 @@ function removeEntry(file: ProjectFileEntry) {
 }
 
 function getFileIcon(entry: { name: string; isDirectory: boolean }) {
-    if (entry.isDirectory) return 'i-mdi-folder text-amber-500';
-    const ext = getFileExt(entry.name);
-    switch (ext) {
-        case 'ts': case 'tsx': return 'i-mdi-language-typescript text-blue-500';
-        case 'js': case 'jsx': return 'i-mdi-language-javascript text-yellow-500';
-        case 'vue': return 'i-mdi-vuejs text-green-500';
-        case 'json': case 'geojson': return 'i-mdi-code-json text-yellow-600';
-        case 'md': return 'i-mdi-language-markdown text-slate-500';
-        case 'html': return 'i-mdi-language-html5 text-orange-500';
-        case 'css': case 'scss': case 'less': return 'i-mdi-language-css3 text-blue-400';
-        case 'png': case 'jpg': case 'jpeg': case 'gif': case 'svg': case 'webp': return 'i-mdi-file-image text-pink-500';
-        case 'pdf': return 'i-mdi-file-pdf-box text-red-500';
-        case 'zip': case 'rar': case '7z': case 'tar': case 'gz': return 'i-mdi-folder-zip text-purple-500';
-        default: return 'i-mdi-file-outline text-slate-400';
-    }
+    return getFileIconClass(entry.name, entry.isDirectory, { folderStyle: 'solid' });
 }
 </script>
 
@@ -799,8 +812,8 @@ function getFileIcon(entry: { name: string; isDirectory: boolean }) {
         <Teleport to="body">
             <div v-if="contextMenuVisible"
                 ref="contextMenuRef"
-                class="file-context-menu fixed z-999 min-w-[166px] overflow-hidden rounded-[13px] p-[4px] text-sm"
-                :style="contextMenuStyle">
+                class="file-context-menu fixed min-w-[166px] overflow-hidden rounded-[13px] p-[4px] text-sm"
+                :style="[contextMenuStyle, { zIndex: contextMenuZIndex }]">
                 <button @click="contextOpen"
                     class="menu-item w-full">
                     <span class="menu-item__icon">
@@ -837,7 +850,7 @@ function getFileIcon(entry: { name: string; isDirectory: boolean }) {
 
         <!-- File Preview Dialog -->
         <Teleport to="body">
-            <div v-if="previewVisible" class="file-preview-overlay" @click.self="previewVisible = false">
+            <div v-if="previewVisible" class="file-preview-overlay" :style="{ zIndex: previewZIndex }" @click.self="previewVisible = false">
                 <div class="file-preview-dialog">
                     <div class="file-preview-header">
                         <div class="flex items-center gap-2 min-w-0">
@@ -911,7 +924,7 @@ function getFileIcon(entry: { name: string; isDirectory: boolean }) {
 .file-preview-overlay {
   position: fixed;
   inset: 0;
-  z-index: 998;
+  /* 打开时通过共享计数器置顶，后续确认框仍可获得更高层级。 */
   display: flex;
   align-items: center;
   justify-content: center;
@@ -943,6 +956,7 @@ function getFileIcon(entry: { name: string; isDirectory: boolean }) {
 }
 
 .file-context-menu {
+  /* 同样需要盖过项目弹窗，避免在管理弹窗内右键时菜单被遮住 */
   border: 1px solid var(--app-border);
   background: var(--app-surface-raised);
   transform-origin: top left;

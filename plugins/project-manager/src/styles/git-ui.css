@@ -44,6 +44,7 @@
   --git-radius-lg: var(--app-radius-md);
   --git-mono: var(--font-mono);
 
+  container: git-module / inline-size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -105,23 +106,23 @@ html.dark .git-module {
   display: flex;
   gap: 2px;
   flex-shrink: 0;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--git-border);
-  background: color-mix(in srgb, var(--git-panel-raised) 88%, transparent);
-  backdrop-filter: blur(8px);
 }
 
 .git-module .git-tab {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--app-control-height-sm);
+  min-width: var(--app-control-height-sm);
   border: none;
   background: transparent;
-  padding: 9px 12px 8px;
+  padding: 0 var(--app-control-padding-x);
   font-size: var(--app-font-control);
   font-weight: 600;
-  letter-spacing: 0.01em;
+  white-space: nowrap;
   color: var(--git-muted);
   cursor: pointer;
-  border-radius: var(--git-radius) var(--git-radius) 0 0;
+  border-radius: var(--git-radius);
   transition:
     color var(--app-duration-fast) var(--app-ease),
     background var(--app-duration-fast) var(--app-ease);
@@ -134,17 +135,34 @@ html.dark .git-module {
 
 .git-module .git-tab.is-active {
   color: var(--git-accent);
+  background: var(--git-accent-soft);
 }
 
-.git-module .git-tab.is-active::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -1px;
-  height: 2px;
-  border-radius: 2px 2px 0 0;
-  background: var(--git-accent);
+.git-module .git-tab-icon {
+  display: none;
+}
+
+@container git-module (max-width: 560px) {
+  .git-module .git-toolbar,
+  .git-module .git-commit-header {
+    --git-toolbar-action-label: none;
+  }
+  .git-module .git-tabs .git-tab {
+    padding: 0 6px;
+  }
+  .git-module .git-tab-label {
+    display: none;
+  }
+  .git-module .git-tab-icon {
+    display: inline-block;
+  }
+}
+
+@media (max-height: 720px) {
+  .git-module .git-toolbar,
+  .git-module .git-commit-header {
+    --git-toolbar-action-label: none;
+  }
 }
 
 /***********************分割条*********************/
@@ -226,6 +244,7 @@ html.dark .git-module {
 
 /***********************文件状态面板*********************/
 .git-module .git-status-panel {
+  container: git-status / size;
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -239,6 +258,25 @@ html.dark .git-module {
   flex-direction: column;
   min-height: 0;
   overflow: hidden;
+}
+
+.git-module .git-scm-section.has-files {
+  flex: var(--git-scm-grow) 1 0%;
+}
+
+.git-module .git-scm-split.has-empty-group {
+  display: none;
+}
+
+/* 文件列表有足够高度时，空分组仍沿用已保存的分栏比例。 */
+@container git-status (min-height: 240px) {
+  .git-module .git-scm-section {
+    flex: var(--git-scm-grow) 1 0%;
+  }
+
+  .git-module .git-scm-split.has-empty-group {
+    display: block;
+  }
 }
 
 .git-module .git-scm-section-header {
@@ -329,16 +367,6 @@ html.dark .git-module {
   flex: 1;
   overflow: auto;
   min-height: 0;
-}
-
-.git-module .git-scm-list-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 100%;
-  min-height: 36px;
-  color: color-mix(in srgb, var(--git-muted) 70%, transparent);
-  font-size: var(--app-font-meta);
 }
 
 .git-module .git-scm-file-row {
@@ -453,10 +481,6 @@ html.dark .git-module {
   border-top: 1px solid var(--git-border);
 }
 
-.git-module .git-commit-header {
-  border-bottom-color: var(--git-border) !important;
-}
-
 .git-module .git-commit-textarea {
   border-radius: 8px !important;
   border-color: var(--git-border-strong) !important;
@@ -552,8 +576,35 @@ html.dark .git-module {
   line-height: var(--app-line-height-console);
 }
 
+.git-module .git-diff-hunks {
+  /* 统一按最长行撑开：横向滚动交给 .git-diff-body，多个 hunk 等宽且并列对齐 */
+  width: max-content;
+  min-width: 100%;
+}
+
+.git-module .git-diff-notice {
+  /* 横向滚动时提示条贴在可视区左侧，不会跟着内容滚走 */
+  position: sticky;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  max-width: 100%;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border: 1px solid color-mix(in srgb, var(--git-warning) 34%, transparent);
+  border-radius: var(--git-radius);
+  background: color-mix(in srgb, var(--git-warning) 10%, var(--git-panel-soft));
+  color: var(--git-text-secondary);
+  font-family: var(--app-font-ui, inherit);
+  font-size: var(--app-font-meta);
+  line-height: 1.5;
+}
+
 .git-module .git-diff-hunk {
-  overflow: hidden;
+  /* clip 只裁圆角、不建立滚动容器，hunk header 的操作区才能相对 body 做 sticky */
+  overflow: clip;
   margin-bottom: 10px;
   border: 1px solid var(--git-border);
   border-radius: var(--git-radius-lg);
@@ -600,6 +651,11 @@ html.dark .git-module {
   gap: 4px;
   margin-left: auto;
   flex-shrink: 0;
+  /* 长行把 hunk 撑宽后，操作按钮仍贴在可视区右侧，不必横向滚动才能点到 */
+  position: sticky;
+  right: 0;
+  padding-left: 10px;
+  background: color-mix(in srgb, var(--git-accent) 5%, var(--git-panel-soft));
 }
 
 .git-module .git-diff-hunk-action {
@@ -1021,4 +1077,40 @@ html.dark .git-module {
 
 .git-module *::-webkit-scrollbar-track {
   background: transparent;
+}
+
+/***********************紧凑模式密度*********************/
+html[data-ui-size='compact'] .git-module .branch-chip {
+  gap: 4px;
+  padding: 3px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .toolbar-smart {
+  padding: 3px 7px;
+}
+
+html[data-ui-size='compact'] .git-module .git-scm-section-header {
+  min-height: 24px;
+  gap: 4px;
+  padding: 2px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-scm-file-row {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 6px;
+}
+
+html[data-ui-size='compact'] .git-module .git-diff-header {
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-commit-header {
+  padding-inline: 8px;
+}
+
+html[data-ui-size='compact'] .git-module .git-commit-input-wrap {
+  padding-inline: 4px;
 }

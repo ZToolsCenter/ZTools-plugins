@@ -149,7 +149,7 @@ export function useProjectBatch(options: {
     try {
       await ElMessageBox.confirm(
         `${t('dashboard.batchRemoveConfirm', { count })}${editorStore.hasDirtyDocuments(ids)
-          ? '\n\n所选项目有未保存的编辑器内容，删除后这些文档会关闭。'
+          ? '\n\n所选项目有未保存的编辑器内容，移除后这些文档会关闭。'
           : ''}`,
         t('dashboard.batchRemoveTitle'),
         { confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'), type: 'warning' }
