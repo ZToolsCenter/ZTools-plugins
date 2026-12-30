@@ -20,10 +20,16 @@
       return url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password && !url.port && !url.search && !url.hash;
     } catch { return false; }
   }
+  function releasesPage(value) {
+    if (!validGitHubUrl(value)) return null;
+    const match = /^\/([\w.-]+)\/([\w.-]+)(?:\/|$)/.exec(new URL(value).pathname);
+    const name = match?.[2].replace(/\.git$/i, '');
+    return name && !['.', '..'].includes(name) ? `https://github.com/${match[1]}/${name}/releases` : null;
+  }
   const stageLabels = new Map([
     ['validate', '验证 GitHub 仓库'], ['releases', '读取 GitHub Release'], ['list', '读取仓库目录'], ['save', '保存来源'],
     ['check', '检查更新'], ['compare', '比较 Skill 内容'],
-    ['download', '下载来源文件'], ['extract', '解压来源文件'], ['install', '备份并替换 Skill 文件']
+    ['download', '下载来源文件'], ['preview', '读取 ZIP 内的 Skill'], ['extract', '解压所选 Skill'], ['install', '备份并替换 Skill 文件']
   ]);
   const number = new Intl.NumberFormat('zh-CN');
   const measurable = (current, total) => Number.isFinite(current) && current >= 0 && Number.isFinite(total) && total >= 0;
@@ -174,11 +180,11 @@
     let verified = null;
     let selected = null;
     let mode = 'release';
-    let previewController = null;
+    let releaseWork = null;
     const dialog = el('dialog', undefined, 'skill-association-dialog');
     const heading = el('h2', updateRequest?.status === 'release-choice' ? '选择更新用的 Release ZIP' : updateRequest ? '指定更新来源' : '来源与版本'); heading.id = 'skill-association-heading';
     dialog.setAttribute('aria-labelledby', heading.id);
-    const hint = el('p', '输入 GitHub 仓库地址，先查看作者发布的 Release ZIP。选择附件只下载和预览；确认更新后才替换当前 Skill。没有可用 ZIP 时，可以手动浏览仓库目录。', 'association-hint');
+    const hint = el('p', '输入 GitHub 仓库地址，优先查看作者上传的 ZIP。下载附件只做预览，确认更新后才替换当前 Skill。没有作者 ZIP 时，优先浏览仓库目录。', 'association-hint');
     const localPath = el('p', skillPath, 'association-hint');
     const repo = el('input'); repo.type = 'url'; repo.placeholder = 'GitHub 仓库、分支或标签链接'; repo.setAttribute('aria-label', 'GitHub 来源链接');
     repo.value = savedRepo;
@@ -230,9 +236,14 @@
       } finally { saving = false; syncControls(); }
     }
     async function close() {
-      if (previewController && !previewController.signal.aborted) {
-        previewController.abort();
-        syncControls();
+      if (releaseWork?.cancellable) {
+        const work = releaseWork;
+        // A cancelled job may be waiting for disk I/O. It no longer owns the dialog.
+        releaseWork = null;
+        work.controller.abort();
+        if (work.extracting) { archive = null; showReleases(catalog); }
+        endWork();
+        finish(status, 'info', work.extracting ? '已取消解压。本地文件未替换。' : '已取消下载和预览。本地文件未替换。');
         return;
       }
       if (closed || saving) return;
@@ -246,6 +257,11 @@
     const cancel = button('取消', close);
     const browse = button('浏览仓库目录', verifyDirectory);
     const useGit = button('继续使用已关联的 Git 来源', useSavedDirectory);
+    let rateLimited = false;
+    const openReleases = button('打开 GitHub Releases', () => {
+      const page = !openReleases.hidden && releasesPage(repo.value.trim());
+      if (page) window.preloadAPI.openUrl(page);
+    });
     const back = button('返回附件列表', async () => {
       if (pending || saving || changed || !archive || !await discardArchive()) return;
       showReleases(catalog);
@@ -257,16 +273,18 @@
     }
     function syncControls() {
       const busy = pending || saving || changed;
-      const fallback = lookedUp && !assets().length && !archive;
+      const fallback = lookedUp && !rateLimited && !assets().length && !archive;
+      const sourceFallback = fallback && mode === 'release' && catalog?.releases.some(release => release.hasSourceZip);
       browse.hidden = !fallback || changed;
       useGit.hidden = !fallback || changed || !updateRequest?.allowGit || !updateRequest?.skillId || repo.value.trim() !== savedRepo;
+      openReleases.hidden = !(rateLimited || sourceFallback) || !releasesPage(repo.value.trim()) || changed;
       back.hidden = !archive || changed;
       repo.disabled = verify.disabled = busy || !!archive;
-      browse.disabled = useGit.disabled = back.disabled = busy;
+      browse.disabled = useGit.disabled = back.disabled = openReleases.disabled = busy;
       if (unlink) unlink.disabled = busy || !!archive;
       if (undo) undo.disabled = busy || !!archive;
-      cancel.disabled = saving && (!previewController || previewController.signal.aborted);
-      cancel.textContent = changed ? '关闭' : previewController ? (previewController.signal.aborted ? '正在取消…' : '取消下载') : '取消';
+      cancel.disabled = saving && !releaseWork?.cancellable;
+      cancel.textContent = changed ? '关闭' : releaseWork?.cancellable ? releaseWork.cancelLabel : '取消';
       confirm.disabled = busy || selected === null;
       confirm.textContent = mode === 'archive' ? '确认更新此 Skill' : mode === 'git'
         ? updateRequest ? '保存来源并检查更新' : '确认关联' : '下载并预览 ZIP';
@@ -287,16 +305,23 @@
       list.hidden = !entries.length;
       syncControls();
     }
-    function showReleases(result, reason) {
+    function showReleases(result, reason, errorCode) {
       mode = 'release'; verified = null; lookedUp = true; catalog = result;
+      rateLimited = errorCode === 'GITHUB_RATE_LIMIT';
       const choices = assets();
       showChoices('选择作者发布的 Release ZIP', choices.map(asset => ({ title: asset.name, detail: `${asset.tag} · ${size(asset.size)}`, value: asset.id })));
       if (choices.length) finish(status, 'info', '请选择附件。只下载你选中的 ZIP，不会先扫描或克隆仓库。');
-      else if (reason) finish(status, 'error', reason);
-      else finish(status, 'warning', '未找到作者发布的可用 ZIP。可重试或手动浏览仓库目录。');
+      else if (reason) finish(status, rateLimited ? 'warning' : 'error', reason);
+      else if (catalog?.releases.length) {
+        const latest = catalog.releases[0];
+        const source = catalog.releases.find(release => release.hasSourceZip);
+        finish(status, 'info', `找到 Release ${latest.tag}，但没有可用的作者 ZIP 附件。建议先浏览仓库目录。` + (source
+          ? ` 备选：在 GitHub Releases 下载 ${source.tag} 的 Source code (zip)。这是 GitHub 自动生成的整仓源码，可通过「本地 ZIP」导入。`
+          : ''));
+      } else finish(status, 'warning', '未找到稳定 Release。可重试或手动浏览仓库目录。');
     }
     repo.oninput = () => {
-      lookedUp = false; catalog = verified = null; mode = 'release';
+      lookedUp = rateLimited = false; catalog = verified = null; mode = 'release';
       showChoices('', []); finish(status, 'info', '');
     };
     function readRepo() {
@@ -309,13 +334,14 @@
       if (pending || saving || changed || archive) return;
       const value = readRepo();
       if (!value) return;
-      pending = true; mode = 'release'; verified = null; showChoices('', []);
+      pending = true; rateLimited = false; mode = 'release'; verified = null; showChoices('', []);
       finish(status, 'info', ''); progress.report({ stage: 'releases' });
       try {
         const result = await window.preloadAPI.listSkillReleaseOptions(value);
         if (!closed) showReleases(result);
       } catch (error) {
-        if (!closed) showReleases(null, `加载 Release 失败：${message(error)}。可重试，或手动浏览仓库目录。`);
+        if (!closed) showReleases(null, error?.code === 'GITHUB_RATE_LIMIT' ? message(error)
+          : `加载 Release 失败：${message(error)}。可重试，或手动浏览仓库目录。`, error?.code);
       } finally {
         pending = false;
         if (!closed) { progress.hide(); syncControls(); }
@@ -345,7 +371,7 @@
     }
     const report = event => { if (saving) progress.report(event); };
     function startWork(stage) {
-      saving = true; syncControls();
+      saving = true; rateLimited = false; syncControls();
       finish(status, 'info', '');
       progress.report({ stage });
     }
@@ -365,41 +391,65 @@
       finally { endWork(); }
     }
     async function previewArchive() {
-      const controller = new AbortController();
-      previewController = controller;
+      const work = { controller: new AbortController(), cancellable: true, extracting: false, cancelLabel: '取消下载' };
+      releaseWork = work;
       startWork('download');
       try {
-        archive = await window.preloadAPI.previewSkillRelease(skillPath, catalog.repo, selected, event => {
-          if (!controller.signal.aborted) report(event);
-        }, controller.signal);
-        if (controller.signal.aborted) {
-          await window.preloadAPI.cancelSkillRelease(archive.token);
-          archive = null;
-          finish(status, 'info', '已取消下载和预览。本地文件未替换。');
+        const result = await window.preloadAPI.previewSkillRelease(skillPath, catalog.repo, selected, event => {
+          if (releaseWork !== work) return;
+          if (work.cancelLabel === '取消下载' && event.stage === 'preview') {
+            work.cancelLabel = '取消预览'; syncControls();
+          }
+          report(event);
+        }, work.controller.signal);
+        if (releaseWork !== work) {
+          await window.preloadAPI.cancelSkillRelease(result.token);
           return;
         }
+        archive = result;
         mode = 'archive';
         showChoices('核对发行包内要安装的 Skill', archive.skills.map(skill => ({ title: skill.name, detail: skill.path === '.' ? '发行包根目录' : skill.path, value: skill.path })), { autoSelectSingle: true });
-        finish(status, 'info', `已预览 ${archive.release.tag} · ${archive.release.assetName}。尚未替换本地文件。`);
+        finish(status, 'info', `已预览 ${archive.release.tag} · ${archive.release.assetName}。确认后才解压所选目录，尚未替换本地文件。`);
       } catch (error) {
+        if (releaseWork !== work) return;
         if (error?.code === 'CANCELLED') finish(status, 'info', '已取消下载和预览。本地文件未替换。');
+        else if (error?.code === 'GITHUB_RATE_LIMIT') {
+          rateLimited = true;
+          finish(status, 'warning', `${message(error)} 本地文件未替换。`);
+        }
         else finish(status, 'error', `Release ZIP 未能下载或预览：${message(error)}。本地文件未替换。`);
-      } finally { previewController = null; endWork(); }
+      } finally { if (releaseWork === work) { releaseWork = null; endWork(); } }
     }
     async function applyArchive() {
       const token = archive.token;
-      startWork('compare');
+      const work = { controller: new AbortController(), cancellable: true, extracting: true, cancelLabel: '取消解压' };
+      releaseWork = work;
+      startWork('extract');
       try {
-        const updated = await window.preloadAPI.applySkillRelease(token, selected, report);
+        const updated = await window.preloadAPI.applySkillRelease(token, selected, event => {
+          if (releaseWork !== work) return;
+          if (event.stage === 'compare' && work.cancellable) {
+            // Cancellation ends before comparison/confirmation and any install mutation.
+            work.cancellable = false;
+            syncControls();
+          }
+          report(event);
+        }, work.controller.signal);
+        if (releaseWork !== work) return;
         archive = null; changed = updated?.status === 'updated' || updated?.sourceSaved === true;
         if (changed) showChoices('', []);
         else showReleases(catalog);
         showUpdateResult(status, updated, updated?.sourceSaved === true);
       } catch (error) {
+        if (releaseWork !== work) return;
+        work.cancellable = false;
+        syncControls();
         try { await window.preloadAPI.cancelSkillRelease(token); archive = null; }
         catch (cleanupError) { showUpdateError(status, error, `无法清理临时文件：${message(cleanupError)}。`); return; }
-        showReleases(catalog); showUpdateError(status, error);
-      } finally { endWork(); }
+        showReleases(catalog);
+        if (error?.code === 'CANCELLED') finish(status, 'info', '已取消解压。本地文件未替换。');
+        else showUpdateError(status, error);
+      } finally { if (releaseWork === work) { releaseWork = null; endWork(); } }
     }
     async function commit() {
       if (pending || saving || changed || selected === null) return;
@@ -429,14 +479,14 @@
         finish(status, 'error', `保存来源失败：${message(error)}；请重新验证仓库后重试。`);
       } finally { endWork(); }
     }
-    row.append(repo, verify); alternative.append(browse, useGit, back);
+    row.append(repo, verify); alternative.append(browse, useGit, openReleases, back);
     if (unlink) actions.append(unlink); actions.append(cancel, confirm);
     if (undo) window.preloadAPI.getUndoInfo(skillId).then(info => {
       if (!closed && info) { actions.insertBefore(undo, cancel); syncControls(); }
     }).catch(() => {});
     dialog.append(heading, hint, localPath, row, alternative, list, warning, progress.node, status, actions);
     dialog.addEventListener('cancel', event => { event.preventDefault(); void close(); });
-    if (updateRequest?.status === 'release-choice') showReleases(updateRequest.catalog, updateRequest.reason);
+    if (updateRequest?.status === 'release-choice') showReleases(updateRequest.catalog, updateRequest.reason, updateRequest.errorCode);
     else syncControls();
     document.body.append(dialog);
     try { dialog.showModal(); }

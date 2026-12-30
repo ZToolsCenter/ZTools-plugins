@@ -177,7 +177,8 @@ async function installFolderAsync(sourcePath, baseDir, skillName, { onProgress, 
         throw new Error(`源目录包含不安全的文件：${from}`);
       }
       if (entry.directory) {
-        await io.mkdir(to, { recursive: true });
+        // The stage root already exists, and collect() visits parents first.
+        if (entry.relative) await io.mkdir(to);
       } else {
         await io.copyFile(from, to);
         current++;

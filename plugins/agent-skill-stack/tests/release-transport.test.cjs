@@ -13,12 +13,15 @@ const JSZip = require('../vendor/jszip.js');
 const repo = 'https://github.com/owner/repo';
 const browser = `${repo}/releases/download/v1/skill.zip`;
 const cdn = 'https://release-assets.githubusercontent.com/asset?sig=not-for-errors';
+const releaseAPI = 'https://api.github.com/repos/owner/repo/releases?per_page=10';
+const zipballAPI = 'https://api.github.com/repos/owner/repo/zipball/v1';
+const codeload = 'https://codeload.github.com/owner/repo/legacy.zip/refs/tags/v1';
 
-async function fixture(t, route, limits = {}) {
+async function fixture(t, route, limits = {}, catalogStatus = 200, catalogHeaders = {}) {
   const zip = new JSZip();
   zip.file('SKILL.md', '---\nname: test-archive\n---\nTest');
   const bytes = await zip.generateAsync({ type: 'nodebuffer' });
-  const metadata = [{ tag_name: 'v1', assets: [{ id: 1, name: 'skill.zip', browser_download_url: browser, size: bytes.length,
+  const metadata = [{ tag_name: 'v1', zipball_url: zipballAPI, assets: [{ id: 1, name: 'skill.zip', browser_download_url: browser, size: bytes.length,
     digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex') }] }];
   const requests = [];
   const powers = new EventEmitter();
@@ -37,14 +40,19 @@ async function fixture(t, route, limits = {}) {
       requests.push(url.href);
       queueMicrotask(() => {
         if (req.destroyed) return;
-        if (url.hostname === 'api.github.com') {
+        if (url.href === releaseAPI) {
           assert.equal(options.headers.Accept, 'application/vnd.github+json');
-          open(200).end(JSON.stringify(metadata));
+          open(catalogStatus, catalogHeaders).end(JSON.stringify(metadata));
+          return;
+        }
+        if (url.href === zipballAPI) {
+          if (options.headers.Accept === 'application/vnd.github+json') open(302, { location: codeload });
+          else open(415);
           return;
         }
         assert.equal(options.headers.Accept, 'application/octet-stream');
         if (url.href === browser) { open(302, { location: cdn }); return; }
-        assert.equal(url.href, cdn);
+        assert.ok(url.href === cdn || url.href === codeload);
         connection = { req, open, bytes };
         powers.emit('start', connection);
         route(connection);
@@ -55,6 +63,19 @@ async function fixture(t, route, limits = {}) {
   t.after(() => client.cancelAll());
   return { client, requests, powers, connection: () => connection };
 }
+
+test('only confirmed GitHub API rate limits include Release ZIP alternatives', async t => {
+  for (const [status, headers] of [[403, { 'x-ratelimit-remaining': '0' }], [403, { 'retry-after': '10' }], [429, {}]]) {
+    const { client, requests } = await fixture(t, () => assert.fail('no ZIP should be requested'), {}, status, headers);
+    await assert.rejects(client.list(repo), { code: 'GITHUB_RATE_LIMIT', message: /GitHub API 限流.*下载直链.*手动导入.*关联/ });
+    await assert.rejects(client.prepare(repo, 1), { code: 'GITHUB_RATE_LIMIT' });
+    assert.ok(requests.every(url => url.startsWith('https://api.github.com/')));
+  }
+  const denied = await fixture(t, () => assert.fail('no ZIP should be requested'), {}, 403, { 'x-ratelimit-remaining': '42' });
+  await assert.rejects(denied.client.list(repo), { code: 'HTTP_ERROR', message: /读取 Release 列表失败.*HTTP 403/ });
+  const cdnDenied = await fixture(t, ({ open }) => open(403, { 'retry-after': '12' }));
+  await assert.rejects(cdnDenied.client.prepare(repo, 1), { code: 'HTTP_ERROR', message: /下载 Release ZIP失败.*HTTP 403/ });
+});
 
 test('Release ZIP stays active as bytes arrive, follows the trusted redirect and verifies the ZIP', async t => {
   let producer;
@@ -77,6 +98,17 @@ test('Release ZIP stays active as bytes arrive, follows the trusted redirect and
   assert.equal(events[0].unit, 'bytes');
   const last = events.findLast(event => event.stage === 'download');
   assert.equal(last.current, last.total);
+});
+
+test('a Release source ZIP requests JSON on the API hop and binary on codeload', async t => {
+  const { client, requests } = await fixture(t, ({ open, bytes }) => open(200, { 'content-length': bytes.length }).end(bytes));
+  assert.ok((await client.list(repo)).releases[0].source);
+  assert.deepEqual(requests, [releaseAPI]);
+  const preview = await client.prepare(repo, { kind: 'source', tag: 'v1' }, undefined, { previewOnly: true });
+  assert.deepEqual(requests, [releaseAPI, releaseAPI, zipballAPI, codeload]);
+  assert.equal(preview.release.kind, 'source');
+  assert.equal(preview.skills[0].name, 'test-archive');
+  assert.equal(preview.tempDir, undefined);
 });
 
 test('Release downloader differentiates waiting for headers from a stalled body', async t => {

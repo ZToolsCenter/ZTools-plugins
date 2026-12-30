@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { performance } = require('node:perf_hooks');
 const { setTimeout, clearTimeout } = require('node:timers');
 const { setImmediate: yieldImmediate } = require('node:timers/promises');
 const JSZip = require('./vendor/jszip.js');
@@ -15,6 +16,8 @@ const MAX_ZIP = 50 * MiB;
 const MAX_FILE = 10 * MiB;
 const MAX_TOTAL = 100 * MiB;
 const MAX_ENTRIES = 20000;
+const EXTRACT_WORKERS = 4;
+const PROGRESS_INTERVAL_MS = 200;
 const HOSTS = new Set(['github.com', 'api.github.com', 'codeload.github.com', 'objects.githubusercontent.com', 'release-assets.githubusercontent.com']);
 // A slow public CDN can take several minutes for a valid ZIP. Keep the
 // shorter idle limit separate from a deadline shared by all redirect hops.
@@ -80,8 +83,10 @@ function readResponse(url, { get, ca, signal, limit, limits, archive, onProgress
     signal.addEventListener('abort', stop, { once: true });
     arm(limits.headerMs, '等待服务器响应');
     try {
+      // The API zipball endpoint negotiates JSON before redirecting to codeload.
+      const zipballAPI = url.hostname === 'api.github.com' && /^\/repos\/[^/]+\/[^/]+\/zipball\//.test(url.pathname);
       req = get(url, { ca, rejectUnauthorized: true, agent: false, headers: {
-        'User-Agent': 'AI-Skills-Release-Preview', Accept: archive ? 'application/octet-stream' : 'application/vnd.github+json', 'Accept-Encoding': 'identity'
+        'User-Agent': 'AI-Skills-Release-Preview', Accept: !archive || zipballAPI ? 'application/vnd.github+json' : 'application/octet-stream', 'Accept-Encoding': 'identity'
       } }, response => {
         res = response;
         res.on('error', network);
@@ -93,7 +98,15 @@ function readResponse(url, { get, ca, signal, limit, limits, archive, onProgress
           } catch (error) { finish(error, undefined, true); }
           return;
         }
-        if (res.statusCode !== 200) { finish(fail('HTTP_ERROR', `${phase}失败（${url.hostname}，HTTP ${res.statusCode}）`), undefined, true); return; }
+        if (res.statusCode !== 200) {
+          const { statusCode, headers } = res;
+          const limited = !archive && url.hostname === 'api.github.com' && (statusCode === 429 ||
+            (statusCode === 403 && (headers['x-ratelimit-remaining'] === '0' || !!headers['retry-after'])));
+          const error = limited ? fail('GITHUB_RATE_LIMIT', 'GitHub API 限流。可在浏览器打开 GitHub Releases，使用作者 ZIP 附件的下载直链；下载后可通过「本地 ZIP」手动导入，待限流解除后在「来源与版本」关联。')
+            : fail('HTTP_ERROR', `${phase}失败（${url.hostname}，HTTP ${statusCode}）`);
+          finish(error, undefined, true);
+          return;
+        }
         const length = Number(res.headers['content-length']);
         const total = Number.isSafeInteger(length) && length >= 0 ? length : null;
         const tooLarge = () => fail('DOWNLOAD_TOO_LARGE', `${phase}超过大小限制`);
@@ -297,26 +310,33 @@ function inspectDirectory(buffer) {
   }
   return { buffer, sizes };
 }
-function inflate(entry, declaredSize) {
+function inflate(entry, declaredSize, signal) {
+  checkCancelled(signal);
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
-    let failed = false;
+    let settled = false;
     const stream = entry.internalStream('nodebuffer');
-    stream.on('data', chunk => {
-      if (failed) return;
-      size += chunk.length;
-      if (size > MAX_FILE || size > declaredSize) {
-        failed = true;
+    function finish(error) {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener('abort', abort);
+      if (error) {
         stream.pause();
-        reject(fail('ARCHIVE_LIMIT', 'Decompressed entry exceeds its declared size.'));
-      } else chunks.push(chunk);
+        chunks.length = 0;
+        reject(error);
+      } else resolve(Buffer.concat(chunks));
+    }
+    const abort = () => finish(cancelled());
+    stream.on('data', chunk => {
+      if (settled) return;
+      size += chunk.length;
+      if (size > MAX_FILE || size > declaredSize) finish(fail('ARCHIVE_LIMIT', 'Decompressed entry exceeds its declared size.'));
+      else chunks.push(chunk);
     });
-    stream.on('error', reject);
-    stream.on('end', () => {
-      if (size !== declaredSize) reject(fail('UNSAFE_ARCHIVE', 'Archive entry size mismatch.'));
-      else resolve(Buffer.concat(chunks));
-    });
+    stream.on('error', finish);
+    stream.on('end', () => finish(size === declaredSize ? null : fail('UNSAFE_ARCHIVE', 'Archive entry size mismatch.')));
+    signal.addEventListener('abort', abort, { once: true });
     stream.resume();
   });
 }
@@ -339,14 +359,17 @@ function metadata(text, fallback) {
   }
   return { name: values.name || fallback, description: values.description || '' };
 }
-function checkCancelled(signal) {
-  if (signal.aborted) throw fail('CANCELLED', '已取消 Release 下载或预览。');
-}
-async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal = new AbortController().signal } = {}) {
+const cancelled = () => fail('CANCELLED', '已取消 Release 下载、预览或解压。');
+function checkCancelled(signal) { if (signal.aborted) throw cancelled(); }
+async function inspectArchive(buffer, { name = 'local-skill', onProgress, signal = new AbortController().signal } = {}) {
   checkCancelled(signal);
   if (!Buffer.isBuffer(buffer) || buffer.length > MAX_ZIP) throw fail('DOWNLOAD_TOO_LARGE', 'Invalid or oversized release download.');
-  const inspected = inspectDirectory(buffer);
-  const zip = await JSZip.loadAsync(inspected.buffer, { createFolders: false });
+  progress(onProgress, { stage: 'preview', text: '正在校验 ZIP 并查找 Skill 目录，暂不解压其他文件…' });
+  await yieldImmediate();
+  checkCancelled(signal);
+  const { buffer: normalized, sizes } = inspectDirectory(buffer);
+  const zip = await JSZip.loadAsync(normalized, { createFolders: false });
+  checkCancelled(signal);
   const entries = Object.values(zip.files);
   if (entries.length > MAX_ENTRIES) throw fail('ARCHIVE_LIMIT', `ZIP 文件条目数量超过 ${MAX_ENTRIES} 个的限制。`);
   checkNames(entries);
@@ -355,7 +378,7 @@ async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal
     safeName(entry.unsafeOriginalName || entry.name);
     if ((Number(entry.unixPermissions) & 0xf000) === 0xa000) throw fail('UNSAFE_ARCHIVE', 'Archive symlinks are forbidden.');
     if (!entry.dir) {
-      const size = inspected.sizes.get(entry.unsafeOriginalName || entry.name);
+      const size = sizes.get(entry.unsafeOriginalName || entry.name);
       const loadedSize = entry._data && entry._data.uncompressedSize;
       if (loadedSize !== size && !(size === 0 && loadedSize === undefined)) throw fail('UNSAFE_ARCHIVE', 'Archive entry size mismatch.');
       if (!Number.isSafeInteger(size) || size < 0 || size > MAX_FILE || (total += size) > MAX_TOTAL) throw fail('ARCHIVE_LIMIT', 'Archive extraction size limit exceeded.');
@@ -364,30 +387,111 @@ async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal
   const files = entries.filter(e => !e.dir);
   const first = files[0] && files[0].name.split('/')[0];
   const strip = first && files.every(e => e.name.startsWith(first + '/')) && entries.every(e => e.name === first + '/' || e.name.startsWith(first + '/')) ? first + '/' : '';
+  const indexed = files.map(entry => ({ entry, relative: entry.name.slice(strip.length), size: sizes.get(entry.unsafeOriginalName || entry.name) }));
+  const skills = [];
+  let reportedAt = performance.now();
+  for (const { entry, relative, size } of indexed) {
+    const parts = relative.split('/');
+    if (!/^skill\.md$/i.test(parts.at(-1)) || parts.slice(0, -1).some(p => ['.git', 'node_modules'].includes(p.toLowerCase()))) continue;
+    checkCancelled(signal);
+    const content = await inflate(entry, size, signal);
+    const skillPath = parts.slice(0, -1).join('/') || '.';
+    skills.push({ ...metadata(content.toString('utf8'), skillPath === '.' ? name : parts.at(-2)), path: skillPath });
+    const now = performance.now();
+    if (now - reportedAt >= PROGRESS_INTERVAL_MS) {
+      reportedAt = now;
+      progress(onProgress, { stage: 'preview', text: `已读取 ${skills.length} 份 Skill 说明，尚未写入文件。` });
+      await yieldImmediate();
+    }
+  }
+  checkCancelled(signal);
+  if (!skills.length) throw fail('NO_SKILLS', 'No SKILL.md packages found in the release ZIP.');
+  const skillPaths = new Set(skills.map(skill => skill.path));
+  return {
+    skills,
+    async extract(paths, options = {}) {
+      if (paths !== null && (!Array.isArray(paths) || !paths.length || paths.some(item => !skillPaths.has(item)))) {
+        throw fail('SKILL_SOURCE_PATH_UNAVAILABLE', '请选择 ZIP 预览中列出的 Skill 目录。');
+      }
+      const selected = paths === null ? skillPaths : new Set(paths);
+      const chosen = paths === null || selected.has('.') ? indexed : indexed.filter(({ relative }) => {
+        // Match ancestor directories exactly instead of matching a filename prefix.
+        for (let slash = relative.indexOf('/'); slash !== -1; slash = relative.indexOf('/', slash + 1)) {
+          if (selected.has(relative.slice(0, slash))) return true;
+        }
+        return false;
+      });
+      return extractFiles(chosen, skills.filter(skill => selected.has(skill.path)), options);
+    }
+  };
+}
+
+async function extractFiles(files, skills, { onProgress, signal = new AbortController().signal } = {}) {
+  checkCancelled(signal);
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai_skills_preview_'));
   const cloneDir = path.join(tempDir, 'repo');
   try {
     await fs.mkdir(cloneDir);
-    const skills = [];
-    let extracted = 0;
-    for (const entry of files) {
-      checkCancelled(signal);
-      const relative = entry.name.slice(strip.length);
-      const target = path.join(cloneDir, ...relative.split('/'));
-      const content = await inflate(entry, inspected.sizes.get(entry.unsafeOriginalName || entry.name));
-      await fs.mkdir(path.dirname(target), { recursive: true });
-      await fs.writeFile(target, content, { flag: 'wx', mode: 0o600 });
-      const parts = relative.split('/');
-      if (/^skill\.md$/i.test(parts[parts.length - 1]) && !parts.slice(0, -1).some(p => ['.git', 'node_modules'].includes(p.toLowerCase()))) {
-        const skillPath = parts.slice(0, -1).join('/') || '.';
-        skills.push({ ...metadata(content.toString('utf8'), skillPath === '.' ? name : parts[parts.length - 2]), path: skillPath });
+    const directories = new Map([[cloneDir, Promise.resolve()]]);
+    async function ensureDirectory(parts) {
+      let dir = cloneDir;
+      for (const part of parts) {
+        checkCancelled(signal);
+        const parent = directories.get(dir);
+        dir = path.join(dir, part);
+        if (!directories.has(dir)) {
+          const nextDir = dir;
+          // Some Windows Electron builds hang when recursive mkdir walks a
+          // missing Unicode parent. Each parent here is created explicitly.
+          directories.set(dir, parent.then(() => {
+            checkCancelled(signal);
+            return fs.mkdir(nextDir);
+          }));
+        }
+        await directories.get(dir);
       }
-      extracted++;
-      progress(onProgress, { stage: 'extract', current: extracted, total: files.length, text: `正在解压 ZIP：${extracted}/${files.length} 个文件` });
-      if (extracted % 32 === 0) await yieldImmediate();
+      return dir;
     }
+    let next = 0, extracted = 0, failed = false;
+    let reportedAt = performance.now();
+    function report() {
+      progress(onProgress, { stage: 'extract', current: extracted, total: files.length, text: `正在解压 ZIP：${extracted}/${files.length} 个文件` });
+    }
+    report();
+    await yieldImmediate();
+    async function worker() {
+      try {
+        while (!failed && next < files.length) {
+          checkCancelled(signal);
+          const { entry, relative, size } = files[next++];
+          const parts = relative.split('/');
+          const file = parts.pop();
+          const content = await inflate(entry, size, signal);
+          if (failed) return;
+          checkCancelled(signal);
+          const dir = await ensureDirectory(parts);
+          if (failed) return;
+          checkCancelled(signal);
+          await fs.writeFile(path.join(dir, file), content, { flag: 'wx', mode: 0o600, signal });
+          if (failed) return;
+          checkCancelled(signal);
+          extracted++;
+          const now = performance.now();
+          if (now - reportedAt >= PROGRESS_INTERVAL_MS || extracted === files.length) {
+            reportedAt = now;
+            report();
+          }
+        }
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+    // Do not remove the temporary tree until every pending writer has settled.
+    const settled = await Promise.allSettled(Array.from({ length: Math.min(EXTRACT_WORKERS, files.length) }, worker));
+    const rejection = settled.find(result => result.status === 'rejected');
+    if (rejection) throw rejection.reason;
     checkCancelled(signal);
-    if (!skills.length) throw fail('NO_SKILLS', 'No SKILL.md packages found in the release ZIP.');
     return { tempDir, cloneDir, skills, gitUrl: '' };
   } catch (error) {
     try {
@@ -395,8 +499,12 @@ async function prepareArchive(buffer, { name = 'local-skill', onProgress, signal
     } catch (cleanupError) {
       progress(onProgress, { text: `[警告] 临时目录清理失败，请稍后手动删除: ${tempDir}\n` });
     }
+    checkCancelled(signal);
     throw error;
   }
+}
+async function prepareArchive(buffer, options) {
+  return (await inspectArchive(buffer, options)).extract(null, options);
 }
 function createReleaseClient({ get = https.get, trustLoader = loadTrust, limits: overrides, requestJSON, download } = {}) {
   const limits = { ...RELEASE_LIMITS, ...overrides };
@@ -430,7 +538,7 @@ function createReleaseClient({ get = https.get, trustLoader = loadTrust, limits:
   async function list(repoUrl, signal) {
     return fetchReleases(repoUrl, signal);
   }
-  async function prepare(repoUrl, selection, onProgress, signal) {
+  async function prepare(repoUrl, selection, onProgress, signal, previewOnly) {
     const result = await fetchReleases(repoUrl, signal);
     const isSource = selection && typeof selection === 'object' && selection.kind === 'source' && typeof selection.tag === 'string';
     const assetId = selection && typeof selection === 'object' && selection.kind === 'asset' ? selection.assetId : selection;
@@ -445,13 +553,14 @@ function createReleaseClient({ get = https.get, trustLoader = loadTrust, limits:
     if (!isSource && asset.digest) {
       if (!/^sha256:[a-f0-9]{64}$/i.test(asset.digest) || crypto.createHash('sha256').update(buffer).digest('hex') !== asset.digest.slice(7).toLowerCase()) throw fail('DIGEST_MISMATCH', 'Release SHA-256 verification failed.');
     }
-    const prepared = await prepareArchive(buffer, { name: result.repo.split('/')[1], onProgress, signal });
+    const archiveOptions = { name: result.repo.split('/')[1], onProgress, signal };
+    const prepared = await (previewOnly ? inspectArchive : prepareArchive)(buffer, archiveOptions);
     return { ...prepared, gitUrl: `https://github.com/${result.repo}`, release: { kind: isSource ? 'source' : 'asset', repo: result.repo, tag: release.tag, assetId: isSource ? null : asset.id, assetName: asset.name,
       ...(!isSource && asset.digest ? { digest: asset.digest } : {}) } };
   }
   return {
     list: repoUrl => run(signal => list(repoUrl, signal)),
-    prepare: (repoUrl, assetId, onProgress, { signal } = {}) => run(active => prepare(repoUrl, assetId, onProgress, active), signal),
+    prepare: (repoUrl, assetId, onProgress, { signal, previewOnly = false } = {}) => run(active => prepare(repoUrl, assetId, onProgress, active, previewOnly), signal),
     cancelAll: async () => {
       const active = [...jobs];
       for (const job of active) job.controller.abort();
@@ -526,4 +635,4 @@ function selectReleaseUpdate(catalog, installedRelease) {
   return { selection: matches[0].id };
 }
 
-module.exports = { createReleaseClient, prepareArchive, selectReleaseUpdate };
+module.exports = { createReleaseClient, inspectArchive, prepareArchive, selectReleaseUpdate };

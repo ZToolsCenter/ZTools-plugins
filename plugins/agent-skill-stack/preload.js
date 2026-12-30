@@ -497,7 +497,7 @@ async function prepareDirectorySelection(id, selectedNames, onProgress) {
   return { ...data, gitSource: { ...data.gitSource, downloadMode: 'directory' } };
 }
 
-async function prepareRelease(repoUrl, selection, onProgress, inline = false, signal) {
+async function prepareRelease(repoUrl, selection, onProgress, { inline = false, signal, previewOnly = false } = {}) {
   let stage = 'download';
   const emit = detail => { if (!inline) window.dispatchEvent(new CustomEvent('skill-task-progress', { detail })); };
   emit({ stage, state: 'start' });
@@ -505,7 +505,7 @@ async function prepareRelease(repoUrl, selection, onProgress, inline = false, si
     const result = await releaseClient.prepare(repoUrl, selection, progress => {
       if (progress.stage) stage = progress.stage;
       releaseProgress(onProgress, inline)(progress);
-    }, { signal });
+    }, { signal, previewOnly });
     emit({ stage, state: 'done' });
     return result;
   } catch (error) {
@@ -529,7 +529,7 @@ async function chooseDownloadSource(repoUrl, onProgress) {
   try { catalog = releaseRepo ? await releaseClient.list(releaseRepo) : { releases: [] }; }
   catch (error) {
     if (error.code === 'CANCELLED') throw error;
-    catalog = { releases: [], error: error.message };
+    catalog = { releases: [], error: error.message, ...(error.code === 'GITHUB_RATE_LIMIT' ? { limitedReleasesPage: `${releaseRepo}/releases` } : {}) };
   }
   const choice = await new Promise(resolve => {
     pendingReleaseChoice = resolve;
@@ -778,8 +778,9 @@ function releaseRepository(value) {
 
 async function listSkillReleaseOptions(repo) {
   const catalog = await releaseClient.list(releaseRepository(repo));
-  return { repo: catalog.repo, releases: catalog.releases.filter(item => item.assets.length).map(item => ({
-    tag: item.tag, name: item.name, assets: item.assets.map(({ id, name, size }) => ({ id, name, size }))
+  return { repo: catalog.repo, releases: catalog.releases.map(item => ({
+    tag: item.tag, name: item.name, hasSourceZip: !!item.source,
+    assets: item.assets.map(({ id, name, size }) => ({ id, name, size }))
   })) };
 }
 
@@ -802,7 +803,7 @@ async function cleanReleaseStage(data) {
   });
 }
 
-async function cancelSkillRelease(token) { await cleanReleaseStage(takeReleasePreview(token)?.data); }
+async function cancelSkillRelease(token) { takeReleasePreview(token); }
 
 async function previewSkillRelease(skillPath, repo, assetId, onProgress, signal) {
   if (!Number.isSafeInteger(assetId) || assetId <= 0) throw new Error('请选择一个作者发布的 ZIP 附件。');
@@ -810,31 +811,47 @@ async function previewSkillRelease(skillPath, repo, assetId, onProgress, signal)
   if (!skill) throw new Error('找不到该技能记录，请刷新后重试。');
   const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect: true });
   const originalSource = releasePreviewSource(skill);
-  const data = await prepareRelease(releaseRepository(repo), assetId, onProgress, true, signal);
-  try {
-    if (data.release.kind !== 'asset' || data.release.assetId !== assetId) throw new Error('发行包已变化，请重新选择。');
-    const token = randomUUID();
-    while (releasePreviews.size >= 4) await cancelSkillRelease(releasePreviews.keys().next().value);
-    if (signal?.aborted) throw Object.assign(new Error('已取消下载。'), { code: 'CANCELLED' });
-    const timer = releaseTimers.setTimeout(() => { void cancelSkillRelease(token); }, previewTTL);
-    timer.unref();
-    releasePreviews.set(token, { skillId: skill.id, originalSource, target, data, timer });
-    return { token, release: { tag: data.release.tag, assetName: data.release.assetName }, skills: data.skills.map(({ path, name }) => ({ path, name })) };
-  } catch (error) {
-    await cleanReleaseStage(data);
-    throw error;
-  }
+  const archive = await prepareRelease(releaseRepository(repo), assetId, onProgress, { inline: true, signal, previewOnly: true });
+  if (archive.release.kind !== 'asset' || archive.release.assetId !== assetId) throw new Error('发行包已变化，请重新选择。');
+  if (signal?.aborted) throw Object.assign(new Error('已取消 Release 下载或预览。'), { code: 'CANCELLED' });
+  const token = randomUUID();
+  // A live preview retains its verified ZIP in memory until use, cancellation or expiry.
+  while (releasePreviews.size >= 2) takeReleasePreview(releasePreviews.keys().next().value);
+  const timer = releaseTimers.setTimeout(() => { takeReleasePreview(token); }, previewTTL);
+  timer.unref();
+  releasePreviews.set(token, { skillId: skill.id, originalSource, target, archive, timer });
+  return { token, release: { tag: archive.release.tag, assetName: archive.release.assetName }, skills: archive.skills.map(({ path, name }) => ({ path, name })) };
 }
 
-async function applySkillRelease(token, sourcePath, onProgress) {
+async function applySkillRelease(token, sourcePath, onProgress, signal) {
   const selectedRelease = takeReleasePreview(token);
   if (!selectedRelease) throw new Error('发行包预览已失效，请重新选择 ZIP。');
-  try {
-    if (!selectedRelease.data.skills.some(item => item.path === sourcePath)) throw new Error('请从已下载的 ZIP 中选择 Skill。');
+  const { archive, target } = selectedRelease;
+  let data;
+  const checkpoint = () => {
+    if (signal?.aborted) throw Object.assign(new Error('已取消解压。'), { code: 'CANCELLED' });
+  };
+  async function verifySource() {
+    checkpoint();
     const skill = (await getFreshSkills()).find(item => item.id === selectedRelease.skillId);
+    checkpoint();
     if (!skill || releasePreviewSource(skill) !== selectedRelease.originalSource) throw new Error('技能记录或更新来源已变化，请重新选择发行包。');
-    return await updater.update(selectedRelease.skillId, onProgress, { inline: true, selectedRelease: { ...selectedRelease, sourcePath } });
-  } finally { await cleanReleaseStage(selectedRelease.data); }
+  }
+  try {
+    if (!archive.skills.some(item => item.path === sourcePath)) throw new Error('请从已下载的 ZIP 中选择 Skill。');
+    await verifySource();
+    const report = releaseProgress(onProgress, true);
+    data = await archive.extract([sourcePath], { onProgress: report, signal });
+    checkpoint();
+    // Preparing isolated files can stall on the filesystem. Only comparison and mutation own the queue.
+    return await serializeMutation(async () => {
+      await verifySource();
+      report({ type: 'info', stage: 'compare', text: '解压完成，正在比较所选 Skill 内容…' });
+      checkpoint();
+      return updater.update(selectedRelease.skillId, onProgress, { inline: true,
+        selectedRelease: { target, sourcePath, data: { ...data, release: archive.release, gitUrl: archive.gitUrl } } });
+    });
+  } finally { await cleanReleaseStage(data); }
 }
 
 async function getUpdateSource(skill, previews, onProgress, targetPath, inline, { useGit, batch }) {
@@ -848,17 +865,19 @@ async function getUpdateSource(skill, previews, onProgress, targetPath, inline, 
   if (batch && skill.release) return { choice: { status: 'skipped', reason: 'Release 需要手动选择 ZIP。请单独检查更新。' } };
   if ((!useGit || skill.release) && !batch && (skill.release || onGitHub)) {
     const suggestedRepo = releaseRepository(skill.release ? skill.sourceUrl : git.gitUrl);
-    report('check', '正在读取作者发布的 Release ZIP 列表，尚未下载技能文件…');
+    report('check', '正在读取 GitHub Release 列表，尚未下载技能文件…');
     let catalog = null;
     let reason;
+    let errorCode;
     try {
       catalog = await listSkillReleaseOptions(suggestedRepo);
       if (skill.release && (typeof skill.release.repo !== 'string' || catalog.repo.toLowerCase() !== skill.release.repo.toLowerCase())) throw needsAssociation();
     } catch (error) {
       if (['CANCELLED', 'UPDATE_SOURCE_REQUIRED'].includes(error.code)) throw error;
-      reason = `无法读取 Release 列表：${error.message}`;
+      errorCode = error.code;
+      reason = errorCode === 'GITHUB_RATE_LIMIT' ? error.message : `无法读取 Release 列表：${error.message}`;
     }
-    return { choice: { status: 'release-choice', skillId: skill.id, skillPath: skill.localPath, suggestedRepo, catalog, allowGit: onGitHub, reason } };
+    return { choice: { status: 'release-choice', skillId: skill.id, skillPath: skill.localPath, suggestedRepo, catalog, allowGit: onGitHub, reason, errorCode } };
   }
   const key = JSON.stringify(['git', git.gitUrl, git.ref, git.kind, onGitHub ? skill.sourcePath : null]);
   let catalog;
@@ -1419,7 +1438,7 @@ window.preloadAPI = {
   unlinkAssociation: skillPath => serializeMutation(() => associations.unlink(skillPath)),
   listSkillReleaseOptions,
   previewSkillRelease,
-  applySkillRelease: (...args) => serializeMutation(() => applySkillRelease(...args)),
+  applySkillRelease,
   cancelSkillRelease,
   getUndoInfo: id => recovery.getUndoInfo(id),
   undoSkillUpdate: id => serializeMutation(() => recovery.undo(id)),

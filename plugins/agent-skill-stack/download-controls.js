@@ -12,7 +12,7 @@
   const status = document.createElement('div');
   const meter = document.createElement('progress'); meter.max = 1; meter.setAttribute('aria-label', '当前阶段进度');
   panel.append(status, meter); document.body.append(panel);
-  const stages = { download: '下载', extract: '解压', install: '安装' };
+  const stages = { download: '下载', preview: '读取 ZIP 内的 Skill', extract: '解压', install: '安装' };
   window.addEventListener('skill-task-progress', e => {
     const progress = e.detail;
     if (!stages[progress.stage]) return;
@@ -43,6 +43,7 @@
   hint.id = 'release-picker-hint'; dialog.setAttribute('aria-describedby', hint.id);
   const actions = document.createElement('div'); actions.className = 'release-actions';
   const browse = document.createElement('button'); browse.textContent = '浏览 Skill 目录'; browse.className = 'browse-skill-directories';
+  const openReleases = document.createElement('button'); openReleases.type = 'button'; openReleases.textContent = '打开 GitHub Releases';
   const source = document.createElement('button'); source.textContent = '下载整个仓库…';
   const cancel = document.createElement('button'); cancel.textContent = '取消';
   cancel.autofocus = true;
@@ -59,11 +60,22 @@
   window.addEventListener('skill-release-choice', e => {
     list.replaceChildren();
     const releases = e.detail.releases || [];
-    browse.hidden = !e.detail.canBrowse;
+    const releasesPage = e.detail.limitedReleasesPage;
+    const limited = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/releases$/.test(releasesPage || '');
+    const canBrowse = e.detail.canBrowse && !limited;
+    browse.hidden = !canBrowse;
     const hasAssets = releases.some(r => r.assets.length);
-    hint.textContent = (e.detail.error ? '查不到 Release 附件：' + e.detail.error + ' ' : hasAssets
-      ? '优先考虑作者上传、与所需 Skill 对应的小 ZIP。附件可能包含多个 Skill，下载后会预览内容。'
-      : '没有可用的作者 ZIP 附件。') + (e.detail.canBrowse ? ' 也可以先浏览目录，再下载选中的 Skill。' : ' 若要继续，请明确选择下载整仓。');
+    const snapshots = releases.filter(release => release.source);
+    let summary = '没有可用的作者 ZIP 附件。';
+    if (e.detail.error) summary = '读取 Release 列表失败：' + e.detail.error;
+    else if (hasAssets) summary = '优先考虑作者上传、与所需 Skill 对应的小 ZIP。附件可能包含多个 Skill，下载后会预览内容。';
+    else if (releases.length) summary = `找到 Release ${releases[0].tag}，但没有可用的作者 ZIP 附件。`;
+    const next = canBrowse ? `${hasAssets ? '也可以' : '建议先'}浏览目录，再下载选中的 Skill。` : '若要继续，请明确选择下载整仓。';
+    hint.textContent = limited ? e.detail.error : `${summary} ${next}${snapshots.length ? ' 整仓源码 ZIP 由 GitHub 自动生成，仅作备选。' : ''}`;
+    if (limited) {
+      openReleases.onclick = () => window.preloadAPI.openUrl(releasesPage);
+      list.append(openReleases);
+    }
     if (hasAssets) {
       const label = document.createElement('strong'); label.textContent = '作者上传的 Release ZIP'; list.append(label);
     }
@@ -72,8 +84,7 @@
       item.textContent = release.tag + ' · ' + asset.name + ' · ' + (asset.size / 1048576).toFixed(1) + ' MB';
       item.onclick = () => finish({ type: 'release', assetId: asset.id }); list.append(item);
     }
-    if (e.detail.canBrowse) list.append(browse);
-    const snapshots = releases.filter(release => release.source);
+    if (canBrowse) list.append(browse);
     if (snapshots.length) {
       const label = document.createElement('strong'); label.textContent = '整仓备选：Release 源码快照'; list.append(label);
     }

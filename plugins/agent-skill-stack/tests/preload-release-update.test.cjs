@@ -43,22 +43,39 @@ test('Release update lists metadata, previews one verified ZIP, and only changes
       digest: 'sha256:' + createHash('sha256').update(data).digest('hex') }] };
     return { data, url, release };
   }
-  const changed = await build(3, 'v1.2.0', { 'renamed/SKILL.md': '# Updated', 'second/SKILL.md': '# Wrong skill' });
+  const changed = await build(3, 'v1.2.0', { 'renamed/SKILL.md': '# Updated', 'renamed/resources/help.txt': 'Nested contents', 'second/SKILL.md': '# Wrong skill' });
   const identical = await build(2, 'v1.1.0', { 'SKILL.md': '# Installed' });
   const requests = [], downloads = [], stages = [];
+  let pauseExtraction;
   let failing = false;
+  let limited = false;
   const releaseModule = require('../release.cjs');
   const actualClient = releaseModule.createReleaseClient;
   t.mock.method(releaseModule, 'createReleaseClient', () => {
     const client = actualClient({
-      async requestJSON(url) { requests.push(url); return [changed.release, identical.release]; },
+      async requestJSON(url) {
+        requests.push(url);
+        if (limited) throw Object.assign(new Error('GitHub API 限流。'), { code: 'GITHUB_RATE_LIMIT' });
+        return [changed.release, identical.release, { tag_name: 'v1.0.0', assets: [], zipball_url: 'https://api.github.com/repos/org/repo/zipball/v1.0.0' }];
+      },
       async download(url) {
         downloads.push(url);
         if (failing) throw Object.assign(new Error('Timed out'), { code: 'NETWORK_TIMEOUT' });
         return [changed, identical].find(entry => entry.url === url).data;
       }
     });
-    return { ...client, async prepare(...args) { const result = await client.prepare(...args); stages.push(result.tempDir); return result; } };
+    return { ...client, async prepare(...args) {
+      assert.equal(args[3].previewOnly, true);
+      const result = await client.prepare(...args);
+      assert.equal(result.tempDir, undefined);
+      return { ...result, async extract(paths, options) {
+         const staged = await result.extract(paths, options);
+         stages.push(staged.tempDir);
+         assert.deepEqual(await fs.readdir(staged.cloneDir), paths[0] === '.' ? ['SKILL.md'] : [paths[0]]);
+         if (pauseExtraction) await pauseExtraction();
+         return staged;
+      } };
+    } };
   });
   t.mock.method(require('../github-directory.cjs'), 'createDirectoryClient', () => ({ list() { assert.fail('No directory scan in Release flow'); } }));
   t.mock.method(require('../download.cjs'), 'createDownloader', () => ({ clone() { assert.fail('No clone in Release flow'); } }));
@@ -72,12 +89,32 @@ test('Release update lists metadata, previews one verified ZIP, and only changes
   const result = await api.updateSkill(record.id);
   assert.equal(result.status, 'release-choice');
   assert.equal(result.allowGit, false);
-  assert.deepEqual(result.catalog.releases.map(r => [r.tag, r.assets[0].name]), [['v1.2.0', 'skill-v1.2.0.zip'], ['v1.1.0', 'skill-v1.1.0.zip']]);
+  assert.deepEqual(result.catalog.releases.map(r => [r.tag, r.assets[0]?.name, r.hasSourceZip]), [
+    ['v1.2.0', 'skill-v1.2.0.zip', false], ['v1.1.0', 'skill-v1.1.0.zip', false], ['v1.0.0', undefined, true]
+  ]);
   assert.deepEqual(await api.listSkillReleaseOptions(`${repo}/releases/tag/v1.2.0`), result.catalog);
   const batch = await api.batchUpdateSkills([record.id]);
   assert.equal(batch.skipped[0].id, record.id);
   assert.equal(requests.length, 2);
   assert.deepEqual(downloads, []);
+
+  limited = true;
+  const unavailable = await api.updateSkill(record.id);
+  assert.equal(unavailable.status, 'release-choice');
+  assert.equal(unavailable.catalog, null);
+  assert.equal(unavailable.errorCode, 'GITHUB_RATE_LIMIT');
+  assert.equal(unavailable.reason, 'GitHub API 限流。');
+  assert.equal(unavailable.suggestedRepo, repo);
+  let limitedReleasesPage;
+  window.addEventListener('skill-release-choice', event => {
+    limitedReleasesPage = event.detail.limitedReleasesPage;
+    api.resolveReleaseChoice({ type: 'cancel' });
+  }, { once: true });
+  await assert.rejects(api.previewSkills(repo), { code: 'CANCELLED' });
+  assert.equal(limitedReleasesPage, `${repo}/releases`);
+  assert.deepEqual(downloads, []);
+  assert.deepEqual(await readRegistry(), [record]);
+  limited = false;
 
   failing = true;
   await assert.rejects(api.previewSkillRelease(local, 'org/repo', 3), { code: 'NETWORK_TIMEOUT' });
@@ -93,11 +130,49 @@ test('Release update lists metadata, previews one verified ZIP, and only changes
   assert.equal(await fs.readFile(file, 'utf8'), '# Installed');
   assert.equal(prompts.length, 0);
   await assert.rejects(api.applySkillRelease(first.token, '../not-selected'), /已下载的 ZIP/);
-  await assertClean();
+  assert.deepEqual(stages, []);
   const cancelled = await preview();
   await api.cancelSkillRelease(cancelled.token);
   await assert.rejects(api.applySkillRelease(cancelled.token, 'renamed'), /预览已失效/);
+  assert.deepEqual(stages, []);
+  const abort = new AbortController();
+  const stopped = await preview();
+  await assert.rejects(api.applySkillRelease(stopped.token, 'renamed', event => {
+    if (event.stage === 'extract') abort.abort();
+  }, abort.signal), { code: 'CANCELLED' });
+  assert.deepEqual(stages, []);
+  assert.equal(prompts.length, 0);
+  assert.deepEqual(await readRegistry(), [record]);
+
+  // Simulate disk I/O that does not respond to AbortSignal until it returns.
+  const delayed = await preview();
+  const delayedAbort = new AbortController();
+  const reports = [];
+  let reached, resume;
+  const reachedStaging = new Promise(resolve => { reached = resolve; });
+  const resumeStaging = new Promise(resolve => { resume = resolve; });
+  pauseExtraction = () => { reached(); return resumeStaging; };
+  const pendingApply = api.applySkillRelease(delayed.token, 'renamed', event => reports.push(event.stage), delayedAbort.signal);
+  const rejected = assert.rejects(pendingApply, { code: 'CANCELLED' });
+  try {
+    await reachedStaging;
+    delayedAbort.abort();
+    const { setTimeout } = require('node:timers/promises');
+    const timer = new AbortController();
+    try {
+      assert.equal(await Promise.race([
+        api.batchUpdateSkills([record.id]).then(summary => summary.skipped[0]?.id),
+        setTimeout(2000, 'queue stayed blocked', { signal: timer.signal })
+      ]), record.id);
+    } finally { timer.abort(); }
+  } finally { pauseExtraction = null; resume(); }
+  await rejected;
   await assertClean();
+  assert.equal(reports.includes('compare'), false);
+  assert.equal(prompts.length, 0);
+  assert.equal(await fs.readFile(file, 'utf8'), '# Installed');
+  assert.deepEqual(await readRegistry(), [record]);
+
   const declined = await preview();
   assert.equal((await api.applySkillRelease(declined.token, 'renamed')).status, 'skipped');
   await assertClean();
@@ -135,6 +210,7 @@ test('Release update lists metadata, previews one verified ZIP, and only changes
   assert.equal(updated.status, 'updated');
   assert.match(prompts.at(-1).message, /检测到本地修改/);
   assert.equal(await fs.readFile(file, 'utf8'), '# Updated');
+  assert.equal(await fs.readFile(path.join(local, 'resources', 'help.txt'), 'utf8'), 'Nested contents');
   assert.equal(await fs.readFile(path.join(updated.backupPath, 'SKILL.md'), 'utf8'), '# Edit during confirmation');
   assert.equal(JSON.parse(await fs.readFile(updated.backupPath + '.skillstack.json', 'utf8')).kind, 'local');
   assert.equal((await readRegistry())[0].sourcePath, 'renamed');
