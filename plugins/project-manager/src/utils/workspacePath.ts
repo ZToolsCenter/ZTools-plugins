@@ -98,6 +98,17 @@ export function shouldAppendLogicalExplorerChild(
   return !isFilesystemDescendant(parentPath, childPath, mode);
 }
 
+/**
+ * 取 childPath 相对 parentPath 的路径（统一 `/` 分隔符，保留 child 的原始大小写）。
+ * child 不在 parent 子树内时返回 null，供 Explorer 展开嵌套子项目的目录链使用。
+ */
+export function relativePathUnder(parentPath: string, childPath: string, mode?: PathCompareMode): string | null {
+  const parent = parentPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  const child = childPath.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (!isFilesystemDescendant(parent, child, mode)) return null;
+  return child.slice(parent.length + 1);
+}
+
 /** Editor document key：统一 `/`、保留大小写、拒绝 `..`，不做全局 toLowerCase。 */
 export function editorDocumentKey(relativePath: string): string {
   return normalizeWorkspaceRelativePath(relativePath, false);

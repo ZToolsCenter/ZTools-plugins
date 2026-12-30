@@ -9,8 +9,10 @@ import { useProjectStore } from '../stores/project';
 import { useSettingsStore } from '../stores/settings';
 import { getNodeRuntimeId } from '../utils/nodeRuntime';
 import { groupNodeRuntimesByVersion, type NodeRuntimeGroup } from '../utils/nodeRuntimeGrouping';
-import { getRuntimeListMode, type NodeRuntimeListMode } from '../utils/nodeRuntimeLayout';
+import { resolveRuntimeListModeChange, type NodeRuntimeListMode } from '../utils/nodeRuntimeLayout.ts';
+import { createFrameScheduler } from '../utils/frameScheduler.ts';
 import { getProjectsUsingRuntime, type ProjectRuntimeUsage, type RuntimeUsageReason } from '../utils/nodeRuntimeUsage';
+import { projectSearchEntryMatches, projectSearchTerms } from '../utils/projectSearch';
 import AddNodeModal from '../components/AddNodeModal.vue';
 import InstallNodeModal from '../components/InstallNodeModal.vue';
 
@@ -43,6 +45,20 @@ type RuntimeAction = 'project-manager-default' | 'system-node';
 const runtimeListPanel = ref<HTMLElement | null>(null);
 const runtimeListMode = ref<NodeRuntimeListMode>('table');
 let runtimeListResizeObserver: ResizeObserver | null = null;
+
+/**
+ * 模式切换会挂载/卸载 el-table 并改列宽，若在 ResizeObserver 回调内同步写入，
+ * 同一轮 delivery 中 Element Plus 内部 RO 可能再次触发布局，形成 undelivered notifications。
+ * 因此把「真正改布局」的 reactive 更新合并到下一 animation frame。
+ */
+const runtimeListModeScheduler = createFrameScheduler<number>(
+  (width) => {
+    const nextMode = resolveRuntimeListModeChange(width, runtimeListMode.value);
+    if (nextMode) runtimeListMode.value = nextMode;
+  },
+  (cb) => requestAnimationFrame(cb),
+  (id) => cancelAnimationFrame(id),
+);
 
 const sourceOrder: Array<'managed' | 'nvm' | 'custom'> = ['managed', 'nvm', 'custom'];
 
@@ -427,18 +443,23 @@ function showCanonicalUsage(canonical: CanonicalNodeRuntime): void {
   showUsageDialog.value = true;
 }
 
-const selectedUsageEntries = computed<ProjectRuntimeUsage[]>(() => {
-  const usages = selectedUsageCanonical.value
+const baseUsageEntries = computed<ProjectRuntimeUsage[]>(() => (
+  selectedUsageCanonical.value
     ? canonicalRuntimeUsages(selectedUsageCanonical.value)
     : selectedUsageGroup.value
     ? groupUsageEntries(selectedUsageGroup.value)
     : selectedUsageRuntime.value
       ? runtimeUsages(selectedUsageRuntime.value)
-      : [];
-  const query = usageSearchQuery.value.trim().toLowerCase();
-  return usages.filter(({ project }) => {
-    if (!query) return true;
-    return `${project.name} ${project.path}`.toLowerCase().includes(query);
+      : []
+));
+
+const selectedUsageEntries = computed<ProjectRuntimeUsage[]>(() => {
+  const terms = projectSearchTerms(usageSearchQuery.value);
+  if (!terms.length) return baseUsageEntries.value;
+  const index = projectStore.searchIndex;
+  return baseUsageEntries.value.filter(({ project }) => {
+    const entry = index.get(project.id);
+    return !!entry && projectSearchEntryMatches(entry, terms);
   });
 });
 
@@ -545,11 +566,17 @@ function handleRuntimeCommand(command: string, runtime: NodeVersion, group: Node
 }
 
 function updateRuntimeListMode(width = runtimeListPanel.value?.clientWidth || 0): void {
-  runtimeListMode.value = getRuntimeListMode(width);
+  runtimeListModeScheduler.schedule(width);
 }
 
 onMounted(() => {
-  updateRuntimeListMode();
+  // 首帧直接量宽并同步设置，避免列表初次渲染闪一下错误模式
+  const initialMode = resolveRuntimeListModeChange(
+    runtimeListPanel.value?.clientWidth || 0,
+    runtimeListMode.value,
+  );
+  if (initialMode) runtimeListMode.value = initialMode;
+
   if (runtimeListPanel.value && typeof ResizeObserver !== 'undefined') {
     runtimeListResizeObserver = new ResizeObserver(entries => {
       updateRuntimeListMode(entries[0]?.contentRect.width || runtimeListPanel.value?.clientWidth || 0);
@@ -560,6 +587,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  runtimeListModeScheduler.cancel();
   runtimeListResizeObserver?.disconnect();
   runtimeListResizeObserver = null;
 });
@@ -917,7 +945,7 @@ onBeforeUnmount(() => {
     <AddNodeModal v-model="showAddModal" />
     <InstallNodeModal v-model="showInstallModal" />
 
-    <el-dialog v-model="showStorageDialog" :title="t('nodes.changeLocation')" width="560px" align-center destroy-on-close>
+    <el-dialog v-model="showStorageDialog" :title="t('nodes.changeLocation')" width="560px" align-center destroy-on-close append-to-body>
       <el-form label-position="top">
         <el-form-item :label="t('nodes.locationModeLabel')">
           <el-radio-group v-model="storageMode" class="flex flex-col items-start gap-2">
@@ -946,7 +974,7 @@ onBeforeUnmount(() => {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="showUsageDialog" :title="t('nodes.viewUsage')" width="720px" align-center class="runtime-usage-dialog">
+    <el-dialog v-model="showUsageDialog" :title="t('nodes.viewUsage')" width="720px" align-center class="runtime-usage-dialog" append-to-body>
       <div v-if="selectedUsageRuntime" class="mb-3 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">
@@ -980,7 +1008,7 @@ onBeforeUnmount(() => {
       </div>
     </el-dialog>
 
-    <el-dialog v-model="showRuntimeDetailsDialog" :title="t('nodes.runtimeDetails')" width="820px" align-center class="runtime-details-dialog">
+    <el-dialog v-model="showRuntimeDetailsDialog" :title="t('nodes.runtimeDetails')" width="820px" align-center class="runtime-details-dialog" append-to-body>
       <div v-if="selectedRuntimeDetailsGroup" class="mb-3 flex items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex items-center gap-2">

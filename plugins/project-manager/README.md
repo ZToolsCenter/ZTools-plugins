@@ -1,6 +1,6 @@
 # Project Manager
 
-当前版本：`v1.7.0`
+当前版本：`v1.12.1`
 
 一个现代化的跨平台项目管理工具，聚合了项目运行、Git 管理、Node 版本管理、项目文件整理与系统集成功能。  
 桌面端基于 `Tauri v2 + Vue 3 + TypeScript` 构建，同时提供 `uTools` / `ZTools` 插件版本。
@@ -12,6 +12,8 @@
 ### 1. 项目管理与命令运行
 
 - 统一管理多个前端或通用项目
+- 搜索时用空格分隔关键词，每个词都要命中同一个项目。可搜索名称、路径、分组、标签、描述、可见脚本名和自定义命令名，支持拼音和首字母，忽略大小写和常见分隔符。例如 `沙盒 gallery` 可用分组和名称组合查找，`sampleapp` 可匹配 `sample-app` 和 `sample_app`。
+- 项目列表保留树形结构与当前排序，快速搜索（默认 `Ctrl+K`）和 MCP 按相关性返回项目。仅快速搜索的命令结果匹配自定义命令正文。
 - 支持单个或批量添加项目，也支持拖拽目录导入
 - 批量导入和手动导入均可自动扫描目录中的子项目，形成可钻取的多级项目工作区
 - 项目包含子项目时，子项目列表会显示同级父项目入口，父子项目分别使用各自的命令、Git、环境、文件和备忘录数据
@@ -31,7 +33,7 @@
 - Console 日志支持 stdout、stderr、Runner 筛选，内存日志可搜索、复制全部和导出；完整日志不会写入运行历史
 - 智能排序：根据使用频率自动排列项目，新项目优先显示
 
-项目总览提供分组、标签、收藏、置顶、最近使用、运行状态、Git 改动、健康异常和路径缺失等筛选维度，并支持保存常用视图与启动组。
+项目总览提供分组、标签、收藏、置顶、最近使用、运行状态、Git 改动、环境异常和路径缺失等筛选维度，并支持保存常用视图与启动组。「环境异常」只统计影响可用性的问题（路径缺失、Git 检测失败、包管理器或 Node 环境不可用），Git 未提交改动单独计入「Git 改动」，两者不重复。
 
 ![项目总览](docs/images/project-dashboard.png)
 
@@ -57,8 +59,17 @@
 - 支持提交历史查看、文件变更查看与区块回滚
 - Git Diff 选中状态按项目隔离，切换项目后不会串用其他项目的差异内容
 - Git 工作区多处分栏支持拖拽调整，以百分比存储布局，窗口缩放自动适配
+- 在 ZTools 中，项目列表按需检查可见项目的本地 Git 状态；选择「Git 改动」可检查整棵树，手动刷新可更新所有项目，并可在「设置 → 外观」关闭自动检查或开启后台获取远程更新
 
 ![Git 管理](docs/images/git-panel.png)
+
+提交历史支持图谱视图与搜索筛选，右键可复制、建分支、cherry-pick、revert、reset；提交日历按月展示提交分布，点击可查看提交详情。
+
+![Git 提交历史](docs/images/git-history.png)
+
+![提交日历](docs/images/commit-calendar.png)
+
+![提交详情](docs/images/commit-detail.png)
 
 ### 3. 项目备忘录与文件管理
 
@@ -67,7 +78,17 @@
 - 可关联常用文件或文件夹，支持快速预览图片与文本
 - 文件和备忘录与命令、Git 位于同一项目工作区，切换项目或子项目时自动使用对应数据
 
-### 4. Node 版本管理
+### 4. 工作区编辑器与查找
+
+- 内置轻量编辑器，支持语法高亮、保存与多标签
+- 行号槽显示 Git 修改状态：新增 / 修改为色条，删除为两行交界处短红线
+- Git 变更列表双击文件可跳转到应用内编辑器
+- Ctrl/Cmd+P 快速打开文件；Ctrl/Cmd+Shift+F 全局查找与替换（WebStorm 风格）
+- 查找结果可在面板下方预览定位，支持全部替换；索引排除 node_modules 等依赖目录
+
+![工作区编辑器](docs/images/editor.png)
+
+### 5. Node 版本管理
 
 - Project Manager Managed Node Runtime：由 Project Manager 统一管理应用内命令使用的 Node Runtime
 - 兼容扫描已有 NVM Runtime，NVM 作为外部 Runtime 来源，不改变 NVM 自身管理方式
@@ -77,7 +98,7 @@
 
 ![Node 版本管理](docs/images/node-manager.png)
 
-### 5. 端口管理
+### 6. 端口管理
 
 桌面端新增端口管理能力，适合排查本地开发时的端口占用问题。
 
@@ -92,7 +113,7 @@
 - 当前端口管理为桌面端功能
 - `uTools` / `ZTools` 插件环境下不提供端口管理
 
-### 6. AI 提交信息生成
+### 7. AI 提交信息生成
 
 - 基于暂存区差异自动生成提交信息
 - 支持 OpenAI 兼容接口
@@ -104,7 +125,7 @@
 
 > 截图中的服务地址、模型和密钥等演示配置已隐藏。
 
-### 7. 系统集成
+### 8. 系统集成
 
 - 支持多编辑器配置，项目可单独指定编辑器
 - 自动检测系统终端，也支持自定义终端
@@ -117,6 +138,52 @@
 
 ![设置页面](docs/images/settings.png)
 
+### 9. MCP 项目管理
+
+独立桌面版、便携版和两个插件版都提供下列 8 个工具。连接时请保持相应应用运行。
+
+**桌面安装版和便携版**
+
+1. 打开「设置 → MCP 服务」。服务默认关闭，启用后默认仅允许查询。服务只监听 `127.0.0.1`，默认地址为 `http://127.0.0.1:36580/mcp`（为防 DNS 重绑定，请勿改用 `localhost`）。端口被占用时可更换端口并选择「应用端口」。
+2. 点击「复制配置」，将包含 Bearer 密钥的配置粘贴到可信的 Streamable HTTP 客户端。不要公开剪贴板内容。重置密钥或更改端口后请更新客户端配置。
+3. 按需打开「允许写入」。关闭查询后，写入结果只返回操作回执。两项权限都关闭时，不提供任何项目工具。调整权限后请刷新客户端的工具列表。
+
+开关立即生效，重启后沿用。最小化到托盘时服务继续运行，退出应用时停止。服务配置与密钥保存在本机用户的应用数据目录下的 `mcp/server.json`，请保护此文件。常规项目导入、导出不包含它。
+
+**插件版**
+
+- [uTools](https://www.u-tools.cn/docs/development/mcp.html) 在「设置 → AI 设置 → MCP 服务」中开启服务。
+- [ZTools](https://ztoolscenter.github.io/ZTools-doc/plugin-api.html) 在「设置 → MCP 服务」中开启服务并允许「项目管理器」。
+
+使用对应宿主提供的地址和认证信息连接可信客户端，通过 `tools/list` 获取实际工具名。旧版宿主没有 `registerTool` 时仍可使用原界面。
+
+| 插件工具名（不含宿主前缀） | 用法 |
+| --- | --- |
+| `project_list` | `query` 使用项目列表的多关键词搜索规则，`groupId` 精确限定分组。返回项目摘要和可用编辑器 ID，未传关键词时保留原顺序 |
+| `project_get` | 按 `id` 查询项目详情、子项目 ID 和命令配置 |
+| `project_add` | 传入已有目录的绝对 `path`，可指定 `name`、`description`、`tags`、`groupId`、`parentId`、`editorId`、`favorite`、`pinned` |
+| `project_update` | 传入 `id` 和要更新的字段。标签整体替换，关联 ID 传 `null` 可解除关联。更改路径会调整目录内的后代项目引用，不移动文件 |
+| `project_remove` | 仅从列表移除，有子项目时须先核对范围并显式传 `cascade: true`。移除和改路径均会检查运行任务及未保存文档 |
+| `project_group` | `action` 可选 `list`、`add`、`rename`、`remove`。删除分组保留项目 |
+| `project_command` | 指定项目 `id`，使用 `list`、`add`、`update`、`remove` 管理自定义命令，使用 `setQuick` 配置最多三个快捷按钮 |
+| `project_batch` | `operations` 为 1–50 个 `{ "tool": "project_add", "arguments": { "path": "/work/web" } }` 形式的操作，使用不带前缀的工具名，支持添加、编辑、移除、分组和命令配置 |
+
+例如依次调用 `project_add`、`project_command` 和 `project_command`，将示例 ID 换成上一步返回的 `id`、`commandId`。
+
+```json
+{ "path": "D:\\work\\web", "name": "Web", "tags": ["前端"] }
+```
+```json
+{ "id": "项目 ID", "action": "add", "name": "检查", "command": "npm run check" }
+```
+```json
+{ "id": "项目 ID", "action": "setQuick", "quickCommands": [{ "type": "custom", "id": "命令 ID" }] }
+```
+
+客户端应检查返回的 `ok` 和 `error`。批量操作按顺序逐项保存，首次失败即停止，`failedIndex` 从 0 开始，`results` 保留此前成功的结果。若提示保存失败，内存中的更改可能尚未落盘，请先检查插件中的保存状态再重试。
+
+允许插件接入 MCP 后，客户端可读取本地项目路径并修改项目和命令配置。工具不执行命令，不返回命令正文、备忘录、环境配置或服务密钥。运行 AI 配置的命令前请先检查内容。
+
 ---
 
 ## 功能概览
@@ -128,6 +195,7 @@
 | Git | 状态面板、按项目隔离的 Diff、提交、历史、分支、远程仓库、多选批量操作 |
 | 布局记忆 | Git 可调整布局自动保存并恢复（百分比存储） |
 | 文件与备忘录 | 项目文件管理、Markdown 备忘录 |
+| 工作区编辑器 | 轻量编辑、Git gutter 修改标记、双击 Diff 打开、Ctrl+P 找文件、Ctrl+Shift+F 查找替换与预览 |
 | Node | Managed Node Runtime、兼容扫描 NVM Runtime、系统 Node 切换、项目 Runtime/version 绑定、自定义路径 |
 | 端口管理 | 查看占用端口、查看进程、结束进程（Windows / Linux / macOS） |
 | AI | 自动生成提交信息（专用暂存区 Diff）、多模型 / 多渠道回退 |
@@ -166,6 +234,9 @@ npm run tauri dev
 # 构建桌面端
 npm run tauri build
 
+# 构建 Windows 免安装便携版（输出 dist-portable/*-portable.zip）
+npm run build:portable
+
 # 构建 uTools 插件
 npm run build:utools
 
@@ -183,6 +254,8 @@ npm run release:publish -- 1.7.0
 ```
 
 发布前请按 [`docs/release-checklist.md`](docs/release-checklist.md) 执行自动检查与各平台手工 QA。`release:prepare` 和 `release:publish` 均支持 `--dry-run`；本轮不会创建正式 tag、GitHub Release 或发布插件。
+
+GitHub Release 的 Windows 资产会同时提供 NSIS 安装包与 `project-manager_<version>_x64-portable.zip` 免安装便携版：解压后直接运行 `project-manager.exe`，不写注册表、不产生卸载项。便携版的应用内检查更新只引导下载新版压缩包，不会改成安装版；退出应用后用新的 exe 覆盖即可。
 
 ---
 
@@ -218,6 +291,19 @@ sudo apt install ./Project.Manager_1.6.2_amd64.deb
 ```
 
 后续版本可直接在应用内完成更新，无需通过 Ubuntu 软件中心打开本地 deb。
+
+### v1.7.1
+
+**新功能**
+
+- **编辑器 Git 修改标记**：行号槽展示新增 / 修改色条与删除短红线，便于对照工作区改动。
+- **Diff 双击进编辑器**：Git 变更列表双击文件可直接打开应用内编辑器。
+- **快速找文件与全局查找**：Ctrl/Cmd+P 文件搜索，Ctrl/Cmd+Shift+F 查找替换；路径索引排除依赖目录，支持下方预览定位与全部替换。
+
+**优化**
+
+- 控制台「重新运行」在会话结束后仍可用。
+- 资源管理器与编辑区背景统一；快速管理中「编辑项目」不再关闭管理弹窗；快捷命令布局更紧凑。
 
 ### v1.6.1
 

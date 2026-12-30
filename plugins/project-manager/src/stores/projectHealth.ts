@@ -3,9 +3,11 @@ import { ref } from 'vue';
 import { api } from '../api';
 import type { Project, ProjectHealthSnapshot, ProjectHealthIssue } from '../types';
 import { useNodeStore } from './node';
+import { useGitStore } from './git';
 import { resolveAppDefaultNodePath, resolveProjectNodePath } from '../utils/nodeRuntime';
 
 export const useProjectHealthStore = defineStore('projectHealth', () => {
+  const git = import.meta.env?.VITE_TARGET === 'ztools' ? useGitStore() : null;
   /** 项目健康快照缓存 */
   const snapshots = ref<Record<string, ProjectHealthSnapshot>>({});
   /** 正在刷新的项目 id 集合 */
@@ -69,8 +71,12 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
       }
 
       // 路径不存在时后续项无意义
-      if (pathExists) {
+      if (pathExists && !git) {
         // 2) Git 检测
+        // 必须区分两种结果：git 正常退出并确认不是仓库（not_git，只是提示），
+        // 与 git 压根没跑起来（PATH 未就绪、外置盘未挂载、并发创建进程失败）。
+        // 后者是真实的环境问题，如果压成 not_git 就会被排除在异常之外，
+        // 项目会显示成健康的绿点。
         try {
           hasGit = await api.gitCheck(project.path);
           if (!hasGit) {
@@ -80,22 +86,20 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
               message: '未初始化 Git',
             });
           }
-        } catch (_) {
+        } catch (error) {
           hasGit = false;
           issues.push({
-            code: 'not_git',
+            code: 'git_check_failed',
             level: 'warn',
-            message: 'Git 检测失败',
+            message: `Git 检测失败：${String(error)}`,
           });
         }
 
         // 3) Git dirty 检测
+        // 只看工作区是否有未提交改动，和列表里的 Git 徽标（M/A/D）同一口径；
+        // 仅领先/落后远端不算“改动”，否则会与列表显示对不上。
         if (hasGit) {
           try {
-            const summary = await api.gitSummary(project.path);
-            gitDirty = summary.ahead > 0 || summary.behind > 0;
-            // 检查是否有改动文件（通过 gitStatus 详细判断更准确，但 summary 轻量）
-            // 第一版用 gitStatus 做精确判断
             const status = await api.gitStatus(project.path);
             const hasChanges =
               status.staged.length > 0 ||
@@ -114,7 +118,9 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
             // 检测失败不阻塞
           }
         }
+      }
 
+      if (pathExists) {
         // 4) 包管理器可用性
         if (project.type === 'node' && project.packageManager) {
           try {
@@ -177,13 +183,24 @@ export const useProjectHealthStore = defineStore('projectHealth', () => {
 
   /** 获取单个项目的健康快照 */
   function get(id: string): ProjectHealthSnapshot | undefined {
-    return snapshots.value[id];
+    const snapshot = snapshots.value[id];
+    if (!git || !snapshot?.pathExists) return snapshot;
+    const overview = git.getOverview(id);
+    const issues = [...snapshot.issues];
+    if (git.repoCheckFailures[id]) {
+      issues.push({ code: 'git_check_failed', level: 'warn', message: 'Git 检测失败' });
+    } else if (overview && !overview.isGitRepo) {
+      issues.push({ code: 'not_git', level: 'warn', message: '未初始化 Git' });
+    } else if (overview && !overview.clean) {
+      issues.push({ code: 'git_dirty', level: 'warn', message: 'Git 有未提交的改动' });
+    }
+    return { ...snapshot, issues, hasGit: !!overview?.isGitRepo, gitDirty: !!overview && !overview.clean };
   }
 
   /** 批量获取快照 */
   function getMany(ids: string[]): ProjectHealthSnapshot[] {
     return ids
-      .map((id) => snapshots.value[id])
+      .map(get)
       .filter((s): s is ProjectHealthSnapshot => !!s);
   }
 

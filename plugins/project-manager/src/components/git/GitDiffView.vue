@@ -7,6 +7,7 @@ import type { Project, GitBinaryDiffMeta, GitImageDiffPayload } from '../../type
 import { showPersistentGitError } from './message';
 import GitImageDiffView from './GitImageDiffView.vue';
 import { isCurrentGitImageRequest, type GitImageRequestIdentity } from '../../utils/gitImageRequest';
+import { parseGitDiff, DIFF_RENDER_LINE_LIMIT } from '../../utils/gitDiffParse';
 
 const props = defineProps<{
   project: Project;
@@ -150,81 +151,27 @@ interface DiffHunk {
   rawLines: string[];
 }
 
-const diffHeaders = computed(() => {
-  const headers: string[] = [];
-  for (const line of diffContent.value.split('\n')) {
-    if (line.startsWith('@@')) break;
-    if (line.length > 0) headers.push(line);
-  }
-  return headers;
-});
-
-const parsedHunks = computed((): DiffHunk[] => {
-  const raw = diffContent.value;
-  if (!raw) return [];
-
-  const hunks: DiffHunk[] = [];
-  let current: DiffHunk | null = null;
-  let oldNum = 0;
-  let newNum = 0;
-
-  for (const line of raw.split('\n')) {
-    if (line.startsWith('diff --git') || line.startsWith('index ') || line.startsWith('---') || line.startsWith('+++')) {
-      continue;
-    }
-
-    if (line.startsWith('@@')) {
-      const match = line.match(/@@ -(\d+)/);
-      if (match) {
-        oldNum = parseInt(match[1]) - 1;
-        const newMatch = line.match(/@@ -\d+(?:,\d+)? \+(\d+)/);
-        newNum = newMatch ? parseInt(newMatch[1]) - 1 : oldNum;
-      }
-      current = { header: line, lines: [], rawLines: [line] };
-      hunks.push(current);
-      continue;
-    }
-
-    if (!current) continue;
-
-    current.rawLines.push(line);
-    if (line.startsWith('+')) {
-      newNum++;
-      current.lines.push({ type: 'add', content: line.slice(1), newNum });
-    } else if (line.startsWith('-')) {
-      oldNum++;
-      current.lines.push({ type: 'del', content: line.slice(1), oldNum });
-    } else {
-      oldNum++;
-      newNum++;
-      current.lines.push({
-        type: 'context',
-        content: line.startsWith(' ') ? line.slice(1) : line,
-        oldNum,
-        newNum,
-      });
-    }
-  }
-  return hunks;
-});
-
-const rawDiffLines = computed(() => diffContent.value.split('\n').filter(line => line.length > 0));
+/**
+ * 单次遍历完成解析：历史记录里的大文件（尤其是压缩成一行的 JSON）会产生
+ * 几十万行补丁，这里按行数与单行长度硬截断，避免把主线程和 DOM 一起压死。
+ */
+const parsedDiff = computed(() => parseGitDiff(diffContent.value));
+const diffHeaders = computed(() => parsedDiff.value.headers);
+const parsedHunks = computed(() => parsedDiff.value.hunks);
 const hasParsedHunks = computed(() => parsedHunks.value.length > 0);
-
-const stats = computed(() => {
-  let adds = 0;
-  let dels = 0;
-  for (const hunk of parsedHunks.value) {
-    for (const line of hunk.lines) {
-      if (line.type === 'add') adds++;
-      else if (line.type === 'del') dels++;
-    }
-  }
-  return { adds, dels };
-});
+const diffTruncated = computed(() => parsedDiff.value.truncated);
+const diffClampedLines = computed(() => parsedDiff.value.clampedLines);
+/** 无 hunk 时的兜底展示：只渲染少量文件头，完整 headers 仍用于拼接补丁 */
+const fallbackPreview = computed(() => diffHeaders.value.slice(0, 50).join('\n'));
+const stats = computed(() => ({
+  adds: parsedDiff.value.adds,
+  dels: parsedDiff.value.dels,
+}));
 
 async function applyHunk(hunk: DiffHunk, mode: 'stage' | 'unstage' | 'discard') {
   if (!diffFile.value || !hunk.rawLines.length || reverting.value || selection.value.source !== 'worktree') return;
+  // 截断后 hunk 不完整，按它拼补丁会改错内容
+  if (diffTruncated.value) return;
   if (mode === 'discard') {
     try {
       await ElMessageBox.confirm(t('git.discardHunkConfirm'), t('common.warning'), { type: 'warning' });
@@ -326,65 +273,75 @@ const binaryChangeLabel = computed(() => {
 
       <!-- Text diff -->
       <div v-else class="git-diff-body select-text cursor-text">
+        <div v-if="diffTruncated || diffClampedLines > 0" class="git-diff-notice">
+          <span class="i-mdi-alert-outline" />
+          <span>
+            {{ diffTruncated
+              ? t('git.diffTruncated', { lines: DIFF_RENDER_LINE_LIMIT })
+              : t('git.diffLineClamped') }}
+          </span>
+        </div>
         <div v-if="!hasParsedHunks" class="git-diff-hunk">
           <div class="git-diff-hunk-header">
             <span class="truncate">{{ diffFile || t('git.commitDetail') }}</span>
           </div>
-          <pre class="m-0 p-2 overflow-auto whitespace-pre-wrap">{{ rawDiffLines.join('\n') }}</pre>
+          <pre class="m-0 p-2 overflow-auto whitespace-pre-wrap">{{ fallbackPreview }}</pre>
         </div>
-        <div
-          v-for="(hunk, hunkIndex) in parsedHunks"
-          :key="hunkIndex"
-          class="git-diff-hunk"
-        >
-          <div class="git-diff-hunk-header">
-            <span class="truncate">{{ hunk.header }}</span>
-            <div v-if="selection.source === 'worktree'" class="git-diff-hunk-actions">
-              <button
-                v-if="!selection.staged"
-                type="button"
-                class="git-diff-hunk-action is-stage"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'stage')"
-              >
-                {{ t('git.stageHunk') }}
-              </button>
-              <button
-                v-if="!selection.staged"
-                type="button"
-                class="git-diff-hunk-action is-discard"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'discard')"
-              >
-                {{ t('git.discardHunk') }}
-              </button>
-              <button
-                v-else
-                type="button"
-                class="git-diff-hunk-action is-unstage"
-                :disabled="reverting"
-                @click="applyHunk(hunk, 'unstage')"
-              >
-                {{ t('git.unstageHunk') }}
-              </button>
+        <div v-else class="git-diff-hunks">
+          <div
+            v-for="(hunk, hunkIndex) in parsedHunks"
+            :key="hunkIndex"
+            class="git-diff-hunk"
+          >
+            <div class="git-diff-hunk-header">
+              <span class="truncate">{{ hunk.header }}</span>
+              <div v-if="selection.source === 'worktree' && !diffTruncated" class="git-diff-hunk-actions">
+                <button
+                  v-if="!selection.staged"
+                  type="button"
+                  class="git-diff-hunk-action is-stage"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'stage')"
+                >
+                  {{ t('git.stageHunk') }}
+                </button>
+                <button
+                  v-if="!selection.staged"
+                  type="button"
+                  class="git-diff-hunk-action is-discard"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'discard')"
+                >
+                  {{ t('git.discardHunk') }}
+                </button>
+                <button
+                  v-else
+                  type="button"
+                  class="git-diff-hunk-action is-unstage"
+                  :disabled="reverting"
+                  @click="applyHunk(hunk, 'unstage')"
+                >
+                  {{ t('git.unstageHunk') }}
+                </button>
+              </div>
             </div>
+            <table class="git-diff-table">
+              <tbody>
+                <tr
+                  v-for="(line, i) in hunk.lines"
+                  :key="i"
+                  :class="{
+                    'is-add': line.type === 'add',
+                    'is-del': line.type === 'del',
+                  }"
+                >
+                  <td class="git-diff-ln">{{ line.oldNum || '' }}</td>
+                  <td class="git-diff-ln">{{ line.newNum || '' }}</td>
+                  <td class="git-diff-code">{{ line.content }}</td>
+                </tr>
+              </tbody>
+            </table>
           </div>
-          <table class="git-diff-table">
-            <tbody>
-              <tr
-                v-for="(line, i) in hunk.lines"
-                :key="i"
-                :class="{
-                  'is-add': line.type === 'add',
-                  'is-del': line.type === 'del',
-                }"
-              >
-                <td class="git-diff-ln">{{ line.oldNum || '' }}</td>
-                <td class="git-diff-ln">{{ line.newNum || '' }}</td>
-                <td class="git-diff-code">{{ line.content }}</td>
-              </tr>
-            </tbody>
-          </table>
         </div>
       </div>
     </template>

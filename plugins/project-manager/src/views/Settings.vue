@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, toRaw, useTemplateRef, watch } from 'vue';
 import { useSettingsStore } from '../stores/settings';
 import { useProjectStore } from '../stores/project';
 import { useNodeStore } from '../stores/node';
@@ -12,7 +12,7 @@ import { normalizeAiApiType, requestAiText } from '../utils/ai';
 import { buildAiAttempts } from '../utils/aiFallback.ts';
 import { mergeDetectedEditors } from '../utils/editorDetection';
 import { isAbortError } from '../utils/network';
-import { ensureNodeInstallCommand } from '../utils/projectCommands';
+import { ensureJavaCommands, ensureNodeInstallCommand } from '../utils/projectCommands';
 import { sortNodeVersions } from '../utils/nodeDefaultState';
 import { createTerminalConfig, getTerminalDuplicateKey, normalizeTerminalConfigs } from '../utils/terminalConfig';
 import {
@@ -26,8 +26,11 @@ import {
 } from '../utils/shortcut';
 import { createImageDataUrl } from '../utils/backgroundImage';
 import { normalizeUiSize } from '../utils/uiSize';
+import { isPortableMode, loadAppMode } from '../utils/appMode';
 import ShortcutRecorder from '../components/ShortcutRecorder.vue';
 import SettingsSectionNav from '../components/settings/SettingsSectionNav.vue';
+
+const McpSettings = defineAsyncComponent(() => import('../components/settings/McpSettings.vue'));
 
 type ImportChoice = 'keep' | 'incoming';
 type ImportDiff = { key: string; label: string; current: string; incoming: string };
@@ -104,6 +107,8 @@ const nodeStore = useNodeStore();
 const appVersion = ref('');
 const target = import.meta.env.VITE_TARGET;
 const isPlugin = target === 'utools' || target === 'ztools';
+/** 便携版：更新只提示下载压缩包，不执行安装 */
+const isPortable = isPortableMode;
 const contextMenuEnabled = ref(false);
 const contextMenuSupported = ref(false);
 const autoLaunchEnabled = ref(false);
@@ -135,6 +140,7 @@ const settingsSectionItems = computed(() => {
     { id: 'terminals', label: t('settings.terminalManagement'), icon: 'i-mdi-console' },
     { id: 'updates', label: t('settings.update'), icon: 'i-mdi-update' },
     { id: 'backup', label: t('settings.dataBackup'), icon: 'i-mdi-database-sync-outline' },
+    ...(!isPlugin ? [{ id: 'mcp', label: t('mcp.title'), icon: 'i-mdi-lan-connect' }] : []),
     { id: 'git-ai', label: t('settings.gitAi'), icon: 'i-mdi-auto-fix' },
   ] as const;
   return items;
@@ -219,6 +225,7 @@ const importSummary = computed(() => {
 
 function resetDraft() {
   draft.value = normalizeDefaultTerminalId(normalizeAiSettings(deepClone(toRaw(settingsStore.settings))));
+  modelSlotKeys.value = (draft.value.gitAiSingleChannel?.models || []).map(() => `slot-${nextModelSlotId++}`);
 }
 
 function handleSave() {
@@ -229,6 +236,10 @@ function handleSave() {
     normalizeQuickSearchGlobalShortcut();
   }
   Object.assign(settingsStore.settings, normalizeDefaultTerminalId(normalizeAiSettings(deepClone(toRaw(draft.value)))));
+  delete settingsStore.settings.workspaceTabShortcuts;
+  // 保存时的归一化会回写 gitAiPrimaryService 等字段，store 与草稿可能不再一致；
+  // 用 store 的最新值同步草稿，避免保存后仍误报「有未保存的更改」。
+  draft.value = deepClone(toRaw(settingsStore.settings));
   ElMessage.success(t('common.success'));
 }
 
@@ -337,6 +348,10 @@ function handleShortcutRecordingChange(recording: boolean) {
 
 onMounted(async () => {
   appVersion.value = await api.getAppVersion();
+  if (!isPlugin) {
+    // App.vue 启动时通常已探测过；这里兜底，保证直接打开设置页也能拿到运行形态
+    void loadAppMode();
+  }
   if (settingsStore.availableTerminals.length === 0) {
     settingsStore.fetchAvailableTerminals();
   }
@@ -576,13 +591,14 @@ async function exportData() {
 
 function normalizeProject(project: any): Project | null {
   if (!project || !project.path) return null;
-  return ensureNodeInstallCommand({
+  return ensureJavaCommands(ensureNodeInstallCommand({
     id: typeof project.id === 'string' && project.id ? project.id : crypto.randomUUID(),
     name: project.name || project.path.split(/[\\/]/).pop() || 'Untitled',
     path: project.path,
     type: project.type === 'java' ? 'java' : (project.type === 'other' ? 'other' : 'node'),
     buildTool: project.buildTool === 'maven' || project.buildTool === 'gradle' ? project.buildTool : undefined,
     hasWrapper: typeof project.hasWrapper === 'boolean' ? project.hasWrapper : undefined,
+    springBootModule: typeof project.springBootModule === 'string' ? project.springBootModule : undefined,
     gitRemoteUrl: typeof project.gitRemoteUrl === 'string' && project.gitRemoteUrl ? project.gitRemoteUrl : undefined,
     gitBranch: typeof project.gitBranch === 'string' && project.gitBranch ? project.gitBranch : undefined,
     gitConfigured: typeof project.gitConfigured === 'boolean' ? project.gitConfigured : undefined,
@@ -598,7 +614,7 @@ function normalizeProject(project: any): Project | null {
     pinOrder: project.pinOrder ?? undefined,
     editorId: project.editorId || undefined,
     parentId: typeof project.parentId === 'string' && project.parentId ? project.parentId : undefined,
-  }, t('project.installDependencies'));
+  }, t('project.installDependencies')), t('project.installDependencies'));
 }
 
 function normalizeSettingsPayload(settings: any): Settings {
@@ -951,6 +967,10 @@ function openReleases() {
   api.openUrl('https://github.com/cuteyuchen/project-manager/releases');
 }
 
+function openGitHubRepo() {
+  void api.openUrl('https://github.com/cuteyuchen/project-manager');
+}
+
 function triggerManualUpdateCheck() {
   updateCheckLoading.value = true;
   window.dispatchEvent(new CustomEvent('manual-check-update'));
@@ -966,10 +986,28 @@ function handleManualUpdateResult(event: Event) {
 
 /***********************AI 回退槽位增删*********************/
 
+let nextModelSlotId = 1;
+const modelSlotKeys = ref<string[]>(
+  (draft.value.gitAiSingleChannel?.models || []).map(() => `slot-${nextModelSlotId++}`),
+);
+
+function syncModelSlotKeys() {
+  const models = draft.value.gitAiSingleChannel?.models || [];
+  while (modelSlotKeys.value.length < models.length) {
+    modelSlotKeys.value.push(`slot-${nextModelSlotId++}`);
+  }
+  if (modelSlotKeys.value.length > models.length) {
+    modelSlotKeys.value.length = models.length;
+  }
+}
+
+watch(() => draft.value.gitAiSingleChannel?.models?.length, syncModelSlotKeys, { immediate: true });
+
 function addAiModelSlot() {
   const single = draft.value.gitAiSingleChannel;
   if (!single || single.models.length >= MAX_AI_FALLBACK_SLOTS) return;
   single.models.push('');
+  modelSlotKeys.value.push(`slot-${nextModelSlotId++}`);
 }
 
 function removeAiModelSlot(index: number) {
@@ -977,6 +1015,9 @@ function removeAiModelSlot(index: number) {
   // 至少留一个槽位，否则模式 A 会变成「一个模型都没配」
   if (!single || single.models.length <= 1) return;
   single.models.splice(index, 1);
+  if (modelSlotKeys.value.length > index) {
+    modelSlotKeys.value.splice(index, 1);
+  }
 }
 
 function addAiChannelSlot() {
@@ -997,6 +1038,239 @@ function removeAiChannelSlot(index: number) {
   const channels = draft.value.gitAiChannels;
   if (!channels || channels.length <= 1) return;
   channels.splice(index, 1);
+}
+
+/***********************AI 槽位拖拽排序*********************/
+
+const draggedModelIndex = ref<number | null>(null);
+const dragOverModelIndex = ref<number | null>(null);
+
+const pointerDragIndex = ref<number | null>(null);
+const pointerTargetIndex = ref<number | null>(null);
+const pointerDragType = ref<'model' | 'channel' | null>(null);
+const modelListRef = ref<HTMLElement | null>(null);
+const channelListRef = ref<HTMLElement | null>(null);
+
+function moveAiModelSlot(fromIndex: number, toIndex: number) {
+  const single = draft.value.gitAiSingleChannel;
+  if (!single?.models || fromIndex < 0 || fromIndex >= single.models.length || toIndex < 0 || toIndex >= single.models.length) return;
+  const nextModels = [...single.models];
+  const [moved] = nextModels.splice(fromIndex, 1);
+  nextModels.splice(toIndex, 0, moved);
+  single.models = nextModels;
+
+  if (modelSlotKeys.value.length === nextModels.length) {
+    const [movedKey] = modelSlotKeys.value.splice(fromIndex, 1);
+    modelSlotKeys.value.splice(toIndex, 0, movedKey);
+  }
+}
+
+function onModelPointerDown(startIndex: number, e: MouseEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+
+  pointerDragIndex.value = startIndex;
+  pointerTargetIndex.value = startIndex;
+  pointerDragType.value = 'model';
+
+  function onPointerMove(moveEvent: MouseEvent) {
+    if (pointerDragIndex.value === null) return;
+    const listEl = modelListRef.value;
+    if (!listEl) return;
+
+    const rows = Array.from(listEl.querySelectorAll('.ai-slot-row')) as HTMLElement[];
+    if (rows.length === 0) return;
+
+    const mouseY = moveEvent.clientY;
+    let closestIndex = startIndex;
+    let minDistance = Infinity;
+
+    rows.forEach((row, idx) => {
+      const rect = row.getBoundingClientRect();
+      const centerY = rect.top + rect.height / 2;
+      const dist = Math.abs(mouseY - centerY);
+      if (dist < minDistance) {
+        minDistance = dist;
+        closestIndex = idx;
+      }
+    });
+
+    pointerTargetIndex.value = closestIndex;
+  }
+
+  function onPointerUp() {
+    document.removeEventListener('mousemove', onPointerMove);
+    document.removeEventListener('mouseup', onPointerUp);
+
+    const fromIdx = pointerDragIndex.value;
+    const toIdx = pointerTargetIndex.value;
+
+    if (fromIdx !== null && toIdx !== null && fromIdx !== toIdx) {
+      moveAiModelSlot(fromIdx, toIdx);
+    }
+
+    pointerDragIndex.value = null;
+    pointerTargetIndex.value = null;
+    pointerDragType.value = null;
+  }
+
+  document.addEventListener('mousemove', onPointerMove);
+  document.addEventListener('mouseup', onPointerUp);
+}
+
+function onModelDragStart(index: number, e: DragEvent) {
+  draggedModelIndex.value = index;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  }
+}
+
+function onModelDragOver(index: number, e: DragEvent) {
+  if (draggedModelIndex.value === null || draggedModelIndex.value === index) return;
+  e.preventDefault();
+  if (e.dataTransfer) {
+    e.dataTransfer.dropEffect = 'move';
+  }
+  dragOverModelIndex.value = index;
+}
+
+function onModelDragLeave(index: number, e?: DragEvent) {
+  if (e) {
+    const currentTarget = e.currentTarget as HTMLElement | null;
+    const relatedTarget = e.relatedTarget as Node | null;
+    if (currentTarget && relatedTarget && currentTarget.contains(relatedTarget)) {
+      return;
+    }
+  }
+  if (dragOverModelIndex.value === index) {
+    dragOverModelIndex.value = null;
+  }
+}
+
+function onModelDrop(targetIndex: number, e: DragEvent) {
+  e.preventDefault();
+  const fromIndex = draggedModelIndex.value;
+  if (fromIndex !== null && fromIndex !== targetIndex) {
+    moveAiModelSlot(fromIndex, targetIndex);
+  }
+  draggedModelIndex.value = null;
+  dragOverModelIndex.value = null;
+}
+
+function onModelDragEnd() {
+  draggedModelIndex.value = null;
+  dragOverModelIndex.value = null;
+}
+
+const draggedChannelIndex = ref<number | null>(null);
+const dragOverChannelIndex = ref<number | null>(null);
+
+function moveAiChannelSlot(fromIndex: number, toIndex: number) {
+  const channels = draft.value.gitAiChannels;
+  if (!channels || fromIndex < 0 || fromIndex >= channels.length || toIndex < 0 || toIndex >= channels.length) return;
+  const nextChannels = [...channels];
+  const [moved] = nextChannels.splice(fromIndex, 1);
+  nextChannels.splice(toIndex, 0, moved);
+  draft.value.gitAiChannels = nextChannels;
+}
+
+function onChannelPointerDown(startIndex: number, e: MouseEvent) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+
+  pointerDragIndex.value = startIndex;
+  pointerTargetIndex.value = startIndex;
+  pointerDragType.value = 'channel';
+
+  function onPointerMove(moveEvent: MouseEvent) {
+    if (pointerDragIndex.value === null) return;
+    const listEl = channelListRef.value;
+    if (!listEl) return;
+
+    const cards = Array.from(listEl.querySelectorAll('.ai-channel-card')) as HTMLElement[];
+    if (cards.length === 0) return;
+
+    const mouseY = moveEvent.clientY;
+    let closestIndex = startIndex;
+    let minDistance = Infinity;
+
+    cards.forEach((card, idx) => {
+      const rect = card.getBoundingClientRect();
+      const centerY = rect.top + rect.height / 2;
+      const dist = Math.abs(mouseY - centerY);
+      if (dist < minDistance) {
+        minDistance = dist;
+        closestIndex = idx;
+      }
+    });
+
+    pointerTargetIndex.value = closestIndex;
+  }
+
+  function onPointerUp() {
+    document.removeEventListener('mousemove', onPointerMove);
+    document.removeEventListener('mouseup', onPointerUp);
+
+    const fromIdx = pointerDragIndex.value;
+    const toIdx = pointerTargetIndex.value;
+
+    if (fromIdx !== null && toIdx !== null && fromIdx !== toIdx) {
+      moveAiChannelSlot(fromIdx, toIdx);
+    }
+
+    pointerDragIndex.value = null;
+    pointerTargetIndex.value = null;
+    pointerDragType.value = null;
+  }
+
+  document.addEventListener('mousemove', onPointerMove);
+  document.addEventListener('mouseup', onPointerUp);
+}
+
+function onChannelDragStart(index: number, e: DragEvent) {
+  draggedChannelIndex.value = index;
+  if (e.dataTransfer) {
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(index));
+  }
+}
+
+function onChannelDragOver(index: number, e: DragEvent) {
+  if (draggedChannelIndex.value === null || draggedChannelIndex.value === index) return;
+  e.preventDefault();
+  if (e.dataTransfer) {
+    e.dataTransfer.dropEffect = 'move';
+  }
+  dragOverChannelIndex.value = index;
+}
+
+function onChannelDragLeave(index: number, e?: DragEvent) {
+  if (e) {
+    const currentTarget = e.currentTarget as HTMLElement | null;
+    const relatedTarget = e.relatedTarget as Node | null;
+    if (currentTarget && relatedTarget && currentTarget.contains(relatedTarget)) {
+      return;
+    }
+  }
+  if (dragOverChannelIndex.value === index) {
+    dragOverChannelIndex.value = null;
+  }
+}
+
+function onChannelDrop(targetIndex: number, e: DragEvent) {
+  e.preventDefault();
+  const fromIndex = draggedChannelIndex.value;
+  if (fromIndex !== null && fromIndex !== targetIndex) {
+    moveAiChannelSlot(fromIndex, targetIndex);
+  }
+  draggedChannelIndex.value = null;
+  dragOverChannelIndex.value = null;
+}
+
+function onChannelDragEnd() {
+  draggedChannelIndex.value = null;
+  dragOverChannelIndex.value = null;
 }
 
 /**
@@ -1169,6 +1443,20 @@ function describeAiTestError(error: any): string {
               </div>
             </div>
           </div>
+        </div>
+        <div v-if="target === 'ztools'" class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.gitAutoCheck') }}</div>
+            <div class="settings-row-desc">{{ t('settings.gitAutoCheckHint') }}</div>
+          </div>
+          <el-switch v-model="draft.gitAutoCheck" :aria-label="t('settings.gitAutoCheck')" />
+        </div>
+        <div v-if="target === 'ztools'" class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.gitAutoFetch') }}</div>
+            <div class="settings-row-desc">{{ t('settings.gitAutoFetchHint') }}</div>
+          </div>
+          <el-switch v-model="draft.gitAutoFetch" :disabled="!draft.gitAutoCheck" :aria-label="t('settings.gitAutoFetch')" />
         </div>
         <div class="settings-row-line">
           <div>
@@ -1424,7 +1712,13 @@ function describeAiTestError(error: any): string {
         <div class="settings-row-line">
           <div>
             <div class="settings-row-title">{{ t('settings.version') }}</div>
-            <div class="settings-row-desc">v{{ appVersion }}</div>
+            <div class="settings-row-desc">
+              v{{ appVersion }}
+              <span
+                v-if="!isPlugin && isPortable"
+                class="app-text-caption ml-1.5 rounded px-1.5 py-0.5 bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400"
+              >{{ t('settings.portableTag') }}</span>
+            </div>
           </div>
           <div class="settings-inline-control">
             <el-button v-if="!isPlugin" :loading="updateCheckLoading" @click="triggerManualUpdateCheck">
@@ -1432,6 +1726,22 @@ function describeAiTestError(error: any): string {
             </el-button>
             <el-button link type="primary" @click="openReleases">{{ t('settings.releases') }}</el-button>
           </div>
+        </div>
+        <div v-if="!isPlugin && isPortable" class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.portableUpdate') }}</div>
+            <div class="settings-row-desc">{{ t('settings.portableUpdateHint') }}</div>
+          </div>
+        </div>
+        <div class="settings-row-line">
+          <div>
+            <div class="settings-row-title">{{ t('settings.starProject') }}</div>
+            <div class="settings-row-desc">{{ t('settings.starProjectHint') }}</div>
+          </div>
+          <el-button type="primary" plain @click="openGitHubRepo">
+            <div class="i-mdi-star-outline mr-1" />
+            {{ t('settings.starOnGitHub') }}
+          </el-button>
         </div>
       </section>
 
@@ -1454,6 +1764,14 @@ function describeAiTestError(error: any): string {
           </div>
           <el-button @click="importData">{{ t('settings.import') }}</el-button>
         </div>
+      </section>
+
+      <section v-if="!isPlugin" id="settings-mcp" data-settings-section="mcp" class="settings-section">
+        <div class="settings-section-title">
+          <div class="i-mdi-lan-connect settings-section-icon" />
+          {{ t('mcp.title') }}
+        </div>
+        <McpSettings />
       </section>
 
       <section id="settings-git-ai" data-settings-section="git-ai" class="settings-section">
@@ -1489,15 +1807,61 @@ function describeAiTestError(error: any): string {
             </el-select>
             <el-input v-model="draft.gitAiSingleChannel.service.baseUrl" :placeholder="t('settings.gitAiBaseUrlPlaceholder')" clearable />
             <el-input v-model="draft.gitAiSingleChannel.service.apiKey" type="password" show-password :placeholder="t('settings.gitAiApiKeyPlaceholder')" />
-            <div class="ai-slot-list">
+            <div
+              ref="modelListRef"
+              class="ai-slot-list"
+              :class="{
+                'is-dragging-models': draggedModelIndex !== null || (pointerDragType === 'model' && pointerDragIndex !== null),
+              }"
+            >
               <div class="settings-row-desc">{{ t('settings.gitAiModelsHint', { max: MAX_AI_FALLBACK_SLOTS }) }}</div>
-              <div v-for="(_, index) in draft.gitAiSingleChannel.models" :key="index" class="ai-slot-row">
+              <div
+                v-for="(_, index) in draft.gitAiSingleChannel.models"
+                :key="modelSlotKeys[index] || index"
+                class="ai-slot-row"
+                :class="{
+                  'is-dragging': draggedModelIndex === index || (pointerDragType === 'model' && pointerDragIndex === index),
+                  'is-drag-over': (dragOverModelIndex === index && draggedModelIndex !== index) || (pointerDragType === 'model' && pointerTargetIndex === index && pointerDragIndex !== index),
+                }"
+                @dragover.prevent="onModelDragOver(index, $event)"
+                @dragleave="onModelDragLeave(index, $event)"
+                @drop="onModelDrop(index, $event)"
+              >
+                <div
+                  v-if="draft.gitAiSingleChannel.models.length > 1"
+                  class="drag-handle"
+                  draggable="true"
+                  :title="t('settings.dragToReorder')"
+                  @mousedown="onModelPointerDown(index, $event)"
+                  @dragstart="onModelDragStart(index, $event)"
+                  @dragend="onModelDragEnd"
+                >
+                  <div class="i-mdi-drag-vertical text-base text-slate-400" />
+                </div>
                 <span class="ai-slot-index">{{ index + 1 }}</span>
                 <el-input
                   v-model="draft.gitAiSingleChannel.models[index]"
                   :placeholder="t('settings.gitAiModelPlaceholder')"
                   clearable
                 />
+                <el-button
+                  v-if="draft.gitAiSingleChannel.models.length > 1"
+                  text
+                  :disabled="index === 0"
+                  :title="t('settings.moveUp')"
+                  @click="moveAiModelSlot(index, index - 1)"
+                >
+                  <div class="i-mdi-arrow-up text-base" />
+                </el-button>
+                <el-button
+                  v-if="draft.gitAiSingleChannel.models.length > 1"
+                  text
+                  :disabled="index === draft.gitAiSingleChannel.models.length - 1"
+                  :title="t('settings.moveDown')"
+                  @click="moveAiModelSlot(index, index + 1)"
+                >
+                  <div class="i-mdi-arrow-down text-base" />
+                </el-button>
                 <el-button
                   v-if="draft.gitAiSingleChannel.models.length > 1"
                   text
@@ -1519,13 +1883,59 @@ function describeAiTestError(error: any): string {
 
           <!-- 模式 B：最多 3 套各自独立的渠道 -->
           <template v-else-if="draft.gitAiChannels">
-            <div class="ai-slot-list">
+            <div
+              ref="channelListRef"
+              class="ai-slot-list"
+              :class="{
+                'is-dragging-channels': draggedChannelIndex !== null || (pointerDragType === 'channel' && pointerDragIndex !== null),
+              }"
+            >
               <div class="settings-row-desc">{{ t('settings.gitAiChannelsHint', { max: MAX_AI_FALLBACK_SLOTS }) }}</div>
-              <div v-for="(channel, index) in draft.gitAiChannels" :key="channel.id" class="ai-channel-card">
+              <div
+                v-for="(channel, index) in draft.gitAiChannels"
+                :key="channel.id"
+                class="ai-channel-card"
+                :class="{
+                  'is-dragging': draggedChannelIndex === index || (pointerDragType === 'channel' && pointerDragIndex === index),
+                  'is-drag-over': (dragOverChannelIndex === index && draggedChannelIndex !== index) || (pointerDragType === 'channel' && pointerTargetIndex === index && pointerDragIndex !== index),
+                }"
+                @dragover.prevent="onChannelDragOver(index, $event)"
+                @dragleave="onChannelDragLeave(index, $event)"
+                @drop="onChannelDrop(index, $event)"
+              >
                 <div class="ai-channel-head">
+                  <div
+                    v-if="draft.gitAiChannels.length > 1"
+                    class="drag-handle"
+                    draggable="true"
+                    :title="t('settings.dragToReorder')"
+                    @mousedown="onChannelPointerDown(index, $event)"
+                    @dragstart="onChannelDragStart(index, $event)"
+                    @dragend="onChannelDragEnd"
+                  >
+                    <div class="i-mdi-drag-vertical text-base text-slate-400" />
+                  </div>
                   <span class="ai-slot-index">{{ index + 1 }}</span>
                   <el-switch v-model="channel.enabled" :title="t('settings.gitAiChannelEnabled')" />
                   <div class="flex-1" />
+                  <el-button
+                    v-if="draft.gitAiChannels.length > 1"
+                    text
+                    :disabled="index === 0"
+                    :title="t('settings.moveUp')"
+                    @click="moveAiChannelSlot(index, index - 1)"
+                  >
+                    <div class="i-mdi-arrow-up text-base" />
+                  </el-button>
+                  <el-button
+                    v-if="draft.gitAiChannels.length > 1"
+                    text
+                    :disabled="index === draft.gitAiChannels.length - 1"
+                    :title="t('settings.moveDown')"
+                    @click="moveAiChannelSlot(index, index + 1)"
+                  >
+                    <div class="i-mdi-arrow-down text-base" />
+                  </el-button>
                   <el-button v-if="draft.gitAiChannels.length > 1" text @click="removeAiChannelSlot(index)">
                     <div class="i-mdi-close text-base" />
                   </el-button>
@@ -1624,6 +2034,7 @@ function describeAiTestError(error: any): string {
       width="960px"
       destroy-on-close
       align-center
+      append-to-body
       class="import-preview-dialog"
     >
       <div v-if="importPlan" class="space-y-5 import-dialog-content">
@@ -1977,10 +2388,57 @@ function describeAiTestError(error: any): string {
   gap: 8px;
 }
 
+.drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  -webkit-user-drag: element;
+  padding: 2px 4px;
+  border-radius: var(--app-radius-xs);
+  transition: background-color var(--app-duration-fast) var(--app-ease);
+}
+
+.drag-handle:hover {
+  background: var(--app-fill-hover);
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle * {
+  pointer-events: none;
+}
+
+.ai-slot-list.is-dragging-models .ai-slot-row .el-input,
+.ai-slot-list.is-dragging-models .ai-slot-row .el-button,
+.ai-slot-list.is-dragging-channels .ai-channel-card .ai-channel-head .el-switch,
+.ai-slot-list.is-dragging-channels .ai-channel-card .ai-channel-head .el-button,
+.ai-slot-list.is-dragging-channels .ai-channel-card .el-select,
+.ai-slot-list.is-dragging-channels .ai-channel-card .el-input {
+  pointer-events: none;
+}
+
 .ai-slot-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  transition: background-color var(--app-duration-fast) var(--app-ease), opacity var(--app-duration-fast) var(--app-ease);
+}
+
+.ai-slot-row.is-dragging,
+.ai-channel-card.is-dragging {
+  opacity: 0.4;
+}
+
+.ai-slot-row.is-drag-over {
+  border-radius: var(--app-radius-sm);
+  outline: 2px dashed var(--app-primary);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--app-primary) 6%, transparent);
 }
 
 /* 槽位序号：顺序就是回退顺序，需要一眼看清 */
@@ -2007,6 +2465,14 @@ function describeAiTestError(error: any): string {
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-md);
   background: var(--app-surface-soft);
+  transition: background-color var(--app-duration-fast) var(--app-ease), border-color var(--app-duration-fast) var(--app-ease), opacity var(--app-duration-fast) var(--app-ease);
+}
+
+.ai-channel-card.is-drag-over {
+  border-color: var(--app-primary);
+  outline: 2px dashed var(--app-primary);
+  outline-offset: 2px;
+  background: color-mix(in srgb, var(--app-primary) 6%, transparent);
 }
 
 .ai-channel-head {

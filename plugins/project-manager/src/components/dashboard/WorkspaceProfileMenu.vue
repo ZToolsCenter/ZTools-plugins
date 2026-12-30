@@ -275,8 +275,8 @@ function getProjectName(projectId: string): string {
 
 .profile-add-item-button {
   display: inline-flex;
-  width: 32px;
-  height: 32px;
+  width: var(--app-toolbar-control-size);
+  height: var(--app-toolbar-control-size);
   flex-shrink: 0;
   align-items: center;
   justify-content: center;

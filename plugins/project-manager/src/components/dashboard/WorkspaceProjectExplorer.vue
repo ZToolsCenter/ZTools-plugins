@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, nextTick, onDeactivated, onMounted, onUnmounted, ref, watch, useTemplateRef } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useI18n } from 'vue-i18n';
 import type { GitFileStatus, Project } from '../../types';
@@ -9,7 +9,10 @@ import { useProjectStore } from '../../stores/project';
 import { useSettingsStore } from '../../stores/settings';
 import { useWorkspaceEditorStore } from '../../stores/workspaceEditor';
 import { useProjectExternalActions } from '../../composables/useProjectExternalActions';
+import { useOverlayZIndex } from '../../composables/useOverlayZIndex';
 import { fileKind } from '../../utils/fileTypes';
+import { getProjectCommandRunId } from '../../utils/projectCommands';
+import { getProjectQuickCommandLabel, resolveProjectQuickCommands } from '../../utils/projectQuickCommands';
 import { clampContextMenuPosition } from '../../utils/contextMenuPosition';
 import {
   clampWorkspaceExplorerWidth,
@@ -18,12 +21,15 @@ import {
   WORKSPACE_EXPLORER_MAX_WIDTH,
   WORKSPACE_EXPLORER_MIN_WIDTH,
 } from '../../utils/workspaceExplorerLayout';
-import { joinAbsolutePath, joinWorkspacePath, normalizeWorkspaceRelativePath, parentWorkspacePath } from '../../utils/workspacePath';
+import { joinAbsolutePath, joinWorkspacePath, normalizeWorkspaceRelativePath, parentWorkspacePath, relativePathUnder } from '../../utils/workspacePath';
 import { cleanupRemovedExplorerProjects, setExplorerExpanded } from '../../utils/workspaceExplorerState';
-import ProjectExplorerNode, { type ExplorerContextPayload, type ExplorerProjectAction } from './ProjectExplorerNode.vue';
+import { explorerVisibilityForPath } from '../../utils/explorerVisibility';
+import { notifyProjectFilesChanged } from '../../utils/projectFilesChanged';
+import ProjectExplorerNode, { type ExplorerContextPayload, type ExplorerOpenProjectMenu, type ExplorerProjectAction } from './ProjectExplorerNode.vue';
 
 const props = defineProps<{
   rootId: string;
+  targetProjectId?: string | null;
   selectedProjectId: string | null;
 }>();
 
@@ -43,10 +49,54 @@ const workspaceRootKey = computed(() => rootProject.value?.path || props.rootId)
 const showHidden = ref(false);
 const showHeavy = ref(false);
 const refreshToken = ref(0);
+const isRefreshing = ref(false);
+
+async function refreshExplorer(): Promise<void> {
+  if (isRefreshing.value) return;
+  isRefreshing.value = true;
+  try {
+    refreshToken.value += 1;
+    if (rootProject.value) {
+      void gitStore.refreshStatus(rootProject.value.id, rootProject.value.path);
+      // 用户主动刷新文件列表时一并重新识别项目类型：
+      // 在外部 clone / pull 完代码后，点这里就能立刻收到更新提示，不必等轮询
+      notifyProjectFilesChanged(rootProject.value.path);
+    }
+  } finally {
+    setTimeout(() => {
+      isRefreshing.value = false;
+    }, 400);
+  }
+}
 const selectedFileKey = ref<string | null>(null);
-const contextMenuRef = ref<HTMLElement | null>(null);
+/** 定位请求序号：连续 reveal 时丢弃过期的等待，避免旧请求把列表滚到错位置 */
+let revealToken = 0;
+const treeRef = useTemplateRef<HTMLElement>('treeRef');
+
+/***********************共用操作菜单*********************/
+const contextMenuRef = useTemplateRef<HTMLElement>('contextMenuRef');
 const contextMenu = ref<{ x: number; y: number; payload: ExplorerContextPayload } | null>(null);
 const contextMenuStyle = ref({ left: '0px', top: '0px' });
+const openProjectMenu = computed<ExplorerOpenProjectMenu | null>(() => {
+  const payload = contextMenu.value?.payload;
+  return payload?.buttonMenu ? { projectId: payload.project.id, trigger: payload.buttonMenu.trigger } : null;
+});
+const menuQuickCommands = computed(() => {
+  const payload = contextMenu.value?.payload;
+  if (payload?.kind !== 'project') return [];
+  const project = payload.project;
+  return resolveProjectQuickCommands(project).map(command => {
+    const key = getProjectCommandRunId(project.id, command.type, command.id);
+    const running = !!projectStore.runningStatus[key];
+    const label = t(running ? 'dashboard.stopCommand' : 'dashboard.runCommand', {
+      command: getProjectQuickCommandLabel(project, command, t),
+    });
+    return { command, key, running, label };
+  });
+});
+/***********************浮层层级*********************/
+const contextMenuZIndex = useOverlayZIndex(() => contextMenu.value !== null);
+
 const actionProject = ref<Project | null>(null);
 const explorerWidth = ref(readWorkspaceExplorerWidth(settingsStore.settings));
 const resizingExplorer = ref(false);
@@ -167,12 +217,16 @@ watch(() => settingsStore.settings.workspaceExplorerWidth, value => {
   if (!resizingExplorer.value) explorerWidth.value = readWorkspaceExplorerWidth({ workspaceExplorerWidth: value });
 });
 
-watch(() => props.selectedProjectId, value => expandTargetAncestors(value), { immediate: true });
+/***********************项目选择与文件定位*********************/
+// 进入工作区时定位目标。行内操作也能切换右侧面板，但由选择触发的更新不改变目录状态。
+watch([() => props.rootId, () => props.targetProjectId], () => {
+  expandTargetAncestors(props.selectedProjectId);
+}, { immediate: true });
 watch(() => props.rootId, () => {
+  revealToken += 1;
   selectedFileKey.value = null;
   contextMenu.value = null;
   refreshToken.value += 1;
-  expandTargetAncestors(props.selectedProjectId);
 });
 watch(
   () => projectStore.projects.map(project => project.id).join('|'),
@@ -180,7 +234,8 @@ watch(
   { immediate: true },
 );
 
-function selectProject(project: Project): void {
+function selectProject(project: Project, expandTree = false): void {
+  if (expandTree && project.id !== props.selectedProjectId) expandTargetAncestors(project.id);
   selectedFileKey.value = null;
   emit('selectProject', project);
 }
@@ -188,6 +243,102 @@ function selectProject(project: Project): void {
 function selectFile(project: Project, relativePath: string): void {
   selectedFileKey.value = `${project.id}:${relativePath}`;
 }
+
+/** 沿路径展开项目与目录节点，便于 reveal 选中 */
+function expandPathForReveal(projectId: string, relativePath: string): void {
+  const rootKey = workspaceRootKey.value;
+  // 展开从根到目标项目的祖先链
+  let current: Project | undefined = projectById(projectId) || undefined;
+  const chain: Project[] = [];
+  const seen = new Set<string>();
+  while (current && !seen.has(current.id) && chain.length < 16) {
+    seen.add(current.id);
+    chain.unshift(current);
+    current = current.parentId ? projectById(current.parentId) || undefined : undefined;
+  }
+  for (const node of chain) {
+    setExplorerExpanded(rootKey, `project:${node.id}`, true);
+  }
+  // 物理目录下的子项目由目录节点渲染，需要逐级展开父项目中的目录才能露出项目行
+  for (let i = 1; i < chain.length; i += 1) {
+    const parent = chain[i - 1];
+    const child = chain[i];
+    if (!parent || !child) continue;
+    const relative = relativePathUnder(parent.path, child.path);
+    if (!relative) continue;
+    let projectAcc = '';
+    for (const segment of relative.split('/').filter(Boolean)) {
+      projectAcc = projectAcc ? `${projectAcc}/${segment}` : segment;
+      setExplorerExpanded(rootKey, `dir:${parent.id}:${projectAcc}`, true);
+    }
+  }
+  // 展开目标文件所在目录前缀
+  const parts = relativePath.replace(/\\/g, '/').split('/').filter(Boolean);
+  let acc = '';
+  for (let i = 0; i < parts.length - 1; i += 1) {
+    acc = acc ? `${acc}/${parts[i]}` : parts[i];
+    setExplorerExpanded(rootKey, `dir:${projectId}:${acc}`, true);
+  }
+}
+
+/** 目标路径落在默认隐藏/重目录里时，自动打开对应显示开关，否则行永远不会被渲染 */
+function ensureRevealVisibility(relativePath: string): void {
+  const required = explorerVisibilityForPath(relativePath);
+  if (required.showHidden && !showHidden.value) showHidden.value = true;
+  if (required.showHeavy && !showHeavy.value) showHeavy.value = true;
+}
+
+/** 展开是逐层异步 readDir，行出现的时间不确定，按帧轮询直到超时 */
+async function waitForRevealedRow(token: number, timeout = 2000): Promise<HTMLElement | null> {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    if (token !== revealToken) return null;
+    // 先等一次渲染：否则会先命中上一次选中、尚未移除 is-selected 的旧行
+    await nextTick();
+    const row = treeRef.value?.querySelector<HTMLElement>('.explorer-file-row.is-selected');
+    if (row) return row;
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  return null;
+}
+
+/** 只在行不可见时滚动，避免用户双击已可见文件时列表跳动 */
+function scrollRevealedRowIntoView(row: HTMLElement): void {
+  const container = treeRef.value;
+  if (!container) return;
+  const rowRect = row.getBoundingClientRect();
+  const containerRect = container.getBoundingClientRect();
+  if (rowRect.top >= containerRect.top && rowRect.bottom <= containerRect.bottom) return;
+  const offset = rowRect.top - containerRect.top;
+  container.scrollTop += offset - container.clientHeight / 2 + rowRect.height / 2;
+}
+
+async function applyExplorerReveal(projectId: string, rawRelativePath: string): Promise<void> {
+  const target = projectById(projectId);
+  if (!target || !rootProject.value) return;
+  const relativePath = rawRelativePath.replace(/\\/g, '/').replace(/^\.\//, '');
+  const token = ++revealToken;
+  if (target.id !== props.selectedProjectId) emit('selectProject', target);
+  ensureRevealVisibility(relativePath);
+  expandPathForReveal(projectId, relativePath);
+  selectFile(target, relativePath);
+  const row = await waitForRevealedRow(token);
+  if (!row) return;
+  scrollRevealedRowIntoView(row);
+}
+
+function consumePendingReveal(): void {
+  if (projectStore.requestedRevealToken <= 0) return;
+  const request = projectStore.consumeExplorerReveal();
+  if (!request) return;
+  void applyExplorerReveal(request.projectId, request.relativePath);
+}
+
+watch(() => projectStore.requestedRevealToken, () => {
+  const request = projectStore.consumeExplorerReveal();
+  if (!request) return;
+  void applyExplorerReveal(request.projectId, request.relativePath);
+});
 
 async function openFile(project: Project, relativePath: string): Promise<void> {
   selectProject(project);
@@ -206,18 +357,28 @@ async function openFile(project: Project, relativePath: string): Promise<void> {
 }
 
 function updateContextMenuPosition(): void {
-  if (!contextMenu.value || !contextMenuRef.value) return;
-  const position = clampContextMenuPosition(
-    contextMenu.value.x,
-    contextMenu.value.y,
-    contextMenuRef.value.offsetWidth || 230,
-    contextMenuRef.value.offsetHeight || 360,
-    { width: window.innerWidth, height: window.innerHeight },
-  );
+  const menu = contextMenu.value;
+  const element = contextMenuRef.value;
+  if (!menu || !element) return;
+  const { offsetWidth, offsetHeight } = element;
+  const anchor = menu.payload.buttonMenu?.anchor.getBoundingClientRect();
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  const x = anchor ? anchor.right - offsetWidth : menu.x;
+  // 按钮下方空间不足时优先向上打开，避免菜单盖住触发按钮。
+  const y = anchor
+    ? (anchor.bottom + offsetHeight + 12 <= viewport.height ? anchor.bottom + 4 : anchor.top - offsetHeight - 4)
+    : menu.y;
+  const position = clampContextMenuPosition(x, y, offsetWidth, offsetHeight, viewport);
   contextMenuStyle.value = { left: `${position.left}px`, top: `${position.top}px` };
 }
 
 function showContextMenu(event: MouseEvent, payload: ExplorerContextPayload): void {
+  // 三点、右键和快捷命令选择共用一个菜单槽，点击同一个按钮时收起。
+  const anchor = payload.buttonMenu?.anchor;
+  if (anchor && contextMenu.value?.payload.buttonMenu?.anchor === anchor) {
+    closeContextMenu();
+    return;
+  }
   contextMenu.value = { x: event.clientX, y: event.clientY, payload };
   void nextTick(updateContextMenuPosition);
 }
@@ -226,7 +387,8 @@ function closeContextMenu(): void {
   contextMenu.value = null;
 }
 
-function closeOnViewportChange(): void {
+function closeOnViewportChange(event: Event): void {
+  if (event.target instanceof Node && contextMenuRef.value?.contains(event.target)) return;
   closeContextMenu();
 }
 
@@ -368,8 +530,32 @@ async function editorOpen(): Promise<void> {
   await openFile(payload.project, payload.relativePath);
 }
 
+async function copyProjectPath(): Promise<void> {
+  const project = contextMenu.value?.payload.project;
+  if (!project) return;
+  closeContextMenu();
+  try {
+    await navigator.clipboard.writeText(project.path);
+    ElMessage.success(t('dashboard.pathCopied'));
+  } catch (error) {
+    reportExplorerError('copy project path', error);
+  }
+}
+
+/***********************项目操作派发*********************/
 async function handleProjectAction(project: Project, action: ExplorerProjectAction): Promise<void> {
-  actionProject.value = project;
+  closeContextMenu();
+  if (typeof action === 'object') {
+    const key = getProjectCommandRunId(project.id, action.type, action.id);
+    if (projectStore.runningStatus[key]) {
+      await projectStore.stopProject(project, action.id, action.type);
+    } else {
+      if (project.id !== props.selectedProjectId) selectProject(project);
+      if (action.type === 'script') await projectStore.runProject(project, action.id);
+      else await projectStore.runCustomCommand(project, action.id);
+    }
+    return;
+  }
   if (action === 'git') {
     selectProject(project);
     projectStore.requestRightTab('git', project.id);
@@ -384,16 +570,16 @@ async function handleProjectAction(project: Project, action: ExplorerProjectActi
     const hasChildren = projectStore.getChildren(project.id).length > 0;
     const projectIds = [project.id, ...projectStore.collectDescendantIds(project.id)];
     const dirtyWarning = editorStore.hasDirtyDocuments(projectIds)
-      ? '\n\n该项目有未保存的编辑器内容，删除后这些文档会关闭。'
+      ? '\n\n该项目有未保存的编辑器内容，移除后这些文档会关闭。'
       : '';
     try {
       await ElMessageBox.confirm(
-        `${hasChildren ? `项目「${project.name}」及其子项目将被删除。` : `确定删除项目「${project.name}」吗？`}${dirtyWarning}`,
-        '删除项目',
-        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+        `${hasChildren ? `项目「${project.name}」及其子项目将从项目管理器移除，不会删除磁盘文件。` : `确定从项目管理器移除项目「${project.name}」吗？不会删除磁盘文件。`}${dirtyWarning}`,
+        '从列表移除',
+        { type: 'warning', confirmButtonText: '移除', cancelButtonText: '取消' },
       );
       projectStore.removeProject(project.id);
-      ElMessage.success('项目已删除');
+      ElMessage.success('已从列表移除项目');
     } catch {
       // 用户取消确认时不打断 Explorer。
     }
@@ -407,6 +593,7 @@ async function handleProjectAction(project: Project, action: ExplorerProjectActi
     emit('scanProject', project);
     return;
   }
+  actionProject.value = project;
   if (action === 'terminal') {
     await openTerminal();
     return;
@@ -415,13 +602,12 @@ async function handleProjectAction(project: Project, action: ExplorerProjectActi
     await openEditor();
     return;
   }
-  await openFolder();
+  if (action === 'folder') await openFolder();
 }
 
 async function handleContextProjectAction(action: ExplorerProjectAction): Promise<void> {
   const project = contextMenu.value?.payload.project;
   if (!project) return;
-  closeContextMenu();
   await handleProjectAction(project, action);
 }
 
@@ -435,7 +621,9 @@ function handleKeydown(event: KeyboardEvent): void {
 
 function closeOnDocumentMouseDown(event: MouseEvent): void {
   const target = event.target;
-  if (target instanceof Node && contextMenuRef.value?.contains(target)) return;
+  if (target instanceof Node && (
+    contextMenuRef.value?.contains(target) || contextMenu.value?.payload.buttonMenu?.anchor.contains(target)
+  )) return;
   closeContextMenu();
 }
 
@@ -446,7 +634,11 @@ onMounted(() => {
   document.addEventListener('scroll', closeOnViewportChange, true);
   document.addEventListener('keydown', handleKeydown, true);
   window.addEventListener('resize', closeOnViewportChange);
+  // 进入工作区前（例如主页）就已经请求过定位时，挂载后补一次
+  consumePendingReveal();
 });
+
+onDeactivated(closeContextMenu);
 
 onUnmounted(() => {
   finishExplorerResize(false);
@@ -464,7 +656,7 @@ onUnmounted(() => {
     class="workspace-project-explorer relative flex h-full min-h-0 shrink-0 flex-col border-r"
     :style="{ width: `${explorerWidth}px` }"
   >
-    <div class="explorer-header flex shrink-0 items-center gap-2 border-b px-3 py-2">
+    <div class="explorer-header flex shrink-0 items-center border-b">
       <span class="explorer-title">PROJECT EXPLORER</span>
       <button type="button" class="explorer-header-btn" title="显示选项" @click="showHidden = !showHidden">
         <div class="i-mdi-eye-outline" />
@@ -472,20 +664,24 @@ onUnmounted(() => {
       <button type="button" class="explorer-header-btn" :class="{ active: showHeavy }" title="显示依赖/构建目录" @click="showHeavy = !showHeavy">
         <div class="i-mdi-package-variant-closed" />
       </button>
+      <button type="button" class="explorer-header-btn" :title="t('common.refresh') || '刷新文件列表'" @click="refreshExplorer">
+        <div class="i-mdi-refresh" :class="{ 'animate-spin': isRefreshing }" />
+      </button>
     </div>
     <div v-if="!rootProject" class="app-text-body flex min-h-0 flex-1 items-center justify-center text-slate-400">项目不存在</div>
-    <div v-else class="explorer-tree min-h-0 flex-1 overflow-y-auto py-1 custom-scrollbar">
+    <div v-else ref="treeRef" class="explorer-tree min-h-0 flex-1 overflow-y-auto py-1 custom-scrollbar">
       <ProjectExplorerNode
         :key="`${rootProject.id}:${refreshToken}`"
         :project="rootProject"
         :workspace-root-id="workspaceRootKey"
         :depth="0"
         :selected-project-id="selectedProjectId"
+        :open-project-menu="openProjectMenu"
         :selected-file-key="selectedFileKey"
         :show-hidden="showHidden"
         :show-heavy="showHeavy"
         :git-status-maps="gitStatusMaps"
-        @select-project="selectProject"
+        @select-project="selectProject($event, true)"
         @edit-project="emit('editProject', $event)"
         @scan-project="emit('scanProject', $event)"
         @select-file="selectFile"
@@ -514,53 +710,71 @@ onUnmounted(() => {
       v-if="contextMenu"
       ref="contextMenuRef"
       class="workspace-context-menu fixed py-1"
-      :style="contextMenuStyle"
+      :style="[contextMenuStyle, { zIndex: contextMenuZIndex }]"
       @mousedown.stop
       @click.stop
+      @contextmenu.stop.prevent
     >
       <template v-if="contextMenu.payload.kind === 'project'">
-        <button v-if="isGitProject(contextMenu.payload.project)" type="button" class="context-item" @click="handleContextProjectAction('git')">
-          <div class="i-mdi-source-branch" />
-          <span>Git</span>
+        <button
+          v-for="{ command, key, running, label } in menuQuickCommands"
+          :key="key"
+          type="button"
+          class="context-item"
+          :title="label"
+          @click="handleContextProjectAction(command)"
+        >
+          <div :class="running ? 'i-mdi-stop' : 'i-mdi-play'" />
+          <span>{{ label }}</span>
         </button>
-        <button type="button" class="context-item" @click="handleContextProjectAction('terminal')">
-          <div class="i-mdi-console-line" />
-          <span>{{ t('dashboard.openInTerminal') }}</span>
-        </button>
-        <button type="button" class="context-item" @click="handleContextProjectAction('editor')">
-          <div class="i-mdi-code-tags" />
-          <span>{{ t('dashboard.openInEditor') }}</span>
-        </button>
-        <button type="button" class="context-item" @click="handleContextProjectAction('folder')">
-          <div class="i-mdi-folder-open-outline" />
-          <span>{{ t('dashboard.openFolder') }}</span>
-        </button>
-        <div class="context-separator" />
-        <button type="button" class="context-item" @click="createItem('file')">
-          <div class="i-mdi-file-plus-outline" />
-          <span>{{ t('dashboard.newFile') }}</span>
-        </button>
-        <button type="button" class="context-item" @click="createItem('directory')">
-          <div class="i-mdi-folder-plus-outline" />
-          <span>{{ t('dashboard.newFolder') }}</span>
-        </button>
-        <div class="context-separator" />
-        <button type="button" class="context-item" @click="handleContextProjectAction('edit')">
-          <div class="i-mdi-pencil-outline" />
-          <span>{{ t('dashboard.editProject') }}</span>
-        </button>
-        <button type="button" class="context-item" @click="handleContextProjectAction('scan')">
-          <div class="i-mdi-file-tree-outline" />
-          <span>{{ t('dashboard.manageSubProjects') }}</span>
-        </button>
-        <button type="button" class="context-item" @click="handleContextProjectAction('pin')">
-          <div :class="contextMenu.payload.project.pinned ? 'i-mdi-pin-off-outline' : 'i-mdi-pin-outline'" />
-          <span>{{ contextMenu.payload.project.pinned ? t('dashboard.unpinProject') : t('dashboard.pinProject') }}</span>
-        </button>
-        <button type="button" class="context-item danger" @click="handleContextProjectAction('delete')">
-          <div class="i-mdi-delete-outline" />
-          <span>{{ t('dashboard.deleteProject') }}</span>
-        </button>
+        <template v-if="contextMenu.payload.buttonMenu?.trigger !== 'commands'">
+          <div v-if="menuQuickCommands.length > 0" class="context-separator" />
+          <button v-if="isGitProject(contextMenu.payload.project)" type="button" class="context-item" @click="handleContextProjectAction('git')">
+            <div class="i-mdi-source-branch" />
+            <span>Git</span>
+          </button>
+          <button type="button" class="context-item" @click="handleContextProjectAction('terminal')">
+            <div class="i-mdi-console-line" />
+            <span>{{ t('dashboard.openInTerminal') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="handleContextProjectAction('editor')">
+            <div class="i-mdi-code-tags" />
+            <span>{{ t('dashboard.openInEditor') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="handleContextProjectAction('folder')">
+            <div class="i-mdi-folder-open-outline" />
+            <span>{{ t('dashboard.openFolder') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="copyProjectPath">
+            <div class="i-mdi-content-copy" />
+            <span>{{ t('dashboard.copyProjectPath') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="createItem('file')">
+            <div class="i-mdi-file-plus-outline" />
+            <span>{{ t('dashboard.newFile') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="createItem('directory')">
+            <div class="i-mdi-folder-plus-outline" />
+            <span>{{ t('dashboard.newFolder') }}</span>
+          </button>
+          <div class="context-separator" />
+          <button type="button" class="context-item" @click="handleContextProjectAction('edit')">
+            <div class="i-mdi-pencil-outline" />
+            <span>{{ t('dashboard.editProject') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="handleContextProjectAction('scan')">
+            <div class="i-mdi-file-tree-outline" />
+            <span>{{ t('dashboard.manageSubProjects') }}</span>
+          </button>
+          <button type="button" class="context-item" @click="handleContextProjectAction('pin')">
+            <div :class="contextMenu.payload.project.pinned ? 'i-mdi-pin-off-outline' : 'i-mdi-pin-outline'" />
+            <span>{{ contextMenu.payload.project.pinned ? t('dashboard.unpinProject') : t('dashboard.pinProject') }}</span>
+          </button>
+          <button type="button" class="context-item danger" @click="handleContextProjectAction('delete')">
+            <div class="i-mdi-delete-outline" />
+            <span>{{ t('dashboard.deleteProject') }}</span>
+          </button>
+        </template>
       </template>
       <template v-else>
         <button
@@ -625,9 +839,9 @@ onUnmounted(() => {
 <style scoped>
 .workspace-project-explorer {
   container-type: inline-size;
-  background: color-mix(in srgb, var(--app-surface-sidebar) 78%, transparent);
-  backdrop-filter: blur(14px) saturate(115%);
-  -webkit-backdrop-filter: blur(14px) saturate(115%);
+  /* 与右侧编辑区同为实色 surface，避免半透明玻璃造成左右割裂 */
+  background: var(--app-surface);
+  border-color: var(--app-border);
   color: var(--app-text-secondary);
   user-select: none;
   -webkit-user-select: none;
@@ -662,13 +876,18 @@ onUnmounted(() => {
   outline: none;
 }
 .explorer-header {
-  min-height: 38px;
-  background: color-mix(in srgb, var(--app-surface-soft) 86%, transparent);
-  backdrop-filter: blur(14px) saturate(115%);
-  -webkit-backdrop-filter: blur(14px) saturate(115%);
+  min-height: calc(var(--app-toolbar-control-size) + 2 * var(--app-toolbar-padding-y) + 1px);
+  padding: var(--app-toolbar-padding-y) var(--app-toolbar-padding-x);
+  gap: var(--app-toolbar-gap);
+  border-color: var(--app-border);
+  background: var(--app-surface-soft);
 }
 .explorer-title {
   flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--app-text-muted);
   font-size: var(--app-font-caption);
   font-weight: 800;
@@ -678,8 +897,9 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 26px;
-  height: 26px;
+  width: var(--app-toolbar-control-size);
+  height: var(--app-toolbar-control-size);
+  flex-shrink: 0;
   border: 0;
   border-radius: 4px;
   background: transparent;
@@ -698,11 +918,11 @@ onUnmounted(() => {
   border-radius: 3px;
 }
 .workspace-context-menu {
-  z-index: 5000;
   width: max-content;
   min-width: 230px;
   max-width: min(320px, calc(100vw - 16px));
-  overflow: hidden;
+  max-height: calc(100vh - 16px);
+  overflow: auto;
   border: 1px solid var(--app-border);
   border-radius: 6px;
   background: var(--app-surface-raised, var(--app-surface));
@@ -714,8 +934,8 @@ onUnmounted(() => {
   align-items: center;
   gap: 9px;
   width: 100%;
-  min-height: 29px;
-  padding: 5px 10px;
+  min-height: var(--app-control-height-sm);
+  padding: var(--app-control-padding-y) 10px;
   border: 0;
   background: transparent;
   color: inherit;

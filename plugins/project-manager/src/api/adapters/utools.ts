@@ -198,8 +198,8 @@ export class UToolsAdapter implements PlatformAPI {
     }
     return this.service.runProjectCommand(commandKey, sessionId, path, script, packageManager, nodePath);
   }
-  runCustomCommand(commandKey: string, sessionId: string, path: string, command: string): Promise<void> {
-    return this.service.runCustomCommand(commandKey, sessionId, path, command);
+  runCustomCommand(commandKey: string, sessionId: string, path: string, command: string, nodePath?: string, pmNodePath?: string): Promise<void> {
+    return this.service.runCustomCommand(commandKey, sessionId, path, command, nodePath, pmNodePath);
   }
   stopProjectCommand(commandKey: string): Promise<void> { return this.service.stopProjectCommand(commandKey); }
   sendProjectInput(commandKey: string, input: string): Promise<void> {
@@ -324,6 +324,9 @@ export class UToolsAdapter implements PlatformAPI {
   }
 
   getAppVersion(): Promise<string> { return this.service.getAppVersion(); }
+
+  // 插件运行在 uTools / ZTools 宿主里，由宿主负责更新，不存在便携版概念
+  isPortableBuild(): Promise<boolean> { return Promise.resolve(false); }
 
   openDialog(options: any): Promise<string | string[] | null> { return this.service.openDialog(options); }
   saveDialog(options: any): Promise<string | null> { return this.service.saveDialog(options); }

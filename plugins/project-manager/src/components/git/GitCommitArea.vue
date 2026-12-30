@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { shallowRef, computed, ref, onMounted, onUnmounted } from 'vue';
+import { computed, ref, onMounted, onUnmounted, useTemplateRef } from 'vue';
 import { useGitStore } from '../../stores/git.ts';
 import { useSettingsStore } from '../../stores/settings.ts';
 import { useI18n } from 'vue-i18n';
@@ -25,9 +25,9 @@ const commitMessage = computed({
   get: () => gitStore.commitMessage[props.project.id] || '',
   set: (v: string) => { gitStore.commitMessage[props.project.id] = v; },
 });
-const aiGenerating = shallowRef(false);
+const aiGenerating = computed(() => gitStore.isAiCommitMessageGenerating(props.project.id));
 const menuOpen = ref(false);
-const menuRef = ref<HTMLElement | null>(null);
+const menuRef = useTemplateRef<HTMLElement>('menuRef');
 
 const status = computed(() => gitStore.getStatus(props.project.id));
 const summary = computed(() => gitStore.getSummary(props.project.id));
@@ -202,6 +202,8 @@ async function handleUndoLastCommit(mode: 'soft' | 'mixed') {
 /***********************AI提交信息生成*********************/
 
 async function handleAiGenerate() {
+  if (aiGenerating.value) return;
+
   const s = settingsStore.settings;
   // 槽位是否可用的判断收敛在 buildAiAttempts 里：
   // 空列表 = 压根没配好任何一个渠道
@@ -212,15 +214,10 @@ async function handleAiGenerate() {
   }
 
   const requestProjectId = props.project.id;
-  const requestProjectPath = props.project.path;
-
-  aiGenerating.value = true;
   try {
-    // 无 staged 时先自动暂存，便于 AI 读取 diff
-    if (willAutoStage.value) {
-      await gitStore.stageAll(requestProjectId, requestProjectPath);
-    }
-    const result = await gitStore.generateAiCommitMessage(requestProjectId, requestProjectPath, {
+    // 自动暂存、diff 读取、取消令牌都在 store 里，
+    // 组件被页签切换卸载后生成仍会继续，回来后仍显示进行中
+    const result = await gitStore.generateAiCommitMessage(requestProjectId, props.project.path, {
       attempts,
       promptTemplate: s.gitAiPromptTemplate,
       stream: s.gitAiStream,
@@ -235,68 +232,87 @@ async function handleAiGenerate() {
     }
   } catch (e: any) {
     const msg = String(e);
+    if (msg.includes('ai_cancelled')) {
+      ElMessage.info(t('git.aiCancelled'));
+      return;
+    }
+    // 另一个实例已经在生成（按钮此时是取消态），不重复提示
+    if (msg.includes('ai_busy')) return;
     if (msg.includes('no_staged')) {
       ElMessage.warning(t('git.aiNoStaged'));
     } else {
       showPersistentGitError(t('git.aiError', { error: msg }));
     }
-  } finally {
-    aiGenerating.value = false;
   }
+}
+
+/** 取消正在进行的生成：中止请求，状态由 store 统一收尾 */
+function handleAiCancel() {
+  gitStore.cancelAiCommitMessage(props.project.id);
 }
 </script>
 
 <template>
-  <div class="git-commit-area flex flex-col shrink-0 overflow-hidden font-sans">
+  <div class="git-commit-area flex flex-col shrink-0 font-sans">
     <!-- Header -->
-    <div class="git-commit-header flex items-center justify-between px-2.5 py-1 shrink-0">
-      <span class="app-text-meta font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
-        <div class="i-mdi-message-text-outline text-xs text-blue-500/60" />
-        {{ t('git.commitMessage') }}
-      </span>
-      <div class="flex items-center gap-1">
+    <div class="git-commit-header flex items-center justify-between gap-2 px-2.5 py-0.5 shrink-0">
+      <div class="flex min-w-0 items-center gap-2">
+        <span class="app-text-meta font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1 shrink-0 whitespace-nowrap">
+          <span class="i-mdi-message-text-outline text-xs text-blue-500/60" aria-hidden="true" />
+          {{ t('git.commitMessage') }}
+        </span>
+        <span
+          v-if="commitHint"
+          class="git-commit-hint app-text-meta truncate"
+          :class="{ 'is-conflict': hasConflicts }"
+          :title="commitHint"
+        >{{ commitHint }}</span>
+      </div>
+      <div class="flex shrink-0 items-center gap-1">
         <button
-          v-if="aiEnabled"
+          v-if="aiEnabled && aiGenerating"
+          @click="handleAiCancel"
+          class="git-ai-button git-ai-cancel app-outline-action app-text-control flex items-center gap-0.5 px-1.5 py-0.5 transition-colors cursor-pointer"
+          :title="t('git.aiCancel')"
+          :aria-label="t('git.aiCancel')"
+        >
+          <div class="i-mdi-stop text-xs" aria-hidden="true" />
+          <span class="git-ai-label">{{ t('git.aiCancel') }}</span>
+        </button>
+        <button
+          v-else-if="aiEnabled"
           @click="handleAiGenerate"
-          :disabled="aiGenerating || hasConflicts"
+          :disabled="hasConflicts"
           class="git-ai-button app-outline-action app-text-control flex items-center gap-0.5 px-1.5 py-0.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           :title="t('git.aiGenerate')"
+          :aria-label="t('git.aiGenerate')"
         >
-          <div :class="aiGenerating ? 'i-mdi-loading animate-spin' : 'i-mdi-auto-fix'" class="text-xs" />
-          {{ aiGenerating ? t('git.aiGenerating') : t('git.aiGenerate') }}
+          <div class="i-mdi-auto-fix text-xs" aria-hidden="true" />
+          <span class="git-ai-label">{{ t('git.aiGenerate') }}</span>
         </button>
         <span
-          v-if="stagedFiles.length > 0"
-          class="git-staged-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium"
+          v-if="stagedFiles.length > 0 && !hasConflicts"
+          class="git-staged-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium whitespace-nowrap"
         >{{ stagedFiles.length }} {{ t('git.staged') }}</span>
-        <span
-          v-else-if="willAutoStage"
-          class="git-autostage-pill app-text-caption px-1.5 py-0.5 rounded-full leading-none font-medium"
-        >{{ t('git.autoStage') }}</span>
       </div>
     </div>
 
-    <!-- 冲突 / 自动暂存提示 -->
-    <div v-if="commitHint" class="app-text-meta px-2.5 py-1 shrink-0" :class="hasConflicts ? 'git-hint-danger' : 'git-hint-info'">
-      {{ commitHint }}
-    </div>
-
     <!-- Textarea -->
-    <div class="p-1.5 flex-1 min-h-0 overflow-hidden">
+    <div class="git-commit-input-wrap px-1.5 py-0.5 flex-1 min-h-0 overflow-hidden">
       <textarea
         v-model="commitMessage"
         :placeholder="t('git.commitPlaceholder')"
-        class="git-commit-textarea app-text-body w-full h-full box-border px-2 py-1.5 rounded-md resize-none focus:outline-none transition-all duration-150"
+        class="git-commit-textarea app-text-body block w-full h-full box-border px-2 py-1 rounded-md resize-none focus:outline-none transition-all duration-150"
         @keydown.ctrl.enter="handleCommit"
       />
     </div>
 
     <!-- Commit buttons -->
-    <div class="px-1.5 pb-1.5 shrink-0 flex gap-1.5">
+    <div class="git-commit-actions px-1.5 pb-1.5 shrink-0 flex gap-1.5">
       <button
         @click="handleCommit"
         :disabled="!commitMessage.trim() || !canCommit"
-        class="git-commit-primary app-text-control flex-1 py-1.5 rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+        class="git-commit-primary app-text-control flex-1 py-1.5 whitespace-nowrap rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
       >
         <div class="i-mdi-check text-xs" />
         {{ t('git.commit') }}
@@ -304,7 +320,7 @@ async function handleAiGenerate() {
       <button
         @click="handleCommitAndPush"
         :disabled="!commitMessage.trim() || !canCommit"
-        class="git-commit-success app-text-control flex-1 py-1.5 rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
+        class="git-commit-success app-text-control flex-1 py-1.5 whitespace-nowrap rounded-md font-medium transition-all duration-200 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-1"
         :title="t('git.commitAndPush')"
       >
         <div class="i-mdi-source-commit text-xs" />
@@ -342,13 +358,18 @@ async function handleAiGenerate() {
   color: var(--app-text);
 }
 
-.git-commit-header {
-  border-bottom: 1px solid var(--app-border);
-}
-
 .git-ai-button {
   appearance: none;
   color: var(--app-primary);
+}
+
+.git-ai-label {
+  display: var(--git-toolbar-action-label, inline);
+  white-space: nowrap;
+}
+
+.git-ai-cancel {
+  color: var(--app-danger);
 }
 
 .git-staged-pill {
@@ -356,21 +377,12 @@ async function handleAiGenerate() {
   color: var(--app-primary);
 }
 
-.git-autostage-pill {
-  background: color-mix(in srgb, var(--app-warning, #f59e0b) 14%, transparent);
-  color: var(--app-warning, #d97706);
+.git-commit-hint {
+  color: var(--app-text-muted);
 }
 
-.git-hint-danger {
+.git-commit-hint.is-conflict {
   color: var(--app-danger);
-  background: color-mix(in srgb, var(--app-danger) 8%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--app-danger) 20%, transparent);
-}
-
-.git-hint-info {
-  color: var(--app-text-secondary);
-  background: var(--app-surface-soft);
-  border-bottom: 1px solid var(--app-border);
 }
 
 .git-commit-textarea {

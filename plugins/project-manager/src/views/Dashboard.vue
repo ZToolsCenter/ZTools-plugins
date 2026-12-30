@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick, useTemplateRef } from 'vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, useTemplateRef } from 'vue';
 import { useProjectStore } from '../stores/project';
 import { useGitStore } from '../stores/git';
 import { useUsageStore } from '../stores/usage';
@@ -22,7 +22,7 @@ import { useWorkspaceProfiles } from '../composables/dashboard/useWorkspaceProfi
 import type { Project, ProjectHealthSnapshot, WorkspaceTab } from '../types';
 import type { ImportNode } from '../api/types';
 import { useI18n } from 'vue-i18n';
-import { compareProjectsByPinnedThenOrder } from '../utils/projectTree.ts';
+import { MAX_PROJECT_DEPTH, compareProjectsByPinnedThenOrder } from '../utils/projectTree.ts';
 import { useListDragSort } from '../composables/useListDragSort.ts';
 import { useAppShortcuts } from '../composables/useAppShortcuts.ts';
 import {
@@ -31,13 +31,26 @@ import {
     DEFAULT_REFRESH_PROJECTS_SHORTCUT,
 } from '../utils/shortcut.ts';
 import { collectProjectTags, projectMatchesSelectedTags } from '../utils/projectTags';
-import { summarizeGitStatus, type ProjectGitOverview } from '../utils/projectGitOverview';
-import { buildProjectSearchEntry, projectSearchEntryMatches } from '../utils/projectSearch';
+import type { ProjectGitOverview } from '../utils/projectGitOverview';
 import {
+    createGitAutoFetchScheduler,
+    DEFAULT_AUTO_FETCH_INTERVAL_MS,
+    pickStalestAutoFetchTarget,
+    type GitAutoFetchTarget,
+} from '../utils/gitAutoFetch';
+import { notifyProjectFilesChanged } from '../utils/projectFilesChanged';
+import { countProjectHealth, hasEnvironmentIssue } from '../utils/projectHealth';
+import { projectSearchEntryMatches, projectSearchTerms } from '../utils/projectSearch';
+import {
+    collapseAllProjects,
     collectAutoExpandedProjectIds,
     collectVisibleProjectIds,
     createProjectTreeExpansionState,
+    expandAllProjects,
+    isAllProjectsExpanded,
+    resolveExpandedProjectIds,
     setProjectTreeConstraint,
+    toggleProjectTreeExpansion,
 } from '../utils/projectTreeView';
 
 const { t } = useI18n();
@@ -45,14 +58,17 @@ const projectStore = useProjectStore();
 const gitStore = useGitStore();
 const usageStore = useUsageStore();
 const settingsStore = useSettingsStore();
+const isZTools = import.meta.env.VITE_TARGET === 'ztools';
+const autoCheck = computed(() => !isZTools || settingsStore.settings.gitAutoCheck !== false);
+const dashboardActive = ref(true);
 const showModal = ref(false);
 const editingProject = ref<Project | null>(null);
 const refreshing = ref(false);
 const PROJECT_LIST_ITEM_GAP = 8;
 const PROJECT_LIST_OVERSCAN = 4;
 
-/** 快捷筛选类型：基础(all/pinned/recent/favorite) + 健康(running/dirty/unhealthy/missing) */
-type QuickFilter = 'all' | 'pinned' | 'recent' | 'favorite' | 'running' | 'dirty' | 'unhealthy' | 'missing';
+/** 快捷筛选类型：基础(all/pinned/recent/favorite) + 健康(running/dirty/envIssue/missing) */
+type QuickFilter = 'all' | 'pinned' | 'recent' | 'favorite' | 'running' | 'dirty' | 'envIssue' | 'missing';
 
 /** *********************钻取状态：为空时显示列表页，否则显示工作区页*********************/
 const drilledRootId = ref<string | null>(null);
@@ -70,13 +86,21 @@ const managementProject = computed<Project | null>(() => {
 /***********************一级项目树状态*********************/
 const treeExpansionState = createProjectTreeExpansionState();
 const expandedProjectIds = ref(treeExpansionState.expandedIds);
+/**
+ * 筛选/搜索态下手动折叠的项目。
+ * 这类项目通常因后代命中而被自动展开，只有单独记录才能让折叠真正生效。
+ */
+const collapsedProjectIds = ref<ReadonlySet<string>>(new Set());
 
 function toggleProjectExpanded(project: Project): void {
-    const next = new Set(expandedProjectIds.value);
-    if (next.has(project.id)) next.delete(project.id);
-    else next.add(project.id);
-    expandedProjectIds.value = next;
-    treeExpansionState.expandedIds = next;
+    const next = toggleProjectTreeExpansion({
+        expandedIds: expandedProjectIds.value,
+        collapsedIds: collapsedProjectIds.value,
+        autoExpandedIds: autoExpandedProjectIds.value,
+    }, project.id);
+    expandedProjectIds.value = next.expandedIds;
+    collapsedProjectIds.value = next.collapsedIds;
+    treeExpansionState.expandedIds = next.expandedIds;
 }
 
 function openProjectManagement(project: Project, initialTab: WorkspaceTab | null = null): void {
@@ -97,11 +121,12 @@ function openProjectRunSummary(project: Project): void {
     }
 }
 
-/** 健康快照覆盖整棵已导入项目树，支持后代 dirty/unhealthy/missing 筛选。 */
+/** 健康快照覆盖整棵已导入项目树，支持后代 dirty/envIssue/missing 筛选。 */
 const healthProjects = computed(() => projectStore.projects);
 const {
     getHealth,
     healthLevel,
+    refreshVisible: refreshProjectHealth,
 } = useProjectHealth({ filteredProjects: healthProjects });
 
 /** 进入某一级项目的工作区 */
@@ -109,6 +134,7 @@ function openProjectWorkspace(project: Project) {
     const rootId = projectStore.getRootProjectId(project.id);
     drilledRootId.value = rootId;
     workspaceTargetProjectId.value = project.id === rootId ? null : project.id;
+    try { useUsageStore().recordUsage(rootId); } catch {}
 }
 
 /** 从工作区返回列表 */
@@ -157,6 +183,24 @@ function editFromWorkspace(project: Project) {
 const projectListContainer = useTemplateRef<HTMLElement>('projectListContainer');
 const projectListScrollTop = ref(0);
 const projectListViewportHeight = ref(0);
+// 默认排序依赖完整列表进行拖拽。先画首屏，后续帧再挂载屏幕外的项目。
+const initialRows = ref(isZTools ? 14 : Infinity);
+let mountFrame = 0;
+watch(() => isZTools && projectStore.projects.length > 0, ready => {
+    if (!ready || mountFrame || initialRows.value === Infinity) return;
+    mountFrame = requestAnimationFrame(() => {
+        const appendRows = () => {
+            if (initialRows.value >= draggableList.value.length) {
+                initialRows.value = Infinity;
+                mountFrame = 0;
+                return;
+            }
+            initialRows.value += 16;
+            mountFrame = requestAnimationFrame(appendRows);
+        };
+        mountFrame = requestAnimationFrame(appendRows);
+    });
+}, { immediate: true });
 const projectItemHeights = ref<Record<string, number>>({});
 const projectItemElements = new Map<string, HTMLElement>();
 
@@ -238,10 +282,13 @@ onMounted(() => {
         let changed = false;
 
         for (const entry of entries) {
-            const projectId = (entry.target as HTMLElement).dataset.projectId;
+            const target = entry.target as HTMLElement;
+            const projectId = target.dataset.projectId;
             if (!projectId) continue;
 
-            const measured = Math.ceil(entry.contentRect.height);
+            // 拖拽模式下的行间距来自外层 space-y-2（margin），不在 contentRect 内，需补回与虚拟模式一致的槽位高度。
+            const measured = Math.ceil(entry.contentRect.height)
+                + (target.classList.contains('draggable-item') ? PROJECT_LIST_ITEM_GAP : 0);
             if (nextHeights[projectId] !== measured) {
                 nextHeights[projectId] = measured;
                 changed = true;
@@ -255,6 +302,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    cancelAnimationFrame(mountFrame);
     projectListResizeObserver?.disconnect();
     projectItemResizeObserver?.disconnect();
     projectItemElements.clear();
@@ -282,10 +330,10 @@ const quickFilterOptions = computed(() => [
 
 /** 健康状态快捷筛选 chips（原「项目总览」的分类） */
 const healthFilterChips = computed(() => [
-    { key: 'running', label: t('dashboard.overviewRunning'), icon: 'i-mdi-play-circle-outline', tone: 'emerald', count: healthCounts.value.running },
-    { key: 'dirty', label: t('dashboard.overviewDirty'), icon: 'i-mdi-git', tone: 'amber', count: healthCounts.value.dirty },
-    { key: 'unhealthy', label: t('dashboard.overviewUnhealthy'), icon: 'i-mdi-alert-circle-outline', tone: 'red', count: healthCounts.value.unhealthy },
-    { key: 'missing', label: t('dashboard.overviewMissing'), icon: 'i-mdi-folder-alert-outline', tone: 'rose', count: healthCounts.value.missing },
+    { key: 'running', label: t('dashboard.overviewRunning'), icon: 'i-mdi-play-circle-outline', tone: 'emerald', count: healthCounts.value.running, hint: '' },
+    { key: 'dirty', label: t('dashboard.overviewDirty'), icon: 'i-mdi-git', tone: 'amber', count: healthCounts.value.dirty, hint: '' },
+    { key: 'envIssue', label: t('dashboard.overviewEnvIssue'), icon: 'i-mdi-alert-circle-outline', tone: 'red', count: healthCounts.value.envIssue, hint: t('dashboard.overviewEnvIssueHint') },
+    { key: 'missing', label: t('dashboard.overviewMissing'), icon: 'i-mdi-folder-alert-outline', tone: 'rose', count: healthCounts.value.missing, hint: '' },
 ]);
 
 function toggleHealthFilter(key: QuickFilter) {
@@ -330,9 +378,28 @@ const isDraggable = computed(() =>
 /** 一级项目仍是排序/拖拽单位，树内子项目继续由 parentId 关联。 */
 const rootProjects = computed(() => projectStore.projects.filter(p => !p.parentId));
 
+/**
+ * 一级项目的最近使用权重（汇聚自身及后代的所有运行/使用记录）
+ * 最近使用只统计一级项目层级，展示时展示一级下面所有的子级
+ */
+const rootUsageWeights = computed(() => {
+    const rawWeights = usageStore.calculateAllWeights();
+    const result: Record<string, number> = {};
+    for (const project of rootProjects.value) {
+        let weight = rawWeights[project.id] ?? 0;
+        const descendantIds = projectStore.collectDescendantIds(project.id);
+        for (const childId of descendantIds) {
+            const childWeight = rawWeights[childId] ?? 0;
+            if (childWeight > weight) weight = childWeight;
+        }
+        result[project.id] = weight;
+    }
+    return result;
+});
+
 const sortedProjects = computed(() => {
     if (sortMode.value === 'smart') {
-        const weights = usageStore.calculateAllWeights();
+        const weights = rootUsageWeights.value;
         return [...rootProjects.value].sort((a, b) => {
             if (a.pinned && !b.pinned) return -1;
             if (!a.pinned && b.pinned) return 1;
@@ -346,19 +413,7 @@ const sortedProjects = computed(() => {
     return [...rootProjects.value].sort(compareProjectsByPinnedThenOrder);
 });
 
-const projectSearchIndex = computed(() => projectStore.projects.map(project => ({
-    project,
-    ...buildProjectSearchEntry(project),
-})));
-const projectSearchIndexById = computed(() => new Map(
-    projectSearchIndex.value.map(entry => [entry.project.id, entry]),
-));
-
-function matchesProjectSearch(project: Project): boolean {
-    const entry = projectSearchIndexById.value.get(project.id);
-    if (!entry) return false;
-    return projectSearchEntryMatches(entry, searchQuery.value);
-}
+const searchTerms = computed(() => projectSearchTerms(searchQuery.value));
 
 function matchesProjectFilter(project: Project): boolean {
     switch (activeQuickFilter.value) {
@@ -369,8 +424,8 @@ function matchesProjectFilter(project: Project): boolean {
             if (!project.favorite) return false;
             break;
         case 'recent': {
-            const weights = usageStore.calculateAllWeights();
-            if ((weights[project.id] ?? 0) <= 0) return false;
+            const rootId = projectStore.getRootProjectId(project.id);
+            if ((rootUsageWeights.value[rootId] ?? 0) <= 0) return false;
             break;
         }
         case 'running':
@@ -379,8 +434,8 @@ function matchesProjectFilter(project: Project): boolean {
         case 'dirty':
             if (!getHealth(project.id)?.gitDirty) return false;
             break;
-        case 'unhealthy':
-            if (!isProjectUnhealthy(project.id)) return false;
+        case 'envIssue':
+            if (!isProjectEnvIssue(project.id)) return false;
             break;
         case 'missing':
             if (getHealth(project.id)?.pathExists !== false) return false;
@@ -389,7 +444,9 @@ function matchesProjectFilter(project: Project): boolean {
 
     if (selectedGroupId.value && project.groupId !== selectedGroupId.value) return false;
     if (selectedTags.value.length > 0 && !projectMatchesSelectedTags(project, selectedTags.value)) return false;
-    return matchesProjectSearch(project);
+    if (!searchTerms.value.length) return true;
+    const entry = projectStore.searchIndex.get(project.id);
+    return !!entry && projectSearchEntryMatches(entry, searchTerms.value);
 }
 
 const treeConstraintActive = computed(() => Boolean(
@@ -410,17 +467,57 @@ const visibleProjectIds = computed(() => {
     }
     return collectVisibleProjectIds(projectStore.projects, matchingProjectIds.value);
 });
-const autoExpandedProjectIds = computed(() => treeConstraintActive.value
-    ? collectAutoExpandedProjectIds(projectStore.projects, matchingProjectIds.value)
-    : new Set<string>());
-const effectiveExpandedProjectIds = computed(() => new Set([
-    ...expandedProjectIds.value,
-    ...autoExpandedProjectIds.value,
-]));
+const autoExpandedProjectIds = computed(() => {
+    if (!treeConstraintActive.value) return new Set<string>();
+    if (activeQuickFilter.value === 'recent' && !searchQuery.value.trim() && !selectedGroupId.value && selectedTags.value.length === 0) {
+        // 最近使用下展示一级下面所有子级，默认将匹配到的一级项目展开
+        return new Set(matchingProjectIds.value.filter(id => !projectStore.projects.find(p => p.id === id)?.parentId));
+    }
+    return collectAutoExpandedProjectIds(projectStore.projects, matchingProjectIds.value);
+});
+const effectiveExpandedProjectIds = computed(() => resolveExpandedProjectIds({
+    expandedIds: expandedProjectIds.value,
+    collapsedIds: collapsedProjectIds.value,
+    autoExpandedIds: autoExpandedProjectIds.value,
+}));
+
+/** 当前可见列表中具有子项目的父项目 ID 集合 */
+const expandableProjectIds = computed(() => {
+    return projectStore.projects
+        .filter(p => visibleProjectIds.value.has(p.id) && projectStore.getProjectDepth(p.id) < MAX_PROJECT_DEPTH && projectStore.getChildren(p.id).length > 0)
+        .map(p => p.id);
+});
+
+const isAllTreeExpanded = computed(() => isAllProjectsExpanded({
+    expandedIds: expandedProjectIds.value,
+    collapsedIds: collapsedProjectIds.value,
+    autoExpandedIds: autoExpandedProjectIds.value,
+}, expandableProjectIds.value));
+
+function toggleExpandAll(): void {
+    const input = {
+        expandedIds: expandedProjectIds.value,
+        collapsedIds: collapsedProjectIds.value,
+        autoExpandedIds: autoExpandedProjectIds.value,
+    };
+    const next = isAllTreeExpanded.value
+        ? collapseAllProjects(input, expandableProjectIds.value)
+        : expandAllProjects(input, expandableProjectIds.value);
+    expandedProjectIds.value = next.expandedIds;
+    collapsedProjectIds.value = next.collapsedIds;
+    treeExpansionState.expandedIds = next.expandedIds;
+}
 
 watch(treeConstraintActive, (constrained) => {
     setProjectTreeConstraint(treeExpansionState, constrained);
     expandedProjectIds.value = treeExpansionState.expandedIds;
+    // 折叠覆盖只对当前这轮筛选有意义，退出筛选时清掉，避免影响完整树
+    if (!constrained) collapsedProjectIds.value = new Set();
+});
+
+// 切换筛选/搜索词等于换了一批「自动展开」的目标，上一次的手动折叠不再适用
+watch([searchQuery, activeQuickFilter, selectedGroupId, selectedTags], () => {
+    if (collapsedProjectIds.value.size > 0) collapsedProjectIds.value = new Set();
 });
 
 /** 批量操作仍默认针对可见一级项目，子项目勾选仍可单独加入 selectedIds。 */
@@ -466,26 +563,22 @@ function isProjectRunning(projectId: string): boolean {
     return (projectStore.runningSubtreeCount[projectId] ?? 0) > 0;
 }
 
-function getRealHealthIssues(snapshot: ProjectHealthSnapshot | undefined) {
-    return snapshot?.issues.filter((issue) => issue.code !== 'not_git') ?? [];
+/**
+ * 环境异常：只看「能不能用」。
+ *
+ * 刻意不含 Git 未提交改动——那是工作区状态，有独立的「Git 改动」计数。
+ * 两处都算会让同一个项目被数两次，也让人误以为项目坏了。
+ */
+function isProjectEnvIssue(projectId: string): boolean {
+    return hasEnvironmentIssue(getHealth(projectId));
 }
 
-function isProjectUnhealthy(projectId: string): boolean {
-    const snapshot = getHealth(projectId);
-    if (!snapshot) return false;
-    return !snapshot.pathExists || getRealHealthIssues(snapshot).length > 0;
-}
-
-/** 健康分类计数（仅统计一级项目） */
-const healthCounts = computed(() => {
-    const list = rootProjects.value;
-    return {
-        running: list.filter(p => isProjectRunning(p.id)).length,
-        dirty: list.filter(p => !!getHealth(p.id)?.gitDirty).length,
-        unhealthy: list.filter(p => isProjectUnhealthy(p.id)).length,
-        missing: list.filter(p => getHealth(p.id)?.pathExists === false).length,
-    };
-});
+/** 健康分类计数：覆盖整棵项目树，和筛选命中的项目数保持一致 */
+const healthCounts = computed(() => countProjectHealth(
+    projectStore.projects,
+    getHealth,
+    projectId => projectStore.runningProjectCount[projectId] ?? 0,
+));
 
 /***********************树节点状态映射与 Git 汇总*********************/
 const healthById = computed<Record<string, ProjectHealthSnapshot | undefined>>(() => {
@@ -501,7 +594,7 @@ const healthLevelById = computed<Record<string, 'healthy' | 'warn' | 'error' | '
 const gitOverviewById = computed<Record<string, ProjectGitOverview | undefined>>(() => {
     const result: Record<string, ProjectGitOverview | undefined> = {};
     for (const project of projectStore.projects) {
-        const overview = summarizeGitStatus(gitStore.getStatus(project.id), gitStore.isGitRepo[project.id]);
+        const overview = gitStore.getOverview(project.id);
         // 非 Git 项目不向一级行传递 overview，避免渲染成「No Git」伪入口。
         if (overview?.isGitRepo) result[project.id] = overview;
     }
@@ -551,6 +644,9 @@ const { draggableList, dragState, onDragMouseDown } = useListDragSort<Project>({
     onCommit: (ordered) => projectStore.applyManualOrder(ordered),
 });
 
+const mountedRoots = computed(() => initialRows.value >= draggableList.value.length || dragState.value.dragging
+    ? draggableList.value : draggableList.value.slice(0, initialRows.value));
+
 const projectListMetrics = computed(() => {
     let offset = 0;
 
@@ -590,7 +686,7 @@ const visibleProjectMetrics = computed(() => {
  * 这样 Git 状态加载跟随真实可见项，不会因项目总数增长而一次性请求全部仓库。
  */
 const renderedRootProjects = computed(() =>
-    isDraggable.value
+    isDraggable.value && !isZTools
         ? filteredProjects.value
         : visibleProjectMetrics.value.map(metric => metric.project),
 );
@@ -601,17 +697,106 @@ const renderedProjectIds = computed(() => {
 });
 const renderedProjectIdList = computed(() => [...renderedProjectIds.value]);
 
-async function refreshRenderedGitStatuses(force = false): Promise<void> {
-    const projectsById = new Map(projectStore.projects.map(project => [project.id, project]));
-    await Promise.all(renderedProjectIdList.value.map(async id => {
-        const project = projectsById.get(id);
-        if (project) await gitStore.ensureSummaryAndStatus(project.id, project.path, { force });
-    }));
+// 过滤 Git 改动时必须检查整棵树，否则未展开的项目永远不会命中。
+const gitTargets = computed(() => {
+    if (isZTools && activeQuickFilter.value === 'dirty') return projectStore.projects;
+    const ids = renderedProjectIds.value;
+    return projectStore.projects.filter(project => ids.has(project.id));
+});
+
+async function refreshRenderedGitStatuses(force = false, cancelled = () => false): Promise<void> {
+    if (!isZTools) {
+        await Promise.all(gitTargets.value.map(p => gitStore.ensureSummaryAndStatus(p.id, p.path, { force })));
+        return;
+    }
+    const targets = (force ? projectStore.projects : gitTargets.value).values();
+    async function nextProject() {
+        while (!cancelled()) {
+            const next = targets.next();
+            if (next.done) return;
+            const { id, path } = next.value;
+            await gitStore.ensureListOverview(id, path, force);
+        }
+    }
+    await Promise.all(Array.from({ length: 4 }, nextProject));
 }
 
-watch(renderedProjectIdList, () => {
-    void refreshRenderedGitStatuses();
+watch(() => {
+    if (isZTools && (initialRows.value !== Infinity || !dashboardActive.value || drilledRootId.value || refreshing.value)) return null;
+    if (isZTools && !autoCheck.value && activeQuickFilter.value !== 'dirty') return null;
+    return gitTargets.value.map(p => [p.id, p.path]);
+}, (targets, _, onCleanup) => {
+    if (!targets) return;
+    if (!isZTools) { void refreshRenderedGitStatuses(); return; }
+    let cancelled = false;
+    const timer = setTimeout(() => void refreshRenderedGitStatuses(false, () => cancelled), 160);
+    onCleanup(() => { cancelled = true; clearTimeout(timer); });
 }, { immediate: true });
+
+/***********************后台检查远程更新*********************/
+// 定时静默 fetch，让「远程有更新」自己冒出来，不用每次打开项目都手动点一次获取。
+// 工作区打开时优先检查当前项目；在列表页则在可见的 Git 项目里轮转，
+// 一轮只检查一个仓库，避免同时打一串网络请求（单仓库还有 store 层的节流与失败退避）。
+function resolveAutoFetchTarget(): GitAutoFetchTarget | null {
+    const activeId = projectStore.activeProjectId;
+    if (activeId) {
+        const active = projectStore.projects.find(project => project.id === activeId);
+        if (active) return { projectId: active.id, path: active.path };
+    }
+
+    const candidates: GitAutoFetchTarget[] = [];
+    for (const projectId of renderedProjectIdList.value) {
+        if (!gitStore.isGitRepo[projectId]) continue;
+        const project = projectStore.projects.find(item => item.id === projectId);
+        if (project) candidates.push({ projectId: project.id, path: project.path });
+    }
+    return pickStalestAutoFetchTarget(candidates, projectId => gitStore.getAutoFetchAt(projectId));
+}
+
+const gitAutoFetchScheduler = createGitAutoFetchScheduler({
+    intervalMs: DEFAULT_AUTO_FETCH_INTERVAL_MS,
+    isVisible: () => !document.hidden && (!isZTools || (autoCheck.value && !!settingsStore.settings.gitAutoFetch)),
+    resolveTarget: resolveAutoFetchTarget,
+    onTick: target => gitStore.autoFetch(target.projectId, target.path),
+});
+
+let initialAutoFetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+function handleVisibilityChange(): void {
+    // 最小化/后台期间不计时也没有意义，回来时立刻补一次
+    if (!document.hidden) gitAutoFetchScheduler.nudge();
+}
+
+onMounted(() => {
+    // start 幂等：KeepAlive 下 onActivated 也会调一次，两处都留着以防 Dashboard 被移出缓存
+    gitAutoFetchScheduler.start();
+    // 项目列表与仓库探测是异步的，稍等一拍再检查，避免这一轮直接落空
+    initialAutoFetchTimer = setTimeout(() => gitAutoFetchScheduler.nudge(), 1500);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+});
+
+// Dashboard 在 KeepAlive 里：切到设置/节点等页面只是失活，不会被卸载。
+// 只有真正显示时才跑定时检查，避免在别的页面后台白白拉网络。
+onActivated(() => {
+    dashboardActive.value = true;
+    gitAutoFetchScheduler.start();
+});
+
+onDeactivated(() => {
+    dashboardActive.value = false;
+    gitAutoFetchScheduler.stop();
+});
+
+onBeforeUnmount(() => {
+    gitAutoFetchScheduler.stop();
+    if (initialAutoFetchTimer) clearTimeout(initialAutoFetchTimer);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+});
+
+// 打开项目 / 切换子项目时立刻检查一次（store 内部有 3 分钟节流，不会重复请求）
+watch(() => projectStore.activeProjectId, projectId => {
+    if (projectId) gitAutoFetchScheduler.nudge();
+});
 
 /** 待选择层级的新建项目（父项目已入库，等待用户决定挂载哪些子级） */
 const pendingLevelProject = ref<Project | null>(null);
@@ -661,6 +846,10 @@ async function refreshProjects() {
     } finally {
         refreshing.value = false;
     }
+    // refreshAll 只同步同类型内的脚本；类型变化留给检测逻辑弹窗确认
+    notifyProjectFilesChanged();
+    // 健康快照覆盖整棵树，扫描较慢，放到后台更新，不阻塞刷新按钮
+    void refreshProjectHealth();
 }
 
 /***********************列表页快捷键*********************/
@@ -758,53 +947,91 @@ useAppShortcuts([
         <div class="app-section-divider px-6 py-3 border-b filter-toolbar">
           <div class="app-content-container space-y-3">
             <!-- 第一行：搜索 + 分组/标签 + 排序 -->
-            <div class="flex items-center gap-3">
+            <div class="filter-toolbar-main flex items-center gap-3 min-w-0">
                 <el-input
                     v-model="searchQuery"
                     ref="projectSearchInput"
                     :placeholder="t('dashboard.searchPlaceholder')"
                     clearable
-                    style="width: 280px"
+                    class="filter-search-input"
+                    style="flex: 1 1 240px; max-width: 280px; min-width: 140px; width: 100%"
                 >
                     <template #prefix>
                         <el-icon><div class="i-mdi-magnify" /></el-icon>
                     </template>
                 </el-input>
 
-                <el-select v-model="selectedGroupId" clearable :placeholder="t('dashboard.group')" style="width: 150px">
+                <el-select
+                    v-model="selectedGroupId"
+                    clearable
+                    :placeholder="t('dashboard.group')"
+                    class="filter-group-select"
+                    style="flex: 0 1 140px; min-width: 96px; width: 140px"
+                >
                     <el-option :label="t('dashboard.filterAll')" value="" />
                     <el-option v-for="group in projectStore.projectGroups" :key="group.id" :label="group.name" :value="group.id" />
                 </el-select>
-                <el-select v-model="selectedTags" multiple clearable collapse-tags collapse-tags-tooltip :placeholder="t('dashboard.tags')" style="width: 180px">
+                <el-select
+                    v-model="selectedTags"
+                    multiple
+                    clearable
+                    collapse-tags
+                    collapse-tags-tooltip
+                    :placeholder="t('dashboard.tags')"
+                    class="filter-tags-select"
+                    style="flex: 0 1 160px; min-width: 100px; width: 160px"
+                >
                     <el-option v-for="tag in allTags" :key="tag" :label="tag" :value="tag" />
                 </el-select>
 
-                <div class="flex-1" />
+                <div class="filter-toolbar-spacer flex-1 min-w-2" />
 
-                <span class="app-text-meta text-slate-400 dark:text-slate-500">{{ t('dashboard.sortMode') }}</span>
-                <el-tooltip :content="sortMode === 'smart' ? t('dashboard.sortModeSmartHint') : t('dashboard.sortModeDefaultHint')" placement="top" :show-after="300">
-                    <el-segmented v-model="settingsStore.settings.sortMode" :options="sortOptions" />
-                </el-tooltip>
+                <!-- 右侧操作区：展开/折叠 + 排序模式 -->
+                <div class="flex items-center gap-2.5 shrink-0 whitespace-nowrap">
+                    <!-- 一键展开/折叠所有列表 -->
+                    <button
+                        v-if="expandableProjectIds.length > 0"
+                        type="button"
+                        class="toolbar-text-btn shrink-0 whitespace-nowrap"
+                        :title="isAllTreeExpanded ? t('dashboard.collapseAll') : t('dashboard.expandAll')"
+                        @click="toggleExpandAll"
+                    >
+                        <div :class="isAllTreeExpanded ? 'i-mdi-unfold-less-horizontal' : 'i-mdi-unfold-more-horizontal'" class="text-base shrink-0" />
+                        <span class="whitespace-nowrap">{{ isAllTreeExpanded ? t('dashboard.collapseAll') : t('dashboard.expandAll') }}</span>
+                    </button>
+
+                    <span v-if="expandableProjectIds.length > 0" class="w-px h-5 bg-slate-200 dark:bg-slate-700 shrink-0" />
+
+                    <span class="app-text-meta text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">{{ t('dashboard.sortMode') }}</span>
+                    <el-tooltip :content="sortMode === 'smart' ? t('dashboard.sortModeSmartHint') : t('dashboard.sortModeDefaultHint')" placement="top" :show-after="300">
+                        <el-segmented v-model="settingsStore.settings.sortMode" :options="sortOptions" class="shrink-0" />
+                    </el-tooltip>
+                </div>
             </div>
 
             <!-- 第二行：基础快捷筛选 + 健康状态 chips + 保存视图/启动组 -->
-            <div class="flex items-center gap-2 flex-wrap">
+            <div class="filter-toolbar-secondary flex items-center gap-2 flex-wrap">
                 <el-segmented v-model="activeQuickFilter" :options="quickFilterOptions" />
                 <span class="w-px h-5 bg-slate-200 dark:bg-slate-700 mx-1" />
-                <button
+                <el-tooltip
                     v-for="chip in healthFilterChips"
                     :key="chip.key"
-                    @click="toggleHealthFilter(chip.key as any)"
-                    class="health-chip"
-                    :class="[`health-chip-${chip.tone}`, { 'health-chip-active': activeQuickFilter === chip.key }]"
-                    :title="chip.label"
+                    :content="chip.hint || chip.label"
+                    placement="top"
+                    :show-after="300"
                 >
-                    <div :class="chip.icon" class="text-sm" />
-                    <span>{{ chip.label }}</span>
-                    <span class="health-chip-count">{{ chip.count }}</span>
-                </button>
+                    <button
+                        @click="toggleHealthFilter(chip.key as any)"
+                        class="health-chip"
+                        :class="[`health-chip-${chip.tone}`, { 'health-chip-active': activeQuickFilter === chip.key }]"
+                    >
+                        <div :class="chip.icon" class="text-sm" />
+                        <span>{{ chip.label }}</span>
+                        <span class="health-chip-count">{{ chip.count }}</span>
+                    </button>
+                </el-tooltip>
 
-                <div class="flex-1" />
+                <div class="filter-toolbar-secondary-spacer flex-1" />
 
                 <ViewPresetChips
                     :presets="viewPresets"
@@ -830,8 +1057,9 @@ useAppShortcuts([
               <!-- Draggable list：root 仍是拖拽单位，展开后的整组随 root 一起移动。 -->
               <div v-if="isDraggable && draggableList.length > 0" class="draggable-list app-content-container space-y-2">
                   <div
-                     v-for="project in draggableList"
+                     v-for="project in mountedRoots"
                      :key="project.id"
+                     :ref="(el) => isZTools && registerProjectItemRef(project.id, resolveElementRef(el))"
                      :data-project-id="project.id"
                      class="draggable-item"
                      :class="{ 'draggable-item-active': dragState.dragging && dragState.projectId === project.id }"
@@ -936,7 +1164,7 @@ useAppShortcuts([
     />
 
     <!-- 批量设置分组 -->
-    <el-dialog v-model="showBatchGroupMenu" :title="t('dashboard.batchSetGroup')" width="360px" align-center>
+    <el-dialog v-model="showBatchGroupMenu" :title="t('dashboard.batchSetGroup')" width="360px" align-center append-to-body>
       <el-select v-model="batchGroupTarget" :placeholder="t('dashboard.group')" clearable class="w-full">
         <el-option :label="t('dashboard.ungrouped')" value="" />
         <el-option v-for="group in projectStore.projectGroups" :key="group.id" :label="group.name" :value="group.id" />
@@ -993,6 +1221,8 @@ useAppShortcuts([
   color: var(--app-text-secondary);
   font-size: var(--app-font-control);
   font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   transition:
     background-color var(--app-duration-fast) var(--app-ease),
     color var(--app-duration-fast) var(--app-ease);
@@ -1120,5 +1350,31 @@ useAppShortcuts([
 .dashboard-page-leave-to {
   opacity: 0;
   transform: translateY(-8px);
+}
+
+@media (max-width: 900px) {
+  .filter-toolbar-main {
+    flex-wrap: wrap;
+  }
+
+  .filter-toolbar-main .filter-search-input {
+    flex: 1 1 100% !important;
+    max-width: none !important;
+  }
+
+  .filter-toolbar-main .filter-group-select,
+  .filter-toolbar-main .filter-tags-select {
+    flex: 1 1 120px !important;
+    min-width: 0 !important;
+    width: auto !important;
+  }
+
+  .filter-toolbar-main .filter-toolbar-spacer {
+    display: none;
+  }
+
+  .filter-toolbar-secondary .filter-toolbar-secondary-spacer {
+    display: none;
+  }
 }
 </style>

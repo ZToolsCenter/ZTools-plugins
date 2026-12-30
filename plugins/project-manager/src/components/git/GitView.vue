@@ -2,7 +2,7 @@
 import { ref, computed, watch, onMounted, onActivated, onDeactivated, onUnmounted, nextTick, useTemplateRef } from 'vue';
 import { useGitStore } from '../../stores/git';
 import { useSettingsStore } from '../../stores/settings';
-import type { Project } from '../../types';
+import type { GitSubTab, Project } from '../../types';
 import { useI18n } from 'vue-i18n';
 import { ElMessage } from 'element-plus';
 import { useSplitPane } from '../../composables/useSplitPane';
@@ -32,7 +32,17 @@ const settingsStore = useSettingsStore();
  */
 const props = defineProps<{ project: Project }>();
 
-const activeTab = ref<'changes' | 'history'>('changes');
+/**
+ * 子页签存在 git store 里（按项目分桶），不用组件局部 ref。
+ *
+ * 快速管理弹窗与完整工作区是两个独立的 GitView 实例：局部状态在弹窗里
+ * 切到「提交历史」后，进入完整工作区会新建实例、回落到默认的「文件状态」，
+ * 看起来像点错了页签。共享一份状态后两边始终一致。
+ */
+const activeTab = computed<GitSubTab>({
+  get: () => gitStore.getSubTab(props.project.id),
+  set: (tab) => gitStore.rememberSubTab(props.project.id, tab),
+});
 const fileHistoryPath = ref('');
 const showBranchDialog = ref(false);
 const showSettingsDialog = ref(false);
@@ -182,13 +192,15 @@ onMounted(() => {
   }
 });
 
+/***********************提交区与历史分栏*********************/
+// 默认高度容纳一行提交信息。更新后从新高度开始，后续拖拽仍会保存。
 const commitPane = useSplitPane({
-  initial: 180,
-  min: 120,
+  initial: 108,
+  min: 108,
   max: 400,
   direction: 'vertical',
   reverse: true,
-  storageKey: 'git.changes.commitPane',
+  storageKey: 'git.changes.commitPane.v2',
 });
 const historyTopPane = useSplitPane({
   initial: 250,
@@ -365,6 +377,7 @@ async function handleRepositoryChanged() {
 // Auto-refresh when window regains focus (e.g. after alt-tab)
 let unlistenFocus: (() => void) | null = null;
 api.onWindowFocus(() => {
+  if (import.meta.env.VITE_TARGET === 'ztools' && settingsStore.settings.gitAutoCheck === false) return;
   if (!isViewActive.value || !activeProject.value || gitStore.coldStorage) return;
   scheduleRefresh({
     force: true,
@@ -395,7 +408,11 @@ onDeactivated(enterColdStorage);
 
 // Clear diff when switching tabs; history is loaded only when the tab is used
 watch(activeTab, (tab) => {
-  gitStore.clearDiff(props.project.id);
+  // 子页签现在由 store 共享，弹窗里切换也会触发这里。
+  // 只有本实例可见时才清 diff，否则会把另一个正在显示的实例的 diff 清掉。
+  if (isViewActive.value) {
+    gitStore.clearDiff(props.project.id);
+  }
   if (tab === 'history' && activeProject.value && isViewActive.value) {
     scheduleRefresh({
       force: true,
@@ -440,8 +457,8 @@ function clearFileHistoryFilter() {
 }
 
 const tabs = computed(() => [
-  { value: 'changes' as const, label: t('git.fileStatus') },
-  { value: 'history' as const, label: t('git.commitHistory') },
+  { value: 'changes' as const, label: t('git.fileStatus'), icon: 'i-mdi-file-document-outline' },
+  { value: 'history' as const, label: t('git.commitHistory'), icon: 'i-mdi-history' },
 ]);
 
 // History tab helpers
@@ -518,21 +535,26 @@ async function copyText(value: string, successMessage: string) {
         @open-settings-dialog="showSettingsDialog = true"
         @open-repo-center="showRepoCenter = true"
         @refresh="handleRefresh"
-      />
-
-      <!-- Tab bar -->
-      <div class="git-tabs">
-        <button
-          v-for="tab in tabs"
-          :key="tab.value"
-          type="button"
-          class="git-tab"
-          :class="{ 'is-active': activeTab === tab.value }"
-          @click="activeTab = tab.value"
-        >
-          {{ tab.label }}
-        </button>
-      </div>
+      >
+        <template #tabs>
+          <div class="git-tabs">
+            <button
+              v-for="tab in tabs"
+              :key="tab.value"
+              type="button"
+              class="git-tab"
+              :class="{ 'is-active': activeTab === tab.value }"
+              :title="tab.label"
+              :aria-label="tab.label"
+              :aria-pressed="activeTab === tab.value"
+              @click="activeTab = tab.value"
+            >
+              <span :class="tab.icon" class="git-tab-icon" aria-hidden="true" />
+              <span class="git-tab-label">{{ tab.label }}</span>
+            </button>
+          </div>
+        </template>
+      </GitToolbar>
 
       <!-- ===== CHANGES TAB: SourceTree-style layout ===== -->
       <div v-if="activeTab === 'changes'" class="git-changes-layout flex-1 flex flex-col min-h-0">

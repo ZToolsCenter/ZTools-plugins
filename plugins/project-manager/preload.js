@@ -16,7 +16,7 @@ function isValidVersion(version) {
 // Helper to run command and get output
 function runCmd(cmd) {
     return new Promise((resolve, reject) => {
-        exec(cmd, (error, stdout, stderr) => {
+        exec(cmd, { windowsHide: true }, (error, stdout, stderr) => {
             if (error) reject(error);
             else resolve(stdout.trim());
         });
@@ -508,6 +508,33 @@ function scanChildDirs(dirPath, depth, maxDepth, seen) {
     return nodes.sort((a, b) => Number(b.hasGit) - Number(a.hasGit));
 }
 
+/**
+ * Maven 聚合工程里唯一带 spring-boot-maven-plugin 的子模块。
+ * 与 src-tauri/src/project.rs 的 detect_spring_boot_module 保持一致：
+ * 根 pom 自己带插件时返回空，多个候选也不猜。
+ */
+function detectSpringBootModule(rootPath) {
+    try {
+        const rootPom = fs.readFileSync(path.join(rootPath, 'pom.xml'), 'utf-8');
+        if (rootPom.includes('spring-boot-maven-plugin')) return undefined;
+
+        const modules = [...rootPom.matchAll(/<module>([\s\S]*?)<\/module>/g)]
+            .map(match => match[1].trim())
+            .filter(Boolean);
+        const candidates = modules.filter((moduleName) => {
+            try {
+                const pom = fs.readFileSync(path.join(rootPath, moduleName, 'pom.xml'), 'utf-8');
+                return pom.includes('spring-boot-maven-plugin');
+            } catch {
+                return false;
+            }
+        });
+        return candidates.length === 1 ? candidates[0] : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
 const processes = new Map();
 const runnerProcessStates = new Map();
 let outputCallback = null;
@@ -872,6 +899,68 @@ function getTerminalSpawnOptions(nodePath) {
     };
 }
 
+/** 自定义命令复用项目 Node 环境，避免命中旧 NVM/Corepack 入口。 */
+function buildCommandEnv(nodePath, pmNodePath) {
+    const env = { ...process.env };
+    const nodeDir = resolveTerminalNodeDir(nodePath);
+    if (!nodeDir) return env;
+
+    // Windows 的环境变量名不区分大小写，不能同时留下 Path 与 PATH。
+    const pathKey = Object.keys(env).find(key => key.toUpperCase() === 'PATH') || 'PATH';
+    const entries = [nodeDir];
+    const pmDir = resolveTerminalNodeDir(pmNodePath);
+    if (pmDir && normalizePathStr(pmDir) !== normalizePathStr(nodeDir)) entries.push(pmDir);
+    const filtered = filterPathEntries(nodeDir, env[pathKey] || '');
+    if (filtered) entries.push(filtered);
+    env[pathKey] = entries.join(path.delimiter);
+    return env;
+}
+
+const PNPM_INSTALL_SUBCOMMANDS = new Set(['install', 'i', 'add']);
+
+function isPnpmToken(token) {
+    const cleaned = String(token || '').replace(/^["']+|["']+$/g, '');
+    const name = cleaned.split(/[\\/]/).pop().toLowerCase();
+    return ['pnpm', 'pnpm.cmd', 'pnpm.exe', 'pnpm.js', 'pnpm.cjs'].includes(name);
+}
+
+/**
+ * pnpm 发现 node_modules 的 store 与当前 store 不一致时，会要求交互确认清空重装。
+ * 插件端同样没有 TTY，pnpm 会以 ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY 直接失败，
+ * 所以给「单独一条 pnpm install / i / add」补上关闭确认的开关。
+ */
+function withNonInteractiveInstallFlag(command) {
+    const raw = String(command || '');
+    // 组合命令里追加参数会插到错误位置，保持原样
+    if (/[&|;<>]/.test(raw)) return raw;
+    const tokens = raw.trim().split(/\s+/);
+    const index = tokens.findIndex(isPnpmToken);
+    if (index === -1) return raw;
+    const sub = tokens.slice(index + 1).find(token => !token.startsWith('-'));
+    const subName = String(sub || '').replace(/^["']+|["']+$/g, '');
+    if (!PNPM_INSTALL_SUBCOMMANDS.has(subName)) return raw;
+    return `${raw.trimEnd()} --config.confirm-modules-purge=false`;
+}
+
+/** 从真实包元数据定位 CLI，绕过引用已删除 Node 版本的 Corepack shim。 */
+function resolvePmCli(nodeDir, pm) {
+    const roots = [path.join(nodeDir, 'node_modules'), path.join(path.dirname(nodeDir), 'lib', 'node_modules')];
+    const packages = pm === 'pnpm' || pm === 'yarn' ? [pm, 'corepack'] : [pm];
+    for (const root of roots) {
+        for (const name of packages) {
+            try {
+                const packageDir = path.join(root, name);
+                const manifest = JSON.parse(fs.readFileSync(path.join(packageDir, 'package.json'), 'utf8'));
+                const entry = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin?.[pm];
+                if (typeof entry !== 'string') continue;
+                const cli = path.join(packageDir, entry);
+                if (fs.statSync(cli).isFile()) return cli;
+            } catch (_) {}
+        }
+    }
+    return null;
+}
+
 function escapeCmdDoubleQuotes(value) {
     return String(value || '').replace(/"/g, '""');
 }
@@ -1027,10 +1116,10 @@ function assertSafeExternalUrl(url) {
 
 // Editor detection helpers
 const PLUGIN_EDITOR_DEFINITIONS = [
-    { name: 'Visual Studio Code', matches: ['visual studio code'], commands: ['code'], relativePaths: [['bin', 'code.cmd'], ['bin', 'code'], ['Code.exe']] },
-    { name: 'Trae CN', matches: ['trae'], commands: ['trae'], relativePaths: [['bin', 'trae.cmd'], ['bin', 'trae'], ['Trae.exe']] },
-    { name: 'Cursor', matches: ['cursor'], commands: ['cursor'], relativePaths: [['bin', 'cursor.cmd'], ['bin', 'cursor'], ['Cursor.exe']] },
-    { name: 'Windsurf', matches: ['windsurf'], commands: ['windsurf'], relativePaths: [['bin', 'windsurf.cmd'], ['bin', 'windsurf'], ['Windsurf.exe']] },
+    { name: 'Visual Studio Code', matches: ['visual studio code'], commands: ['code'], relativePaths: [['bin', 'code.cmd'], ['bin', 'code'], ['Code.exe']], installFolders: ['Microsoft VS Code', 'VSCode'] },
+    { name: 'Trae CN', matches: ['trae'], commands: ['trae'], relativePaths: [['bin', 'trae.cmd'], ['bin', 'trae'], ['Trae.exe']], installFolders: ['Trae CN', 'Trae'] },
+    { name: 'Cursor', matches: ['cursor'], commands: ['cursor'], relativePaths: [['bin', 'cursor.cmd'], ['bin', 'cursor'], ['Cursor.exe']], installFolders: ['cursor', 'Cursor'] },
+    { name: 'Windsurf', matches: ['windsurf'], commands: ['windsurf'], relativePaths: [['bin', 'windsurf.cmd'], ['bin', 'windsurf'], ['Windsurf.exe']], installFolders: ['Windsurf'] },
     { name: 'WebStorm', matches: ['webstorm'], commands: ['webstorm64', 'webstorm'], relativePaths: [['bin', 'webstorm64.exe'], ['bin', 'webstorm']] },
     { name: 'IntelliJ IDEA', matches: ['intellij idea'], commands: ['idea64', 'idea'], relativePaths: [['bin', 'idea64.exe'], ['bin', 'idea']] },
     { name: 'Sublime Text', matches: ['sublime text'], commands: ['subl'], relativePaths: [['sublime_text.exe']] },
@@ -1155,6 +1244,158 @@ function detectAvailableEditorsSync() {
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
+    });
+}
+
+/***********************外部工具打开辅助*********************/
+function stripOuterQuotes(value) {
+    const text = String(value || '').trim();
+    if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+        return text.slice(1, -1).trim();
+    }
+    return text;
+}
+
+function isExistingFile(filePath) {
+    try {
+        return Boolean(filePath) && fs.existsSync(filePath) && fs.statSync(filePath).isFile();
+    } catch (_) {
+        return false;
+    }
+}
+
+function getWindowsPathExts() {
+    const configured = String(process.env.PATHEXT || '').split(';').map(item => item.trim()).filter(Boolean);
+    return configured.length ? configured : ['.COM', '.EXE', '.BAT', '.CMD'];
+}
+
+function findWindowsExecutableOnPath(command) {
+    const name = stripOuterQuotes(command);
+    if (!name) return '';
+    const hasExtension = Boolean(path.extname(name));
+    const suffixes = hasExtension ? [''] : getWindowsPathExts();
+    const dirs = String(process.env.PATH || process.env.Path || '')
+        .split(';')
+        .map(stripOuterQuotes)
+        .filter(Boolean);
+    for (const dir of dirs) {
+        for (const suffix of suffixes) {
+            const candidate = path.join(dir, name + suffix);
+            if (isExistingFile(candidate)) return candidate;
+        }
+    }
+    return '';
+}
+
+function resolveWindowsExecutableFile(input) {
+    const cleaned = stripOuterQuotes(input);
+    if (!cleaned) return '';
+    const candidates = path.extname(cleaned)
+        ? [cleaned]
+        : [cleaned + '.exe', cleaned + '.cmd', cleaned + '.bat', cleaned + '.com', cleaned];
+    const found = candidates.find(isExistingFile);
+    if (!found) return '';
+    const ext = path.extname(found).toLowerCase();
+    if (ext === '.exe' || ext === '.com' || ext === '.cmd' || ext === '.bat') {
+        return found;
+    }
+    return '';
+}
+
+function preferSiblingEditorExecutable(filePath, definition) {
+    if (!definition || !/\.(cmd|bat)$/i.test(filePath)) return filePath;
+    const directory = path.dirname(filePath);
+    for (const relativeParts of definition.relativePaths) {
+        const candidate = relativeParts[relativeParts.length - 1];
+        if (!/\.exe$/i.test(candidate)) continue;
+        const siblingCandidates = [
+            path.join(directory, candidate),
+            path.resolve(directory, '..', candidate),
+        ];
+        const sibling = siblingCandidates.find(isExistingFile);
+        if (sibling) return sibling;
+    }
+    return filePath;
+}
+
+function resolveWindowsEditorCommand(command) {
+    const cleaned = stripOuterQuotes(command);
+    const fromPath = findWindowsExecutableOnPath(cleaned);
+    if (fromPath) return fromPath;
+
+    const normalized = cleaned.toLowerCase();
+    const definition = PLUGIN_EDITOR_DEFINITIONS.find(item =>
+        item.commands.some(name => name.toLowerCase() === normalized)
+    ) || PLUGIN_EDITOR_DEFINITIONS.find(item =>
+        item.name.toLowerCase() === normalized || item.name.toLowerCase().replace(/\s+/g, '') === normalized
+    );
+    if (definition) {
+        const roots = [
+            process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs'),
+            process.env.ProgramFiles,
+            process.env['ProgramFiles(x86)'],
+            process.env.LOCALAPPDATA,
+        ].filter(Boolean);
+        for (const folder of definition.installFolders || []) {
+            for (const root of roots) {
+                for (const relativeParts of definition.relativePaths) {
+                    const candidate = path.join(root, folder, ...relativeParts);
+                    if (isExistingFile(candidate)) {
+                        return preferSiblingEditorExecutable(candidate, definition);
+                    }
+                }
+            }
+        }
+        const detected = detectAvailableEditorsSync().find(item => item.name === definition.name);
+        if (detected && isExistingFile(detected.path)) {
+            return preferSiblingEditorExecutable(detected.path, definition);
+        }
+    }
+    throw new Error(`未找到编辑器命令 "${cleaned}"。请在「设置 → 编辑器管理」中配置可执行文件路径，或确保该命令已加入 PATH。`);
+}
+
+function spawnDetachedChecked(command, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        let child;
+        try {
+            child = spawn(command, args, {
+                detached: true,
+                stdio: 'ignore',
+                windowsHide: true,
+                ...options,
+            });
+        } catch (error) {
+            reject(error);
+            return;
+        }
+        let settled = false;
+        child.once('error', error => {
+            if (settled) return;
+            settled = true;
+            reject(error);
+        });
+        child.once('spawn', () => {
+            if (settled) return;
+            settled = true;
+            child.unref();
+            resolve();
+        });
+    });
+}
+
+function spawnWindowsCommandFile(commandFile, args) {
+    const tokens = [commandFile, ...args].map(token => {
+        const value = String(token || '');
+        if (/[\r\n"]/.test(value)) {
+            throw new Error(`Unsupported character in path: ${value}`);
+        }
+        return `"${value}"`;
+    });
+    const comspec = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe';
+    // cmd.exe /s strips the outermost quotes, leaving each quoted token intact.
+    return spawnDetachedChecked(comspec, ['/d', '/s', '/c', `"${tokens.join(' ')}"`], {
+        windowsHide: true,
+        windowsVerbatimArguments: true,
     });
 }
 
@@ -1389,6 +1630,133 @@ async function getPluginSystemNodeState() {
     };
 }
 
+// Bound background I/O across the dashboard, health checks and workspace.
+const gitReadQueue = [];
+let activeGitReads = 0;
+function readGit(cwd, args, options = {}) {
+    return new Promise((resolve, reject) => {
+        const start = () => {
+            activeGitReads++;
+            const done = (error, stdout, stderr) => {
+                activeGitReads--;
+                gitReadQueue.shift()?.();
+                if (error) {
+                    if (stdout !== undefined && error.stdout === undefined) error.stdout = stdout;
+                    if (stderr !== undefined && error.stderr === undefined) error.stderr = stderr;
+                    reject(error);
+                } else {
+                    resolve(stdout);
+                }
+            };
+            try {
+                execFile('git', args, {
+                    cwd,
+                    windowsHide: true,
+                    timeout: options.timeout ?? 10000,
+                    maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
+                    env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
+                }, done);
+            } catch (error) {
+                done(error);
+            }
+        };
+        if (activeGitReads < 4) start();
+        else gitReadQueue.push(start);
+    });
+}
+
+// Porcelain v2 -z keeps path bytes unquoted. A rename consumes a second NUL record.
+const gitFileKinds = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied', T: 'modified' };
+function parseGitSnapshot(output) {
+    const files = { staged: [], unstaged: [], untracked: [], conflicted: [], ahead: 0, behind: 0 };
+    const snapshot = { files, head: '', upstream: null };
+    const records = output.split('\0');
+    for (let i = 0; i < records.length; i++) {
+        const row = records[i];
+        if (!row) continue;
+        if (row[0] === '#') {
+            if (row.startsWith('# branch.head ')) snapshot.head = row.slice(14);
+            if (row.startsWith('# branch.upstream ')) snapshot.upstream = row.slice(18);
+            const ab = /^# branch\.ab \+(\d+) -(\d+)$/.exec(row);
+            if (ab) { files.ahead = Number(ab[1]); files.behind = Number(ab[2]); }
+            continue;
+        }
+        if (row[0] === '?') {
+            files.untracked.push({ path: row.slice(2), status: 'untracked', staged: false });
+            continue;
+        }
+        const fields = { '1': 8, '2': 9, u: 10 }[row[0]];
+        if (!fields) continue;
+        let pos = 0;
+        for (let n = 0; n < fields; n++) pos = row.indexOf(' ', pos) + 1;
+        const file = { path: row.slice(pos), old_path: row[0] === '2' ? records[++i] : undefined };
+        if (row[0] === 'u') {
+            files.conflicted.push({ ...file, status: 'conflicted', staged: false });
+            continue;
+        }
+        if (row[2] !== '.') files.staged.push({ ...file, status: gitFileKinds[row[2]] || 'modified', staged: true });
+        if (row[3] !== '.') files.unstaged.push({ ...file, status: gitFileKinds[row[3]] || 'modified', staged: false });
+    }
+    return snapshot;
+}
+
+// Coalesce the summary/status pair in one turn only. A later write followed by
+// a refresh must never join a status process started before that write.
+const gitSnapshots = new Map();
+function readGitSnapshot(projectPath) {
+    const key = path.resolve(projectPath);
+    if (!gitSnapshots.has(key)) {
+        const pending = readGit(projectPath, ['status', '--porcelain=v2', '--branch', '-z', '-uall']).then(parseGitSnapshot);
+        gitSnapshots.set(key, pending);
+        Promise.resolve().then(() => gitSnapshots.delete(key));
+    }
+    return gitSnapshots.get(key);
+}
+
+// Own-commit identity is stable within a session; cache per project so month
+// switches only spawn one git log per repository.
+const ownGitIdentityCache = new Map();
+
+async function readOwnGitConfigValue(cwd, args) {
+    try {
+        const value = await readGit(cwd, args);
+        return String(value || '').trim();
+    } catch (_) {
+        return '';
+    }
+}
+
+function readOwnGitIdentity(projectPath) {
+    const key = path.resolve(projectPath);
+    let pending = ownGitIdentityCache.get(key);
+    if (!pending) {
+        pending = (async () => {
+            const readKey = async (configKey) => {
+                const local = await readOwnGitConfigValue(projectPath, ['config', '--get', configKey]);
+                if (local) return local;
+                return readOwnGitConfigValue(projectPath, ['config', '--global', '--get', configKey]);
+            };
+            const [name, email] = await Promise.all([readKey('user.name'), readKey('user.email')]);
+            const identity = { name: name || undefined, email: email || undefined };
+            if (!identity.name && !identity.email) {
+                ownGitIdentityCache.delete(key);
+            }
+            return identity;
+        })().catch(() => {
+            ownGitIdentityCache.delete(key);
+            return { name: undefined, email: undefined };
+        });
+        ownGitIdentityCache.set(key, pending);
+    }
+    return pending;
+}
+
+function parseCommitBoundary(value) {
+    const text = String(value || '').trim();
+    if (!text) return Number.NaN;
+    return new Date(text.includes('T') ? text : `${text}T00:00:00`).getTime();
+}
+
 window.services = {
     managedNodeRuntimeSupported: async () => false,
     listInstalledNodeRuntimes: async () => [],
@@ -1496,7 +1864,8 @@ window.services = {
                         nodeVersionHint: undefined,
                         projectType: 'java',
                         buildTool,
-                        hasWrapper
+                        hasWrapper,
+                        springBootModule: isMaven ? detectSpringBootModule(projectPath) : undefined
                     };
                 }
 
@@ -1837,13 +2206,14 @@ window.services = {
         }
     },
 
-    runCustomCommand: async (commandKey, sessionId, projectPath, command) => {
+    runCustomCommand: async (commandKey, sessionId, projectPath, command, nodePath, pmNodePath) => {
         if (processes.has(commandKey)) throw new Error('Already running');
 
-        const child = spawn(command, {
+        const effectiveCommand = withNonInteractiveInstallFlag(command);
+        const child = spawn(effectiveCommand, {
             cwd: projectPath,
             shell: true,
-            env: { ...process.env },
+            env: buildCommandEnv(nodePath, pmNodePath),
             detached: process.platform !== 'win32',
             windowsHide: process.platform === 'win32',
         });
@@ -1992,15 +2362,43 @@ window.services = {
     },
 
     openFolder: async (folderPath) => {
-        if (process.platform === 'win32') {
-            spawn('explorer.exe', [folderPath], { windowsHide: true });
-            return;
+        const rawTarget = stripOuterQuotes(folderPath);
+        if (!rawTarget) throw new Error('Folder path is empty');
+        if (!fs.existsSync(rawTarget)) throw new Error(`Folder does not exist: ${rawTarget}`);
+        const target = path.resolve(rawTarget);
+
+        let hostError = null;
+        if (typeof platform.shellOpenPath === 'function') {
+            try {
+                const result = await platform.shellOpenPath(target);
+                if (result === false) {
+                    hostError = new Error('Failed to open folder');
+                } else if (typeof result === 'string' && result.trim()) {
+                    hostError = new Error(result.trim());
+                } else if (result && typeof result === 'object' && result.success === false) {
+                    hostError = new Error(result.error || 'Failed to open folder');
+                } else {
+                    return;
+                }
+            } catch (error) {
+                hostError = error;
+            }
         }
-        if (process.platform === 'darwin') {
-            spawn('open', [folderPath]);
-            return;
+
+        try {
+            if (process.platform === 'win32') {
+                const explorerExe = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
+                await spawnDetachedChecked(explorerExe, [target], { windowsHide: true });
+                return;
+            }
+            if (process.platform === 'darwin') {
+                await spawnDetachedChecked('open', [target]);
+                return;
+            }
+            await spawnDetachedChecked('xdg-open', [target]);
+        } catch (error) {
+            throw hostError || error;
         }
-        platform.shellOpenPath(folderPath);
     },
 
     openPath: async (filePath) => {
@@ -2096,29 +2494,57 @@ window.services = {
         if (process.platform === 'win32') {
             const normalized = filePath.replace(/\//g, '\\');
             const target = fs.existsSync(normalized) ? normalized : path.dirname(normalized);
-            spawn('explorer.exe', ['/select,', target], { windowsHide: true });
+            const explorerExe = path.join(process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows', 'explorer.exe');
+            await spawnDetachedChecked(explorerExe, ['/select,', target], { windowsHide: true });
             return;
         }
         if (process.platform === 'darwin') {
-            spawn('open', ['-R', filePath]);
+            await spawnDetachedChecked('open', ['-R', filePath]);
             return;
         }
         platform.shellOpenPath(path.dirname(filePath));
     },
 
-    openInEditor: async (path, editor = 'code') => {
+    openInEditor: async (targetPath, editor = 'code') => {
+        const pathToOpen = stripOuterQuotes(targetPath);
+        if (!pathToOpen) throw new Error('Editor target path is empty');
+
+        const requestedEditor = stripOuterQuotes(editor) || 'code';
         // Validate editor: must be a simple command name or an absolute file path
-        const isAbsolutePath = require('path').isAbsolute(editor);
-        const isSimpleName = /^[a-zA-Z0-9_\-]+$/.test(editor);
+        const isAbsolutePath = path.isAbsolute(requestedEditor);
+        const isSimpleName = /^[a-zA-Z0-9_.+\-]+$/.test(requestedEditor);
         if (!isAbsolutePath && !isSimpleName) {
-            console.error(`Disallowed editor: ${editor}`);
+            throw new Error(`Disallowed editor: ${requestedEditor}`);
+        }
+
+        if (process.platform === 'win32') {
+            const executable = isAbsolutePath
+                ? resolveWindowsExecutableFile(requestedEditor)
+                : resolveWindowsEditorCommand(requestedEditor);
+            if (!executable) {
+                throw new Error(`找不到编辑器程序: ${requestedEditor}`);
+            }
+            const ext = path.extname(executable).toLowerCase();
+            if (ext === '.cmd' || ext === '.bat') {
+                await spawnWindowsCommandFile(executable, [pathToOpen]);
+                return;
+            }
+            await spawnDetachedChecked(executable, [pathToOpen]);
             return;
         }
-        spawn(editor, [path], { shell: false });
+
+        try {
+            await spawnDetachedChecked(requestedEditor, [pathToOpen]);
+        } catch (error) {
+            if (error && error.code === 'ENOENT') {
+                throw new Error(`未找到编辑器命令 "${requestedEditor}"。请在「设置 → 编辑器管理」中配置可执行文件路径，或确保该命令已加入 PATH。`);
+            }
+            throw error;
+        }
     },
 
     getAppVersion: async () => {
-        return "1.7.0";
+        return "1.12.1";
     },
 
     installUpdate: async (url) => {
@@ -2155,7 +2581,7 @@ window.services = {
             });
 
             try {
-                execSync('where powershell', { stdio: 'ignore' });
+                await runCmd('where powershell');
                 terminals.push({
                     id: 'powershell',
                     name: 'PowerShell'
@@ -2163,7 +2589,7 @@ window.services = {
             } catch (e) {}
 
             try {
-                execSync('where pwsh', { stdio: 'ignore' });
+                await runCmd('where pwsh');
                 terminals.push({
                     id: 'pwsh',
                     name: 'PowerShell 7 (pwsh)'
@@ -2337,79 +2763,117 @@ window.services = {
     listUsedPorts: async () => {
         return new Promise((resolve, reject) => {
             if (process.platform === 'win32') {
-                // Windows: Use PowerShell Get-NetTCPConnection + Get-NetUDPEndpoint
-                const script = `
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-$ports = @()
-$ports += Get-NetTCPConnection -ErrorAction SilentlyContinue | ForEach-Object {
-  [pscustomobject]@{
-    Protocol = 'TCP'
-    LocalAddress = if ($_.LocalAddress) { $_.LocalAddress.ToString() } else { '' }
-    LocalPort = $_.LocalPort
-    RemoteAddress = if ($_.RemoteAddress) { $_.RemoteAddress.ToString() } else { '' }
-    RemotePort = $_.RemotePort
-    State = if ($_.State) { $_.State.ToString() } else { 'UNKNOWN' }
-    OwningProcess = $_.OwningProcess
-  }
-}
-$ports += Get-NetUDPEndpoint -ErrorAction SilentlyContinue | ForEach-Object {
-  [pscustomobject]@{
-    Protocol = 'UDP'
-    LocalAddress = if ($_.LocalAddress) { $_.LocalAddress.ToString() } else { '' }
-    LocalPort = $_.LocalPort
-    RemoteAddress = ''
-    RemotePort = $null
-    State = 'LISTEN'
-    OwningProcess = $_.OwningProcess
-  }
-}
-$processIds = @{}
-$ports | ForEach-Object { $processIds[[int]$_.OwningProcess] = $true }
-$procs = @{}
-if ($processIds.Count -gt 0) {
-  Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    $processIds.ContainsKey([int]$_.ProcessId)
-  } | ForEach-Object {
-    $procs[$_.ProcessId] = @{ Name = $_.Name; Path = $_.ExecutablePath; Cmd = $_.CommandLine }
-  }
-}
-$result = $ports | ForEach-Object {
-  $p = $procs[$_.OwningProcess]
-  [pscustomobject]@{
-    protocol = $_.Protocol
-    local_address = $_.LocalAddress
-    local_port = $_.LocalPort
-    remote_address = if ($_.RemoteAddress -and $_.RemoteAddress -ne '') { $_.RemoteAddress } else { $null }
-    remote_port = $_.RemotePort
-    state = $_.State.ToUpper()
-    pid = $_.OwningProcess
-    process_name = if ($p) { $p.Name } else { $null }
-    executable_path = if ($p) { $p.Path } else { $null }
-    command_line = if ($p) { $p.Cmd } else { $null }
-  }
-} | Sort-Object local_port, protocol, pid
-$result | ConvertTo-Json -Compress`;
-
+                // Windows: netstat 拿端口（约 100ms），进程信息用一次 PowerShell CIM 查询补齐，两者并行
+                const netstatPath = path.join(
+                    process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows',
+                    'System32', 'netstat.exe',
+                );
+                const netstatCommand = fs.existsSync(netstatPath) ? netstatPath : 'netstat.exe';
+                const runNetstat = new Promise((resolveNetstat, rejectNetstat) => {
+                    execFile(netstatCommand, ['-ano'], {
+                        maxBuffer: 50 * 1024 * 1024,
+                        windowsHide: true,
+                        encoding: 'utf8',
+                    }, (error, stdout) => {
+                        if (error && !stdout) return rejectNetstat(error);
+                        resolveNetstat(stdout || '');
+                    });
+                });
                 const powershellPath = path.join(
                     process.env.SystemRoot || 'C:\\Windows',
                     'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe',
                 );
                 const powershellCommand = fs.existsSync(powershellPath) ? powershellPath : 'powershell.exe';
-                execFile(powershellCommand, ['-NoProfile', '-NonInteractive', '-Command', script], {
-                    maxBuffer: 50 * 1024 * 1024,
-                    windowsHide: true,
-                    encoding: 'utf8',
-                }, (error, stdout) => {
-                    if (error) return reject(error);
+                const processScript = `
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Get-CimInstance Win32_Process -ErrorAction SilentlyContinue -Property ProcessId, Name, ExecutablePath, CommandLine |
+  Select-Object ProcessId, Name, ExecutablePath, CommandLine |
+  ConvertTo-Json -Compress`;
+                const runProcesses = new Promise((resolveProcesses) => {
+                    execFile(powershellCommand, ['-NoProfile', '-NonInteractive', '-Command', processScript], {
+                        maxBuffer: 50 * 1024 * 1024,
+                        windowsHide: true,
+                        encoding: 'utf8',
+                    }, (error, stdout) => {
+                        if (error || !stdout) return resolveProcesses(new Map());
+                        try {
+                            const trimmed = stdout.trim();
+                            if (!trimmed || trimmed === 'null') return resolveProcesses(new Map());
+                            const parsed = JSON.parse(trimmed);
+                            const list = Array.isArray(parsed) ? parsed : [parsed];
+                            const map = new Map();
+                            for (const proc of list) {
+                                if (!proc || proc.ProcessId === undefined || proc.ProcessId === null) continue;
+                                map.set(Number(proc.ProcessId), proc);
+                            }
+                            resolveProcesses(map);
+                        } catch (_) {
+                            resolveProcesses(new Map());
+                        }
+                    });
+                });
+
+                Promise.all([runNetstat, runProcesses]).then(([netstatOutput, processMap]) => {
                     try {
-                        const trimmed = (stdout || '').trim();
-                        if (!trimmed || trimmed === 'null') return resolve([]);
-                        const parsed = JSON.parse(trimmed);
-                        resolve(Array.isArray(parsed) ? parsed : [parsed]);
+                        const parseEndpointToken = (token) => {
+                            const match = /^\[?(.*?)\]?:(\d+|\*)$/.exec(token || '');
+                            if (!match) return { address: '', port: null };
+                            return {
+                                address: match[1] === '*' ? '' : match[1],
+                                port: match[2] === '*' ? null : Number(match[2]),
+                            };
+                        };
+                        const entries = [];
+                        const seen = new Set();
+                        for (const rawLine of netstatOutput.split(/\r?\n/)) {
+                            const line = rawLine.trim();
+                            if (!line) continue;
+                            const parts = line.split(/\s+/);
+                            const protocol = parts[0];
+                            if (protocol !== 'TCP' && protocol !== 'UDP') continue;
+                            let localToken, remoteToken, state, pidToken;
+                            if (protocol === 'TCP') {
+                                if (parts.length < 5) continue;
+                                [, localToken, remoteToken, state, pidToken] = parts;
+                                state = state.toUpperCase();
+                                if (state === 'LISTENING') state = 'LISTEN';
+                            } else {
+                                if (parts.length < 4) continue;
+                                [, localToken, remoteToken, pidToken] = parts;
+                                state = 'LISTEN';
+                            }
+                            const local = parseEndpointToken(localToken);
+                            if (local.port === null) continue;
+                            const remote = parseEndpointToken(remoteToken);
+                            const pid = Number(pidToken);
+                            const proc = processMap.get(pid);
+                            const entry = {
+                                protocol,
+                                local_address: local.address,
+                                local_port: local.port,
+                                remote_address: remote.address || null,
+                                remote_port: remote.port,
+                                state,
+                                pid: Number.isFinite(pid) ? pid : null,
+                                process_name: proc ? proc.Name || null : null,
+                                executable_path: proc ? proc.ExecutablePath || null : null,
+                                command_line: proc ? proc.CommandLine || null : null,
+                            };
+                            const key = `${entry.protocol}|${entry.local_address}|${entry.local_port}|${entry.pid || 0}|${entry.remote_address || ''}|${entry.remote_port || 0}`;
+                            if (seen.has(key)) continue;
+                            seen.add(key);
+                            entries.push(entry);
+                        }
+                        entries.sort((a, b) =>
+                            (a.local_port - b.local_port) ||
+                            a.protocol.localeCompare(b.protocol) ||
+                            ((a.pid || 0) - (b.pid || 0))
+                        );
+                        resolve(entries);
                     } catch (e) {
                         reject(new Error('Failed to parse port data: ' + e.message));
                     }
-                });
+                }).catch(reject);
             } else if (process.platform === 'darwin') {
                 // macOS: Use lsof
                 exec('lsof -i -n -P', { maxBuffer: 50 * 1024 * 1024 }, (error, stdout) => {
@@ -2556,18 +3020,25 @@ $result | ConvertTo-Json -Compress`;
     // ─── Git ─────────────────────────────────────────────────────────────────
 
     gitCheck: async (projectPath) => {
+        if (!fs.existsSync(projectPath)) {
+            throw new Error(`Project path is not accessible: ${projectPath}`);
+        }
+        // Only roots qualify. Worktrees and submodules have a .git file instead of a directory.
+        if (!fs.existsSync(path.join(projectPath, '.git'))) return false;
+        let result;
         try {
-            const result = execFileSync('git', ['rev-parse', '--show-toplevel'], {
-                cwd: projectPath,
-                stdio: ['pipe', 'pipe', 'pipe'],
-                windowsHide: true,
-            });
-            const requestedPath = fs.realpathSync(projectPath);
-            const repoRootPath = fs.realpathSync(result.toString().trim());
-            return process.platform === 'win32'
-                ? requestedPath.toLowerCase() === repoRootPath.toLowerCase()
-                : requestedPath === repoRootPath;
-        } catch (e) {
+            result = await readGit(projectPath, ['rev-parse', '--show-toplevel']);
+        } catch (error) {
+            if (typeof error?.code === 'number' && !error.killed) return false;
+            throw error;
+        }
+        const topLevel = result.trim();
+        if (!topLevel) return false;
+        try {
+            const requested = fs.realpathSync(projectPath);
+            const root = fs.realpathSync(topLevel);
+            return process.platform === 'win32' ? requested.toLowerCase() === root.toLowerCase() : requested === root;
+        } catch (_) {
             return false;
         }
     },
@@ -2577,59 +3048,18 @@ $result | ConvertTo-Json -Compress`;
     },
 
     gitSummary: async (projectPath) => {
-        const runGit = (args) => execFileSync('git', args, { cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true }).toString().trim();
-        const runGitSafe = (args, fallback = '') => {
-            try { return runGit(args); } catch { return fallback; }
-        };
-
-        const branchRaw = runGitSafe(['branch', '--show-current']);
-        const isDetached = branchRaw === '';
+        const { files, head, upstream } = await readGitSnapshot(projectPath);
+        const isDetached = !head || head === '(detached)';
         const branch = isDetached
-            ? (runGitSafe(['rev-parse', '--short', 'HEAD']) || 'HEAD')
-            : branchRaw;
-
-        let ahead = 0, behind = 0, hasRemote = false, remoteName = null, upstream = null;
-
-        if (!isDetached) {
-            const remote = runGitSafe(['config', `branch.${branchRaw}.remote`]);
-            if (remote) {
-                hasRemote = true;
-                remoteName = remote;
-                const upRef = runGitSafe(['rev-parse', '--abbrev-ref', `${branchRaw}@{upstream}`]);
-                if (upRef) upstream = upRef;
-                const track = runGitSafe(['rev-list', '--left-right', '--count', `${branchRaw}@{upstream}...HEAD`]);
-                if (track) {
-                    const parts = track.split(/\s+/);
-                    if (parts.length === 2) {
-                        behind = parseInt(parts[0]) || 0;
-                        ahead = parseInt(parts[1]) || 0;
-                    }
-                }
-            }
-        }
-
-        // 状态计数与冲突
-        let stagedCount = 0, unstagedCount = 0, untrackedCount = 0, conflictedCount = 0;
-        try {
-            const porcelain = execSync('git status --porcelain=v1 -uall', {
-                cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
-            for (const line of porcelain.split('\n')) {
-                if (line.length < 3) continue;
-                const x = line[0], y = line[1];
-                if ((x === 'U' || y === 'U') || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
-                    conflictedCount++;
-                    continue;
-                }
-                if (x === '?' && y === '?') { untrackedCount++; continue; }
-                if (x !== ' ' && x !== '?') stagedCount++;
-                if (y !== ' ' && y !== '?') unstagedCount++;
-            }
-        } catch (_) {}
-
-        // 进行中操作
+            ? ((await readGit(projectPath, ['rev-parse', '--short', 'HEAD']).then(value => value.trim(), () => 'HEAD')) || 'HEAD')
+            : head;
+        const remoteName = isDetached || !branch ? null : await readGit(projectPath, ['config', '--get', `branch.${branch}.remote`])
+            .then(value => value.trim() || null, error => {
+                if (typeof error?.code === 'number' && !error.killed) return null;
+                throw error;
+            });
         let operationState = null;
-        const gitDir = runGitSafe(['rev-parse', '--git-dir']);
+        const gitDir = (await readGit(projectPath, ['rev-parse', '--git-dir'])).trim();
         if (gitDir) {
             const base = path.isAbsolute(gitDir) ? gitDir : path.join(projectPath, gitDir);
             if (fs.existsSync(path.join(base, 'MERGE_HEAD'))) operationState = 'merge';
@@ -2645,71 +3075,21 @@ $result | ConvertTo-Json -Compress`;
         return {
             branch,
             is_detached: isDetached,
-            ahead,
-            behind,
-            has_remote: hasRemote,
+            ahead: files.ahead,
+            behind: files.behind,
+            has_remote: !!remoteName,
             remote_name: remoteName,
             upstream,
-            has_conflicts: conflictedCount > 0,
-            conflicted_count: conflictedCount,
-            staged_count: stagedCount,
-            unstaged_count: unstagedCount,
-            untracked_count: untrackedCount,
+            has_conflicts: files.conflicted.length > 0,
+            conflicted_count: files.conflicted.length,
+            staged_count: files.staged.length,
+            unstaged_count: files.unstaged.length,
+            untracked_count: files.untracked.length,
             operation_state: operationState,
         };
     },
 
-    gitStatus: async (projectPath) => {
-        let output;
-        try {
-            output = execSync('git status --porcelain=v1 -uall', {
-                cwd: projectPath, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
-        } catch (e) {
-            output = e.stdout ? e.stdout.toString() : '';
-        }
-
-        const staged = [], unstaged = [], untracked = [], conflicted = [];
-
-        for (const line of output.split('\n')) {
-            if (line.length < 3) continue;
-            const x = line[0], y = line[1];
-            const filePath = line.substring(3);
-
-            let actualPath = filePath, oldPath = null;
-            if (filePath.includes(' -> ')) {
-                const parts = filePath.split(' -> ');
-                oldPath = parts[0];
-                actualPath = parts[1];
-            }
-
-            // Conflicts
-            if ((x === 'U' || y === 'U') || (x === 'A' && y === 'A') || (x === 'D' && y === 'D')) {
-                conflicted.push({ path: actualPath, status: 'conflicted', staged: false, old_path: oldPath });
-                continue;
-            }
-
-            // Untracked
-            if (x === '?' && y === '?') {
-                untracked.push({ path: actualPath, status: 'untracked', staged: false, old_path: null });
-                continue;
-            }
-
-            // Staged
-            if (x !== ' ' && x !== '?') {
-                const statusMap = { M: 'modified', A: 'added', D: 'deleted', R: 'renamed', C: 'copied' };
-                staged.push({ path: actualPath, status: statusMap[x] || 'modified', staged: true, old_path: oldPath });
-            }
-
-            // Unstaged
-            if (y !== ' ' && y !== '?') {
-                const statusMap = { M: 'modified', D: 'deleted' };
-                unstaged.push({ path: actualPath, status: statusMap[y] || 'modified', staged: false, old_path: oldPath });
-            }
-        }
-
-        return { staged, unstaged, untracked, conflicted };
-    },
+    gitStatus: async (projectPath) => (await readGitSnapshot(projectPath)).files,
 
     gitStage: async (projectPath, files) => {
         return execFileSync('git', ['add', '--'].concat(files), { cwd: projectPath, windowsHide: true }).toString();
@@ -3026,46 +3406,35 @@ $result | ConvertTo-Json -Compress`;
     },
 
     gitOwnCommits: async (projectPath, since, until) => {
-        function readGitConfig(key) {
-            try {
-                const localValue = execFileSync('git', ['config', '--get', key], {
-                    cwd: projectPath, windowsHide: true
-                }).toString().trim();
-                if (localValue) return localValue;
-            } catch (_) {}
-
-            try {
-                const globalValue = execFileSync('git', ['config', '--global', '--get', key], {
-                    windowsHide: true
-                }).toString().trim();
-                if (globalValue) return globalValue;
-            } catch (_) {}
-
-            return undefined;
-        }
-
-        const identity = {
-            name: readGitConfig('user.name'),
-            email: readGitConfig('user.email'),
-        };
+        const identity = await readOwnGitIdentity(projectPath);
         if (!identity.name && !identity.email) {
             throw new Error('No Git author identity configured.');
         }
 
-        let output;
+        const sinceTime = parseCommitBoundary(since);
+        const untilTime = parseCommitBoundary(until);
+        const authorFilter = identity.email || identity.name;
+        let output = '';
         try {
-            output = execFileSync('git', [
+            // Git's --since/--until filter by committer date, which drops commits authored in
+            // the target month but rebased/amended later. Filter by author in git and apply the
+            // author-date range below to stay consistent with the Rust backend.
+            output = await readGit(projectPath, [
                 '--no-pager',
                 'log',
                 '--all',
+                '--fixed-strings',
+                '--regexp-ignore-case',
+                `--author=${authorFilter}`,
                 '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s'
-            ], {
-                cwd: projectPath, windowsHide: true, maxBuffer: 10 * 1024 * 1024
-            }).toString();
+            ], { timeout: 30000 });
         } catch (e) {
-            output = e.stdout ? e.stdout.toString() : '';
+            if (e && (e.killed || e.code === 'ETIMEDOUT')) throw e;
+            const stdout = e && e.stdout;
+            output = stdout ? stdout.toString() : '';
         }
 
+        const normalizedEmail = identity.email ? identity.email.toLowerCase() : '';
         const commits = [];
         for (const line of output.split('\n')) {
             const parts = line.split('\x1f');
@@ -3074,9 +3443,10 @@ $result | ConvertTo-Json -Compress`;
             const author = parts[2];
             const email = parts[3];
             const date = parts[4];
-            if (date < since || date >= until) continue;
-            const matched = identity.email
-                ? email.toLowerCase() === identity.email.toLowerCase()
+            const timestamp = new Date(date).getTime();
+            if (!(timestamp >= sinceTime && timestamp < untilTime)) continue;
+            const matched = normalizedEmail
+                ? email.toLowerCase() === normalizedEmail
                 : author === identity.name;
             if (!matched) continue;
 
@@ -3438,12 +3808,13 @@ $result | ConvertTo-Json -Compress`;
         }
 
         // 解析 node 目录
-        let nodeDir = checkPath;
-        try {
-            if (fs.existsSync(checkPath) && fs.statSync(checkPath).isFile()) {
-                nodeDir = path.dirname(checkPath);
-            }
-        } catch (_) {}
+        const nodeDir = resolveTerminalNodeDir(checkPath);
+        const executionNodeDir = resolveTerminalNodeDir(nodePath) || nodeDir;
+        const cli = resolvePmCli(nodeDir, pm);
+        if (cli) {
+            const node = path.join(executionNodeDir, process.platform === 'win32' ? 'node.exe' : 'node');
+            return { available: true, commandPath: `"${node}" "${cli}"`, reason: null };
+        }
 
         // 在 nodeDir 中查找包管理器
         const isWin = process.platform === 'win32';

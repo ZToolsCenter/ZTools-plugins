@@ -94,6 +94,10 @@ const activeOperationLabel = computed(() => {
 
   return labelMap[kind] || t('git.loading');
 });
+const operationStatusText = computed(() => isCancelling.value
+  ? t('git.operationCancelling')
+  : t('git.operationInProgress', { action: activeOperationLabel.value })
+);
 
 const operationBannerText = computed(() => {
   const state = operationState.value;
@@ -191,8 +195,8 @@ async function handleCancel() {
 <template>
   <div class="git-toolbar">
     <!-- Branch chip -->
-    <button class="branch-chip" @click="emit('open-branch-dialog')" :title="t('git.switchBranch')">
-      <div class="i-mdi-source-branch text-xs text-blue-500" />
+    <button type="button" class="branch-chip" @click="emit('open-branch-dialog')" :title="`${t('git.switchBranch')} · ${summary?.branch || 'HEAD'}`">
+      <div class="i-mdi-source-branch text-xs text-blue-500 shrink-0" aria-hidden="true" />
       <span class="app-text-control font-medium text-slate-700 dark:text-slate-300 max-w-[140px] truncate">
         {{ summary?.branch || 'HEAD' }}
       </span>
@@ -215,7 +219,13 @@ async function handleCancel() {
       </template>
     </button>
 
-    <div class="flex-1" />
+    <slot name="tabs" />
+
+    <span v-if="isLoading" class="status-pill" role="status" :title="operationStatusText">
+      <div class="i-mdi-loading animate-spin text-xs shrink-0" aria-hidden="true" />
+      <span class="truncate">{{ operationStatusText }}</span>
+    </span>
+    <div class="git-toolbar-spacer" />
 
     <!-- 智能主操作：干净工作区时突出 Push/Pull -->
     <button
@@ -224,9 +234,10 @@ async function handleCancel() {
       :disabled="isLoading"
       class="toolbar-smart toolbar-smart-push"
       :title="t('git.pushN', { count: summary?.ahead || 0 })"
+      :aria-label="t('git.pushN', { count: summary?.ahead || 0 })"
     >
-      <div class="i-mdi-arrow-up-bold text-xs" />
-      {{ t('git.pushN', { count: summary?.ahead || 0 }) }}
+      <div class="i-mdi-arrow-up-bold text-xs" aria-hidden="true" />
+      <span class="toolbar-smart-label">{{ t('git.pushN', { count: summary?.ahead || 0 }) }}</span>
     </button>
     <button
       v-else-if="canSmartPull"
@@ -234,9 +245,10 @@ async function handleCancel() {
       :disabled="isLoading"
       class="toolbar-smart toolbar-smart-pull"
       :title="t('git.pullN', { count: summary?.behind || 0 })"
+      :aria-label="t('git.pullN', { count: summary?.behind || 0 })"
     >
-      <div class="i-mdi-arrow-down-bold text-xs" />
-      {{ t('git.pullN', { count: summary?.behind || 0 }) }}
+      <div class="i-mdi-arrow-down-bold text-xs" aria-hidden="true" />
+      <span class="toolbar-smart-label">{{ t('git.pullN', { count: summary?.behind || 0 }) }}</span>
     </button>
     <span
       v-else-if="isDiverged"
@@ -319,43 +331,32 @@ async function handleCancel() {
     </div>
   </div>
 
-  <div v-if="isLoading" class="git-toolbar-status">
-    <span class="status-pill">
-      <div class="i-mdi-loading animate-spin text-xs" />
-      {{ t('git.operationInProgress', { action: activeOperationLabel }) }}
-    </span>
-    <button
-      v-if="isCancellable"
-      @click="handleCancel"
-      :disabled="isCancelling"
-      class="status-cancel"
-    >
-      {{ isCancelling ? t('git.operationCancelling') : t('common.cancel') }}
-    </button>
-  </div>
 </template>
 
 <style scoped>
 .git-toolbar {
   display: flex;
+  flex-shrink: 0;
+  flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--app-toolbar-gap);
+  padding: var(--app-toolbar-padding-y) var(--app-toolbar-padding-x);
+  overflow-x: auto;
+  scrollbar-width: thin;
   border-bottom: 1px solid var(--app-border);
   background: var(--app-surface-raised);
 }
-.git-toolbar-status,
+.git-toolbar-spacer {
+  flex: 1;
+}
 .git-op-banner {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 12px 8px;
+  padding: var(--app-toolbar-padding-y) var(--app-toolbar-padding-x);
   border-bottom: 1px solid var(--app-border);
   background: var(--app-surface-raised);
-}
-.git-op-banner {
-  background: color-mix(in srgb, var(--app-warning, #f59e0b) 10%, var(--app-surface-raised));
 }
 .op-text {
   display: inline-flex;
@@ -395,33 +396,20 @@ async function handleCancel() {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 4px 10px;
-  border-radius: 999px;
-  font-size: var(--app-font-control);
-  color: var(--app-text-secondary);
-  background: var(--app-primary-soft);
-}
-.status-cancel {
-  border: none;
-  background: transparent;
-  color: var(--app-danger);
-  font-size: var(--app-font-control);
-  font-weight: 600;
-  cursor: pointer;
-}
-.status-cancel:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+  color: var(--app-text-muted);
+  font-size: var(--app-font-meta);
 }
 .branch-chip {
   display: flex;
   align-items: center;
+  min-width: 56px;
   gap: 6px;
   padding: 6px 12px;
   border: 1px solid var(--app-border);
   border-radius: var(--app-radius-lg);
   background: var(--app-surface-soft);
   color: var(--app-text-secondary);
+  white-space: nowrap;
   cursor: pointer;
   transition:
     background-color var(--app-duration-fast) var(--app-ease),
@@ -438,6 +426,9 @@ async function handleCancel() {
 .toolbar-smart {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-height: var(--app-toolbar-control-size);
   gap: 4px;
   padding: 5px 10px;
   border-radius: 8px;
@@ -446,6 +437,10 @@ async function handleCancel() {
   font-weight: 600;
   cursor: pointer;
   color: white;
+  white-space: nowrap;
+}
+.toolbar-smart-label {
+  display: var(--git-toolbar-action-label, inline);
 }
 .toolbar-smart:disabled {
   opacity: 0.45;
@@ -463,14 +458,16 @@ async function handleCancel() {
   border-radius: 999px;
   background: color-mix(in srgb, var(--app-danger) 10%, transparent);
   color: var(--app-danger);
+  white-space: nowrap;
 }
 .toolbar-action {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 32px;
-  height: 32px;
+  flex-shrink: 0;
+  width: var(--app-toolbar-control-size);
+  height: var(--app-toolbar-control-size);
   border-radius: 10px;
   cursor: pointer;
   transition:
