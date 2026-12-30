@@ -1,29 +1,154 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-skillstack-workspace="3">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="./logo.png" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>SkillStack · 技能工作台</title>
-    <script src="./agent-paths.js"></script>
-    <script type="module" crossorigin src="./assets/index-ZD56cAN1.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-IKfOv5tW.css">
+    <link rel="stylesheet" href="./download-controls.css">
+    <link rel="stylesheet" href="./local-import-ui.css">
+    <link rel="stylesheet" href="./association-ui.css">
+    <link rel="stylesheet" href="./scan-roots-ui.css">
+    <link rel="stylesheet" href="./feedback-ui.css">
+    <link rel="stylesheet" href="./install-preview-ui.css">
+    <link rel="stylesheet" href="./ui/workspace.css">
+    <link rel="stylesheet" href="./ui/skill-docs.css">
+    <link rel="stylesheet" href="./ui/imports.css">
+    <link rel="stylesheet" href="./ui/dialog-detail.css">
+    <script defer src="./agent-paths.js"></script>
+    <script defer src="./feedback-ui.js"></script>
+    <script defer src="./vendor/marked.umd.js"></script>
+    <script defer src="./ui/skill-docs.js"></script>
+    <script defer src="./download-controls.js"></script>
+    <script defer src="./local-import-ui.js"></script>
+    <script defer src="./association-ui.js"></script>
+    <script defer src="./scan-roots-ui.js"></script>
+    <script defer src="./install-preview-ui.js"></script>
+    <script defer src="./ui/imports.js"></script>
+    <script defer src="./ui/workspace.js"></script>
   </head>
   <body>
-    <div id="app"></div>
-    <link rel="stylesheet" href="./download-controls.css">
-    <script defer src="./download-controls.js"></script>
-    <link rel="stylesheet" href="./local-import-ui.css">
-    <script defer src="./local-import-ui.js"></script>
-    <link rel="stylesheet" href="./association-ui.css">
-    <script defer src="./association-ui.js"></script>
-    <link rel="stylesheet" href="./import-menu.css">
-    <script defer src="./import-menu.js"></script>
-    <link rel="stylesheet" href="./scan-roots-ui.css">
-    <script defer src="./scan-roots-ui.js"></script>
-    <link rel="stylesheet" href="./feedback-ui.css">
-    <script defer src="./feedback-ui.js"></script>
-    <link rel="stylesheet" href="./install-preview-ui.css">
-    <script defer src="./install-preview-ui.js"></script>
+    <div id="ss-workspace">
+  <svg class="ss-symbols" xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true">
+    <symbol id="ss-icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="ss-icon-moon" viewBox="0 0 24 24"><path d="M20.5 15.5A8.8 8.8 0 0 1 8.5 3.6a9 9 0 1 0 12 11.9Z"/></symbol>
+    <symbol id="ss-icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="ss-icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></symbol>
+    <symbol id="ss-icon-refresh" viewBox="0 0 24 24"><path d="M20 8a8 8 0 0 0-14-1L4 9m0-5v5h5m-5 7a8 8 0 0 0 14 1l2-2m0 5v-5h-5"/></symbol>
+    <symbol id="ss-icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="ss-icon-stack" viewBox="0 0 24 24"><path d="m3 8 9-5 9 5-9 5zm0 4 9 5 9-5M3 16l9 5 9-5"/></symbol>
+    <symbol id="ss-icon-link" viewBox="0 0 24 24"><path d="m9 15 6-6m-5 9-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m-2 4a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1"/></symbol>
+    <symbol id="ss-icon-unlink" viewBox="0 0 24 24"><path d="M8 16H7a4 4 0 0 1 0-8h2m6 0h2a4 4 0 0 1 0 8h-2M5 3l14 18"/></symbol>
+    <symbol id="ss-icon-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 1 1 8 0v3m-4 4v3"/></symbol>
+    <symbol id="ss-icon-edit" viewBox="0 0 24 24"><path d="m4 15 11-11a2.8 2.8 0 0 1 4 4L8 19l-5 1zm9-9 4 4"/></symbol>
+    <symbol id="ss-icon-distribute" viewBox="0 0 24 24"><path d="M12 20v-7m0 0 5-5m-5 5L7 8M4 11V5h6m4 0h6v6"/></symbol>
+    <symbol id="ss-icon-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13m-8 4v5m4-5v5"/></symbol>
+    <symbol id="ss-icon-chevron" viewBox="0 0 24 24"><path d="m10 6 6 6-6 6"/></symbol>
+    <symbol id="ss-icon-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="ss-icon-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r=".8"/><circle cx="12" cy="12" r=".8"/><circle cx="19" cy="12" r=".8"/></symbol>
+    <symbol id="ss-icon-panel" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M9 5v14"/></symbol>
+    <symbol id="ss-icon-arrow" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+  </svg>
+
+  <header id="ss-top" aria-label="SkillStack 工具栏">
+    <div class="ss-brand">
+      <img class="ss-logo" src="./logo.png" alt="" width="37" height="37">
+      <b>SkillStack</b>
+      <span class="ss-version">3.0</span>
+    </div>
+    <div id="ss-top-actions">
+      <button class="ss-btn ss-icon-btn" id="ss-refresh" type="button" title="刷新" aria-label="刷新技能库">
+        <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-refresh"/></svg>
+      </button>
+      <button class="ss-btn ss-icon-btn" id="ss-theme" type="button" title="切换主题" aria-label="切换深浅主题" aria-pressed="false">
+        <svg class="ss-icon ss-moon" aria-hidden="true"><use href="#ss-icon-moon"/></svg>
+        <svg class="ss-icon ss-sun" aria-hidden="true"><use href="#ss-icon-sun"/></svg>
+      </button>
+      <button class="ss-btn ss-primary" id="ss-import" type="button" title="导入 Skill" aria-label="导入 Skill">
+        <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-plus"/></svg>
+        <span class="ss-import-label">导入</span>
+      </button>
+    </div>
+  </header>
+
+  <div id="ss-layout" data-left="panel">
+    <nav id="ss-nav" aria-label="技能筛选">
+      <div class="ss-side-heading">
+        <span class="ss-nav-heading">筛选</span>
+        <button class="ss-btn ss-icon-btn ss-quiet" id="ss-nav-toggle" type="button" aria-controls="ss-filters" aria-expanded="true" aria-label="收起筛选" title="收起筛选">
+          <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-panel"/></svg>
+        </button>
+      </div>
+      <div id="ss-filters"></div>
+      <div class="ss-nav-foot">
+        <button class="ss-filter" id="ss-settings" type="button" aria-label="目录与设置" title="目录与设置">
+          <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-folder"/></svg>
+          <span class="ss-nav-label">目录与设置</span>
+        </button>
+        <p>本机技能库 · Windows</p>
+      </div>
+    </nav>
+
+    <main id="ss-main">
+      <header class="ss-intro">
+        <p class="ss-intro-kicker">SKILLSTACK / LIBRARY</p>
+        <h1 id="ss-title">技能库</h1>
+        <p class="ss-intro-copy">浏览和整理不同客户端里的 Skill。</p>
+        <svg class="ss-intro-art" viewBox="0 0 230 115" aria-hidden="true">
+          <g fill="none" stroke="currentColor" stroke-width="1.25">
+            <path d="m44 77 76-38 76 38-76 38z" opacity=".27"/>
+            <path d="m44 52 76-38 76 38-76 38z" opacity=".44"/>
+            <path d="m44 27 76-38 76 38-76 38z" fill="currentColor" fill-opacity=".08"/>
+            <path d="M44 27v50M196 27v50M120 65v50" stroke-dasharray="3 5" opacity=".45"/>
+            <path d="M20 33v12m-6-6h12M211 62v12m-6-6h12" opacity=".55"/>
+          </g>
+        </svg>
+      </header>
+
+      <div id="ss-toolbar" role="search" aria-label="技能库搜索">
+        <label class="ss-search">
+          <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-search"/></svg>
+          <input id="ss-query" type="search" placeholder="搜索 Skill 名称或说明" aria-label="搜索 Skill" aria-keyshortcuts="/" autocomplete="off">
+          <kbd aria-hidden="true">/</kbd>
+        </label>
+      </div>
+
+      <div id="ss-list-head">
+        <div class="ss-list-summary" id="ss-browse-summary">
+          <span class="ss-collection-caption">技能卡片</span>
+          <span id="ss-count" role="status"></span>
+        </div>
+        <div class="ss-list-summary" id="ss-selection-summary" hidden>
+          <label class="ss-select-all" title="选择当前显示的可管理位置">
+            <input id="ss-all" type="checkbox" aria-label="选择当前显示的可管理位置">
+            <span>全选</span>
+          </label>
+          <span id="ss-selection-count" role="status" aria-live="polite"></span>
+        </div>
+        <div class="ss-list-actions">
+          <div id="ss-selection-actions" role="group" aria-label="批量操作" hidden>
+            <button class="ss-btn" id="ss-batch-update" type="button">检查更新</button>
+            <button class="ss-btn" id="ss-batch-distribute" type="button">分发</button>
+            <button class="ss-btn" id="ss-batch-remove" type="button">卸载</button>
+          </div>
+          <button class="ss-btn" id="ss-select" type="button" aria-pressed="false">多选</button>
+        </div>
+      </div>
+      <div id="ss-status" role="status" hidden></div>
+      <ul id="ss-list" aria-label="技能卡片" tabindex="0"></ul>
+    </main>
+  </div>
+
+  <button id="ss-shade" type="button" aria-label="关闭侧栏" tabindex="-1" hidden></button>
+  <aside id="ss-detail" role="dialog" aria-modal="true" aria-labelledby="ss-detail-title" hidden>
+    <header class="ss-side-heading">
+      <h2 id="ss-detail-title">技能详情</h2>
+      <button class="ss-btn ss-icon-btn ss-quiet" id="ss-detail-close" type="button" aria-label="关闭详情" title="关闭详情">
+        <svg class="ss-icon" aria-hidden="true"><use href="#ss-icon-close"/></svg>
+      </button>
+    </header>
+    <div id="ss-detail-body"></div>
+  </aside>
+</div>
   </body>
 </html>

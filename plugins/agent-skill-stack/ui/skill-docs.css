@@ -1,0 +1,49 @@
+.ss-doc-viewer { min-width: 0; max-width: 100%; }
+.ss-doc-files, .ss-doc-tools, .ss-doc-modes { display: flex; align-items: center; flex-wrap: wrap; gap: 3px; }
+.ss-doc-files { padding-bottom: 6px; border-bottom: 1px solid var(--ss-line); }
+.ss-doc-files .ss-btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.ss-doc-tools { justify-content: space-between; margin: 7px 0 9px; }
+.ss-doc-modes { padding: 2px; border-radius: 9px; background: var(--ss-soft); }
+.ss-doc-viewer :is(.ss-doc-files, .ss-doc-tools) .ss-btn { min-height: 29px; padding: 3px 8px; border: 0; border-radius: 7px; background: none; color: var(--ss-muted); font-size: 12px; }
+.ss-doc-viewer :is(.ss-doc-files, .ss-doc-tools) .ss-btn:is(:hover, [aria-pressed="true"]) { background: var(--ss-tint); color: var(--ss-accent-ink); }
+.ss-doc-viewer button[aria-pressed="true"] { font-weight: 700; }
+.ss-doc-copy-status { margin-block: 2px 6px; color: var(--ss-muted); font-size: 11px; }
+.ss-doc-copy-status:empty { margin: 0; }
+.ss-doc-clipboard { position: fixed; inset: 0 auto auto 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.ss-doc-content, .ss-doc-preview { min-width: 0; max-width: 100%; }
+.ss-doc-preview { color: var(--ss-ink); font-size: 13px; line-height: 1.63; overflow-wrap: anywhere; }
+:is(#ss-detail-body, #skill-docs) .ss-doc-preview :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 6px; color: var(--ss-ink); font-weight: 680; line-height: 1.35; letter-spacing: normal;
+}
+:is(#ss-detail-body, #skill-docs) .ss-doc-preview h1 { font-size: 19px; }
+:is(#ss-detail-body, #skill-docs) .ss-doc-preview h2 { font-size: 16px; }
+:is(#ss-detail-body, #skill-docs) .ss-doc-preview :is(h3, h4, h5, h6) { font-size: 13px; }
+.ss-doc-preview p, .ss-doc-preview :is(ul, ol) { margin: 6px 0; }
+.ss-doc-preview :is(ul, ol) { padding-inline-start: 1.55em; }
+.ss-doc-preview li + li { margin-top: 2px; }
+.ss-doc-task { margin: 0 5px 0 0; vertical-align: middle; }
+.ss-doc-preview blockquote { margin: 8px 0; padding: 4px 9px; border-inline-start: 3px solid var(--ss-line); background: var(--ss-bg); color: var(--ss-muted); }
+.ss-doc-preview hr { margin: 12px 0; border: 0; border-top: 1px solid var(--ss-line); }
+.ss-doc-preview :not(pre) > code { padding: 1px 3px; border-radius: 4px; background: var(--ss-tint); font: 11px/1.5 ui-monospace, Consolas, monospace; }
+.ss-doc-preview pre > code { padding: 0; background: none; color: inherit; font: inherit; }
+.ss-doc-viewer pre {
+  box-sizing: border-box; max-width: 100%; margin: 8px 0; padding: 10px 12px;
+  overflow: auto; overscroll-behavior-inline: contain; border: 0;
+  border-radius: 8px; background: var(--ss-gallery); color: var(--ss-ink);
+  font: 11.5px/1.6 ui-monospace, Consolas, monospace; tab-size: 4;
+}
+:is(#ss-detail-body, #skill-docs) .ss-doc-viewer :is(.ss-doc-code, .ss-doc-html) { max-height: none; white-space: pre; overflow-wrap: normal; }
+.ss-doc-viewer .ss-doc-source { max-height: 52vh; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ss-doc-table { max-width: 100%; margin: 8px 0; overflow-x: auto; overscroll-behavior-inline: contain; border-block: 1px solid var(--ss-line); }
+.ss-doc-table table { width: max-content; min-width: 100%; border-spacing: 0; font-size: 12px; }
+.ss-doc-table :is(th, td) { min-width: 46px; max-width: 260px; padding: 5px 8px; border-bottom: 1px solid var(--ss-line); text-align: left; }
+.ss-doc-table th { background: var(--ss-bg); }
+.ss-doc-table tbody tr:last-child td { border-bottom: 0; }
+.ss-doc-meta { padding: 5px 0; border-bottom: 1px solid var(--ss-line); color: var(--ss-muted); font-size: 11px; }
+.ss-doc-meta > summary { cursor: pointer; }
+:is(#ss-detail-body, #skill-docs) .ss-doc-preview button.ss-doc-link {
+  display: inline; padding: 0; border: 0; border-radius: 0; background: none;
+  color: var(--ss-accent-ink); font: inherit; text-align: inherit; text-decoration: underline;
+  text-underline-offset: 2px; white-space: normal; overflow-wrap: anywhere; cursor: pointer;
+}
+.ss-doc-image { color: var(--ss-muted); }

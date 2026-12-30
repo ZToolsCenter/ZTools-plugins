@@ -1,9 +1,0 @@
-node_modules/
-dist/
-*.zpx
-*.log
-.env
-.env.*
-.DS_Store
-Thumbs.db
-.test-registry-*/

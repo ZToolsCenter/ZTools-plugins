@@ -50,7 +50,7 @@ async function stagedStats(cloneDir, skills) {
   return { skillCount: skills.length, fileCount, totalBytes };
 }
 
-async function createInstallPlan(previewData, selectedSkillNames, targetPaths, { directoryClient, saved, resolveTarget }) {
+async function createInstallPlan(previewData, selectedSkillNames, targetPaths, { directoryClient, saved, resolveTarget, verifyDestination }) {
   if (!Array.isArray(selectedSkillNames) || !selectedSkillNames.length || !Array.isArray(targetPaths)) {
     throw new Error('请选择预览结果中的 Skill 和安装目标。');
   }
@@ -84,7 +84,7 @@ async function createInstallPlan(previewData, selectedSkillNames, targetPaths, {
     const { baseDir, label } = resolveTarget(id);
     const { actual, exists } = await resolveBase(path.resolve(baseDir));
     const entries = caseInsensitive && exists ? await fs.readdir(actual) : [];
-    targets.push({ label, actual, entries });
+    targets.push({ label, baseDir, actual, entries });
   }
   const destinations = [];
   const planned = new Map();
@@ -92,8 +92,9 @@ async function createInstallPlan(previewData, selectedSkillNames, targetPaths, {
   for (const skill of skills) {
     const name = path.basename(skill.name);
     if (!name || name === '.' || name === '..') continue;
-    for (const { label, actual, entries } of targets) {
+    for (const { label, baseDir, actual, entries } of targets) {
       const folder = entries.find(item => item.toLowerCase() === name.toLowerCase()) || name;
+      await verifyDestination?.(baseDir, folder);
       const requested = path.join(actual, folder);
       const key = caseInsensitive ? requested.toLowerCase() : requested;
       const previous = planned.get(key);

@@ -5,6 +5,7 @@ const { copyLegacyRegistry } = require('./registry-migration.cjs');
 const { parseGitHubSource, getGitHubTreeCandidates, readGitSource, displayGitSource } = require('./git-source.cjs');
 const { randomUUID } = require('node:crypto');
 const { createSkillUpdater, identifyTarget, fingerprint, isContentFingerprint, matchesDirectoryManifest } = require('./skill-update.cjs');
+const { isBackupStoragePath } = require('./backup-paths.cjs');
 
 /**
  * ZTools 预加载脚本 — AI-Skills管理器
@@ -83,14 +84,49 @@ const AGENT_CONFIGS = [
 ];
 
 const scanRoots = require('./scan-roots.cjs').createScanRoots({ dataDir: SKILLS_DIR, home: userHome });
-function allAgentConfigs() { return [...AGENT_CONFIGS, ...scanRoots.getPresets(), ...scanRoots.listSync()]; }
+const globalSkillsId = 'global-agents';
+const pathKey = value => process.platform === 'win32' ? path.normalize(value).toLowerCase() : path.normalize(value);
+function scanIdentity(value) {
+  try { return pathKey(fs.realpathSync(value)); } catch { return pathKey(value); }
+}
+const managedBuiltinIds = new Set(scanRoots.getPresetDefinitions().map(preset => preset.id));
+function extraScanConfigs(presets = scanRoots.getPresets()) {
+  return [...presets.flatMap(preset => {
+    if (!AGENT_CONFIGS.some(agent => agent.id === preset.id)) return [preset];
+    if (pathKey(preset.path) === pathKey(getPathForAgent(preset.id))) return [];
+    return [{ ...preset, id: `preset-${preset.id}` }];
+  }), ...scanRoots.listSync()];
+}
+function allAgentConfigs() {
+  return [...AGENT_CONFIGS, ...extraScanConfigs()];
+}
+function discoveryConfigs() {
+  const presets = scanRoots.getPresets();
+  const builtin = AGENT_CONFIGS.filter(agent => !managedBuiltinIds.has(agent.id) || presets.some(preset =>
+    preset.id === agent.id && pathKey(preset.path) === pathKey(getPathForAgent(agent.id))));
+  const result = [];
+  const seen = new Set();
+  const extras = extraScanConfigs(presets);
+  for (const config of [...extras.filter(agent => agent.id === globalSkillsId), ...builtin,
+    ...extras.filter(agent => agent.id !== globalSkillsId)]) {
+    const base = discoveryBase(config);
+    const identity = scanIdentity(base);
+    if (isBackupStoragePath(base) || isBackupStoragePath(identity)) continue;
+    if (seen.has(identity)) continue;
+    seen.add(identity); result.push(config);
+  }
+  return result;
+}
 // 解析多 Agent 框架路径
 function getPathForAgent(agentId) {
   const home = process.env.USERPROFILE || process.env.HOME || '/';
-  const conf = allAgentConfigs().find(a => a.id === agentId);
+  const conf = AGENT_CONFIGS.find(a => a.id === agentId) || allAgentConfigs().find(a => a.id === agentId);
   if (conf) {
-    return conf.scanOnly ? conf.path : path.join(home, ...conf.path.split('/'));
+    if (agentId === 'codex' && process.env.CODEX_HOME) return path.resolve(process.env.CODEX_HOME, 'skills');
+    if (agentId === 'claudecode' && process.env.CLAUDE_CONFIG_DIR) return path.resolve(process.env.CLAUDE_CONFIG_DIR, 'skills');
+    return path.isAbsolute(conf.path) ? conf.path : path.join(home, ...conf.path.split('/'));
   }
+  if (agentId === globalSkillsId) throw new Error('全局 Skill 目录未启用或不可用。');
   // 自定义路径安全校验：必须在用户主目录下，且不能包含路径穿越
   const resolved = path.resolve(agentId);
   if (!resolved.startsWith(home) || agentId.includes('..')) {
@@ -98,6 +134,12 @@ function getPathForAgent(agentId) {
   }
   return resolved;
 }
+
+function discoveryBase(config) {
+  return path.isAbsolute(config.path) ? config.path : getPathForAgent(config.id);
+}
+const registeredScanPaths = () => discoveryConfigs().map(discoveryBase);
+const managedRoots = () => allAgentConfigs().map(discoveryBase);
 
 // 确保目录和文件存在
 function ensureRegistry() {
@@ -249,6 +291,7 @@ async function getSkillsList() {
   const registryPromises = registry.map(async (skill) => {
     try {
       if (await fileExistsAsync(skill.localPath)) {
+        if (isBackupStoragePath(skill.localPath) || isBackupStoragePath(await fs.promises.realpath(skill.localPath))) return null;
         const metaPath = path.join(skill.localPath, 'metadata.json');
 
         if (await fileExistsAsync(metaPath)) {
@@ -292,9 +335,10 @@ async function getSkillsList() {
 
   // 2. 扫描所有 Agent 路径 (并发扫描)
   const normalize = p => p.toLowerCase().replace(/\\/g, '/');
+  const registeredIdentities = new Set(actualSkills.map(skill => scanIdentity(skill.localPath)));
 
-  const scanPromises = allAgentConfigs().map(async (agentConf) => {
-    const p = getPathForAgent(agentConf.id);
+  const scanPromises = discoveryConfigs().map(async (agentConf) => {
+    const p = discoveryBase(agentConf);
     try {
       if (!(await fileExistsAsync(p))) return [];
       const dirents = await fs.promises.readdir(p, { withFileTypes: true });
@@ -307,7 +351,8 @@ async function getSkillsList() {
           const normSkillPath = normalize(skillPath);
 
           // 检查是否已经在 registry 中处理过
-          if (!actualSkills.some(s => normalize(s.localPath) === normSkillPath)) {
+          if (!actualSkills.some(s => normalize(s.localPath) === normSkillPath) &&
+            (agentConf.id !== globalSkillsId || !registeredIdentities.has(scanIdentity(skillPath)))) {
             let sourceUrl = '未注册';
             const stats = await fs.promises.stat(skillPath);
             let installedAt = stats.birthtime.toISOString();
@@ -320,6 +365,8 @@ async function getSkillsList() {
 
             const metaPath = path.join(skillPath, 'metadata.json');
             const mdPath = path.join(skillPath, 'SKILL.md');
+            if (agentConf.id === globalSkillsId && !(await fs.promises.lstat(mdPath).catch(() => null))?.isFile() &&
+                !(await fs.promises.lstat(path.join(skillPath, 'skill.md')).catch(() => null))?.isFile()) return null;
 
             if (await fileExistsAsync(metaPath)) {
               try {
@@ -352,7 +399,6 @@ async function getSkillsList() {
               name: name,
               description: description,
               agent: agentConf.id,
-              scanOnly: !!agentConf.scanOnly,
               localPath: skillPath,
               sourceUrl: sourceUrl,
               sourcePath,
@@ -477,9 +523,9 @@ function estimateInstallFromPreview(previewData, selectedSkillNames, targetPaths
     directoryClient, saved,
     resolveTarget(id) {
       const config = allAgentConfigs().find(agent => agent.id === id);
-      if (config?.scanOnly) throw new Error('只读扫描目录不能作为安装目标');
       return { baseDir: getPathForAgent(id), label: config?.name || '自定义目录' };
-    }
+    },
+    verifyDestination: verifyWritableDestination
   });
 }
 
@@ -686,14 +732,13 @@ async function installSelected(previewData, selectedSkillNames, targetPaths, rep
       const gitSource = identity ? { ...previewData.gitSource, directoryKey: identity.key, treeSha: identity.treeSha } : previewData.gitSource || null;
 
       for (const tp of targetPaths) {
-        if (allAgentConfigs().find(agent => agent.id === tp)?.scanOnly) throw new Error('只读扫描目录不能作为安装目标');
         const baseDir = getPathForAgent(tp);
-        if (!fs.existsSync(baseDir)) fs.mkdirSync(baseDir, { recursive: true });
 
         // 安全过滤：防止路径穿越
         const safeName = path.basename(skill.name);
         if (!safeName || safeName === "." || safeName === "..") continue;
         const finalDir = path.join(baseDir, safeName);
+        const destination = await verifyWritableDestination(baseDir, safeName);
         window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { stage: 'install', state: 'start', label: skill.name } }));
         const expected = confirmedPlan?.destinations[destinationIndex++];
         const registry = readWritableRegistry();
@@ -701,7 +746,7 @@ async function installSelected(previewData, selectedSkillNames, targetPaths, rep
         const previous = registry[targetIndex];
         const now = new Date().toISOString();
         const newEntry = {
-          id: previous?.id ?? `${skill.name}_${Date.now()}`,
+          id: previous?.id ?? randomUUID(),
           name: skill.name,
           description: (typeof skill.description === 'string' ? skill.description : '') || '',
           localPath: finalDir,
@@ -714,8 +759,14 @@ async function installSelected(previewData, selectedSkillNames, targetPaths, rep
           updatedAt: now
         };
         const installed = await require('./install.cjs').installFolderAsync(sourcePath, baseDir, safeName, {
-          expectedDestination: expected?.destination,
+          expectedDestination: expected?.destination ?? destination,
           expectedBackup: expected?.willBackup,
+          beforeSwap: async () => {
+            if (pathKey(getPathForAgent(tp)) !== pathKey(baseDir) ||
+              pathKey(await verifyWritableDestination(baseDir, safeName)) !== pathKey(destination)) {
+              throw new Error('安装目标已变化，未替换。');
+            }
+          },
           onProgress: progress => {
             window.dispatchEvent(new CustomEvent('skill-task-progress', { detail: { ...progress, label: skill.name } }));
           },
@@ -764,7 +815,6 @@ function cancelPreview(tempDir) {
 }
 
 // ========== 手动更新：单项和批量共用同一条路径 ==========
-const readOnlyRoots = () => allAgentConfigs().filter(agent => agent.scanOnly).flatMap(agent => [agent.path, ...(agent.absolutePaths || [])]);
 const needsAssociation = () => Object.assign(new Error('无法确认 GitHub 分支、标签或 Skill 路径，请在该技能的「检查更新」入口指定来源。'), { code: 'UPDATE_SOURCE_REQUIRED' });
 
 function releaseRepository(value) {
@@ -809,7 +859,7 @@ async function previewSkillRelease(skillPath, repo, assetId, onProgress, signal)
   if (!Number.isSafeInteger(assetId) || assetId <= 0) throw new Error('请选择一个作者发布的 ZIP 附件。');
   const skill = (await getFreshSkills()).find(item => item.localPath === skillPath);
   if (!skill) throw new Error('找不到该技能记录，请刷新后重试。');
-  const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect: true });
+  const target = await identifyTarget(skill, managedRoots, { allowRedirect: true });
   const originalSource = releasePreviewSource(skill);
   const archive = await prepareRelease(releaseRepository(repo), assetId, onProgress, { inline: true, signal, previewOnly: true });
   if (archive.release.kind !== 'asset' || archive.release.assetId !== assetId) throw new Error('发行包已变化，请重新选择。');
@@ -981,7 +1031,7 @@ function getTrashItem() {
   } catch { return null; }
 }
 
-const backupRetention = require('./backup-retention.cjs').createBackupRetention({ readOnlyRoots, getTrashItem });
+const backupRetention = require('./backup-retention.cjs').createBackupRetention({ managedRoots, getTrashItem });
 async function reportBackup(installed, baseline, onProgress) {
   if (!installed.backupPath) return;
   const backup = await backupRetention.recordAndTrim(installed, baseline);
@@ -992,10 +1042,14 @@ async function reportBackup(installed, baseline, onProgress) {
 }
 
 const recovery = require('./skill-recovery.cjs').createSkillRecovery({
-  getSkills: getFreshSkills, readOnlyRoots, describe: extractDescription,
+  getSkills: getFreshSkills, managedRoots, describe: extractDescription,
   readRegistry: readWritableRegistry, writeRegistry: saveUpdateRegistry,
   invalidate: () => { CACHED_SKILLS = null; },
-  getTrashItem,
+  getTrashItem: () => {
+    const trash = getTrashItem();
+    if (!trash) return null;
+    return require('./windows-recycle.cjs').withWindowsRecycleFallback(trash);
+  },
   confirmUndo: ({ name, localPath, targetPath, backupPath, changesSource, currentSource, backupSource }) => window.skillStackFeedback?.confirmAction({
     title: '恢复此 Skill 的上一版？',
     message: '将用备份替换当前版本，并保留当前文件的副本。' + (changesSource ? ' 也会恢复备份中的来源关联，替换当前来源设置。' : ''),
@@ -1082,7 +1136,7 @@ async function replaceForUpdate({ skill, data, source, sourcePath, targetPath, c
 }
 
 const updater = createSkillUpdater({
-  getSkills: getFreshSkills, readOnlyRoots, getSource: getUpdateSource, replace: replaceForUpdate, cleanup: cancelPreview,
+  getSkills: getFreshSkills, managedRoots, getSource: getUpdateSource, replace: replaceForUpdate, cleanup: cancelPreview,
   confirmRedirect: details => window.skillStackFeedback?.confirmRedirect(details),
   confirmLocalChanges: details => window.skillStackFeedback?.confirmLocalChanges?.(details),
   confirmRelease: ({ skill, target, data, sourcePath, needsApproval, hasBaseline, identical }) => window.skillStackFeedback?.confirmAction({
@@ -1127,7 +1181,7 @@ async function batchDeleteSkills(skillIds) {
       if (result.status === 'cancelled') { results.skipped.push({ id, name: skills.get(id), error: '已取消卸载。' }); continue; }
       results.success.push(id);
     } catch (err) {
-      const group = ['READ_ONLY', 'TRASH_UNAVAILABLE'].includes(err.code) ? 'skipped' : 'failed';
+      const group = ['SCAN_ROOT_PROTECTED', 'TRASH_UNAVAILABLE'].includes(err.code) ? 'skipped' : 'failed';
       results[group].push({ id, name: skills.get(id), error: err.message });
     }
   }
@@ -1362,22 +1416,50 @@ function selectSavePath() {
   });
 }
 
+async function verifyWritableDestination(baseDir, safeName) {
+  const contains = (a, b) => {
+    const relative = path.relative(a, b);
+    return !relative || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+  };
+  // Resolve the nearest existing ancestor, so a missing base inside a linked root is checked too.
+  async function resolveFuture(value) {
+    try { return await fs.promises.realpath(value); }
+    catch (error) {
+      const parent = path.dirname(value);
+      if (error.code !== 'ENOENT' || parent === value) throw error;
+      return path.join(await resolveFuture(parent), path.basename(value));
+    }
+  }
+  const requested = path.join(baseDir, safeName);
+  const destination = path.join(await resolveFuture(baseDir), safeName);
+  if (isBackupStoragePath(requested) || isBackupStoragePath(destination)) throw new Error('不能将 Skill 安装或分发到备份目录。');
+  for (const root of managedRoots()) {
+    const realRoot = scanIdentity(root);
+    if ([root, realRoot].some(value => [requested, destination].some(target => contains(target, value)))) {
+      throw new Error('安装或分发不能覆盖扫描根目录，也不能覆盖包含扫描根目录的文件夹。');
+    }
+  }
+  return destination;
+}
+
 // ========== 分发技能到其他 Agent ==========
 async function distributeSkill(skillId, targetAgents) {
-  const all = await getSkillsList();
-  const skill = all.find(s => s.id === skillId);
+  const matches = (await getFreshSkills()).filter(item => item.id === skillId);
+  if (matches.length > 1) throw new Error('存在重复的 Skill 登记编号，未执行分发。');
+  const [skill] = matches;
   if (!skill) throw new Error("找不到该技能记录");
-
+  const source = await identifyTarget(skill, managedRoots, { allowRedirect: true });
   for (const agent of targetAgents) {
-    if (allAgentConfigs().find(item => item.id === agent)?.scanOnly) throw new Error('只读扫描目录不能作为分发目标');
+    const config = allAgentConfigs().find(item => item.id === agent);
+    if (!config) throw new Error('未知目录不能作为分发目标');
     const baseDir = getPathForAgent(agent);
-    if (!fs.existsSync(baseDir)) fs.mkdirSync(baseDir, { recursive: true });
 
     // 安全过滤：防止路径穿越
     const safeName = path.basename(skill.name);
-    if (!safeName || safeName === "." || safeName === "..") continue;
+    if (!safeName || safeName !== skill.name || safeName === "." || safeName === "..") throw new Error('Skill 名称无效，未执行分发。');
+    const expectedDestination = await verifyWritableDestination(baseDir, safeName);
     const finalDir = path.join(baseDir, safeName);
-    if (finalDir.toLowerCase() === skill.localPath.toLowerCase()) continue;
+    if (path.relative(expectedDestination, source.real) === '') continue;
     const registry = readWritableRegistry();
     const index = registry.findIndex(r => path.relative(r.localPath, finalDir) === '');
     const previous = registry[index];
@@ -1386,6 +1468,13 @@ async function distributeSkill(skillId, targetAgents) {
       release: skill.release || null, localImport: skill.localImport, contentHash: skill.contentHash,
       associationPending: skill.associationPending, installedAt: skill.installedAt, updatedAt: new Date().toISOString() };
     const installed = await require('./install.cjs').installFolderAsync(skill.localPath, baseDir, safeName, {
+      expectedDestination,
+      beforeSwap: async () => {
+        const current = await identifyTarget(skill, managedRoots, { allowRedirect: true });
+        if (path.relative(current.real, source.real) || current.dev !== source.dev || current.ino !== source.ino ||
+          pathKey(getPathForAgent(agent)) !== pathKey(baseDir) ||
+          path.relative(await verifyWritableDestination(baseDir, safeName), expectedDestination)) throw new Error('Skill 来源或分发目标已变化，未替换。');
+      },
       commit: () => {
         if (index >= 0) registry[index] = entry; else registry.push(entry);
         saveUpdateRegistry(registry);
@@ -1398,13 +1487,19 @@ async function distributeSkill(skillId, targetAgents) {
 }
 
 function getSupportedAgents() {
-  return allAgentConfigs().map(agent => {
-    let base = getPathForAgent(agent.id);
-    if (agent.id === 'codex' && process.env.CODEX_HOME) base = path.join(process.env.CODEX_HOME, 'skills');
-    if (agent.id === 'claudecode' && process.env.CLAUDE_CONFIG_DIR) base = path.join(process.env.CLAUDE_CONFIG_DIR, 'skills');
+  const presets = scanRoots.getPresets();
+  const extras = extraScanConfigs(presets);
+  const global = extras.find(agent => agent.id === globalSkillsId);
+  const globalIdentity = global && scanIdentity(global.path);
+  // Keep the shared directory under its canonical label when a preset aliases it.
+  const remaining = extras.filter(agent => agent.id !== globalSkillsId &&
+    !(global && scanIdentity(agent.path) === globalIdentity));
+  return [...(global ? [global] : []), ...AGENT_CONFIGS, ...remaining].map(agent => {
+    const base = discoveryBase(agent);
+    const preset = presets.find(root => root.id === agent.id && pathKey(root.path) === pathKey(base));
     const absolutePaths = [base];
     try { const real = fs.realpathSync(base); if (!absolutePaths.includes(real)) absolutePaths.push(real); } catch {}
-    return { ...agent, absolutePaths };
+    return { ...agent, name: preset ? preset.name : agent.name, absolutePaths };
   });
 }
 
@@ -1413,7 +1508,7 @@ const associations = require('./association.cjs').createAssociations({
   previewRepo: (repo, onProgress) => runDirectoryJob('验证 GitHub Skill 目录', (signal, progress) => directoryClient.list(repo, {
     signal, onProgress: progress
   }), onProgress, !!onProgress),
-  checkWritable: skill => identifyTarget(skill, readOnlyRoots, { allowRedirect: true }),
+  checkWritable: skill => identifyTarget(skill, managedRoots, { allowRedirect: true }),
   confirmRedirect: details => window.skillStackFeedback?.confirmRedirect({ ...details, sourceOnly: true }),
   loadRegistry: readWritableRegistry,
   saveRegistry: saveUpdateRegistry,
@@ -1429,9 +1524,18 @@ async function chooseImportPath(options) {
 }
 window.preloadAPI = {
   pluginMetadata: Object.freeze({ title, author, version }),
-  listScanRoots: () => [...scanRoots.getPresets().map(root => ({ ...root, preset: true })), ...scanRoots.listSync().map(root => ({ ...root, preset: false }))],
+  listScanRoots: () => {
+    return [...scanRoots.getPresets().map(root => ({ ...root, preset: true })),
+      ...scanRoots.listSync().map(root => ({ ...root, preset: false }))];
+  },
+  listScanRootPresets: () => scanRoots.getSuggestions(registeredScanPaths()),
+  // A custom read-only root can deliberately protect a built-in writable path.
   addScanRoot: async value => { const result = await scanRoots.add(value); CACHED_SKILLS = null; return result; },
-  removeScanRoot: async id => { await scanRoots.remove(id); CACHED_SKILLS = null; },
+  removeScanRoot: async id => {
+    const removed = await scanRoots.remove(id);
+    CACHED_SKILLS = null;
+    return removed;
+  },
   chooseScanRoot: () => chooseImportPath({ title: '选择 AI 工具的 Skill 目录', properties: ['openDirectory'] }),
   previewAssociation: (skillPath, repo, onProgress) => associations.preview(skillPath, repo, onProgress),
   commitAssociation: (token, selectedPath) => serializeMutation(() => associations.commit(token, selectedPath)),

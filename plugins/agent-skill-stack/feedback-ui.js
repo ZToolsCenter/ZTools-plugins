@@ -84,7 +84,6 @@
     copy.append(element('p', '', message));
     if (issues.length) {
       const details = element('details', 'ss-notice-issues');
-      details.open = true;
       details.append(element('summary', '', `未完成明细（${issues.length} 项）`));
       const items = element('ul');
       for (const issue of issues) items.append(element('li', '', `${issue.status} · ${issue.name}：${issue.reason}`));
@@ -108,9 +107,9 @@
     card.addEventListener('focusout', () => queueMicrotask(start));
     card.deadlineCancel = stop;
     card.append(mark, copy, close);
-    notices.append(card);
+    notices.insertBefore(card, notices.firstElementChild);
     while (notices.children.length > 4) {
-      const oldest = notices.firstElementChild;
+      const oldest = notices.lastElementChild;
       oldest.deadlineCancel();
       oldest.remove();
     }

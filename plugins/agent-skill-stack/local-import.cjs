@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const { constants } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { isBackupStoragePath } = require('./backup-paths.cjs');
 
 const MiB = 1024 * 1024;
 const MAX_FILE = 10 * MiB;
@@ -78,6 +79,9 @@ async function previewFolder(folder) {
   await ordinary(originalPath, true);
   // Resolve an ancestor alias once, while disallowing links beneath the selected root.
   const root = await fs.realpath(originalPath);
+  if (isBackupStoragePath(root) || isBackupStoragePath(originalPath)) {
+    throw fail('UNSAFE_LOCAL_PATH', '请通过「来源与备份」恢复旧版，不要直接选择备份目录导入。');
+  }
   const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ai_skills_preview_'));
   const cloneDir = path.join(tempDir, 'repo');
   const skills = [];
@@ -89,7 +93,7 @@ async function previewFolder(folder) {
     await fs.mkdir(target, { mode: 0o700 });
     const directory = await fs.opendir(source);
     for await (const entry of directory) {
-      if (SKIP.has(entry.name.toLowerCase())) continue;
+      if (SKIP.has(entry.name.toLowerCase()) || isBackupStoragePath(entry.name)) continue;
       if (++count > MAX_ENTRIES) throw fail('LOCAL_LIMIT', '本地文件条目数量超过 20000 个的限制。');
       const from = path.join(source, entry.name);
       const to = path.join(target, entry.name);

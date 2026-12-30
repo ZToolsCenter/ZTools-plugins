@@ -1,5 +1,7 @@
 'use strict';
 (() => {
+  const isWorkspace3 = document.documentElement?.dataset.skillstackWorkspace === '3';
+  const notifyFailure = (text, error) => window.skillStackFeedback?.notify?.(`${text}：${error?.message || String(error)}`, { tone: 'error' });
   const button = document.createElement('button');
   button.id = 'cancel-skill-download';
   button.textContent = '取消下载';
@@ -15,7 +17,7 @@
   const stages = { download: '下载', preview: '读取 ZIP 内的 Skill', extract: '解压', install: '安装' };
   window.addEventListener('skill-task-progress', e => {
     const progress = e.detail;
-    if (!stages[progress.stage]) return;
+    if (!progress || !Object.hasOwn(stages, progress.stage)) return;
     meter.removeAttribute('value');
     meter.hidden = progress.state === 'error';
     if (progress.state === 'done') { panel.hidden = true; return; }
@@ -30,28 +32,37 @@
     status.textContent = label + (measured ? ' · ' + current + ' / ' + total + (progress.unit === 'files' || progress.stage !== 'download' ? ' 文件' : ' 字节') : ' · 正在处理，等待实际进度…');
   });
   const metadata = window.preloadAPI?.pluginMetadata;
-  if (metadata) {
+  if (!isWorkspace3 && metadata) {
     const version = document.createElement('small');
     version.id = 'plugin-build-version';
     version.textContent = `${metadata.title} · ${metadata.author} · ${metadata.version}`;
     document.body.append(version);
   }
   const dialog = document.createElement('dialog'); dialog.id = 'release-picker';
+  const header = document.createElement('header'); header.className = 'ss-release-header';
   const heading = document.createElement('h2'); heading.textContent = '选择 Skill 下载方式';
   heading.id = 'release-picker-title'; dialog.setAttribute('aria-labelledby', heading.id);
   const hint = document.createElement('p'); const list = document.createElement('div'); list.className = 'release-assets';
   hint.id = 'release-picker-hint'; dialog.setAttribute('aria-describedby', hint.id);
-  const actions = document.createElement('div'); actions.className = 'release-actions';
-  const browse = document.createElement('button'); browse.textContent = '浏览 Skill 目录'; browse.className = 'browse-skill-directories';
+  const actions = document.createElement('footer'); actions.className = 'release-actions';
+  const browse = document.createElement('button'); browse.type = 'button'; browse.textContent = '浏览 Skill 目录'; browse.className = 'browse-skill-directories';
   const openReleases = document.createElement('button'); openReleases.type = 'button'; openReleases.textContent = '打开 GitHub Releases';
-  const source = document.createElement('button'); source.textContent = '下载整个仓库…';
-  const cancel = document.createElement('button'); cancel.textContent = '取消';
+  const source = document.createElement('button'); source.type = 'button'; source.textContent = '下载整个仓库…';
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = '取消';
   cancel.autofocus = true;
-  actions.append(cancel, source); dialog.append(heading, hint, list, actions); document.body.append(dialog);
-  const finish = choice => { dialog.close(); window.preloadAPI.resolveReleaseChoice(choice); };
+  header.append(heading, hint); actions.append(cancel, source); dialog.append(header, list, actions); document.body.append(dialog);
+  function releaseGroup(title) {
+    const group = document.createElement('section'); group.className = 'ss-release-group';
+    const label = document.createElement('h3'); label.textContent = title;
+    group.append(label); list.append(group);
+    return group;
+  }
+  const finish = choice => { if (dialog.open) { dialog.close(); window.preloadAPI.resolveReleaseChoice(choice); } };
   const confirmWhole = async (choice, message) => {
-    const approved = await window.skillStackFeedback?.confirmAction({ title: '下载整份源码？', message, confirmLabel: '下载整仓' });
-    if (approved && dialog.open) finish(choice);
+    try {
+      const approved = await window.skillStackFeedback?.confirmAction({ title: '下载整份源码？', message, confirmLabel: '下载整仓' });
+      if (approved) finish(choice);
+    } catch (error) { notifyFailure('确认下载失败', error); }
   };
   cancel.onclick = () => finish({ type: 'cancel' });
   browse.onclick = () => finish({ type: 'directories' });
@@ -74,36 +85,45 @@
     hint.textContent = limited ? e.detail.error : `${summary} ${next}${snapshots.length ? ' 整仓源码 ZIP 由 GitHub 自动生成，仅作备选。' : ''}`;
     if (limited) {
       openReleases.onclick = () => window.preloadAPI.openUrl(releasesPage);
-      list.append(openReleases);
+      releaseGroup('在浏览器查看').append(openReleases);
     }
     if (hasAssets) {
-      const label = document.createElement('strong'); label.textContent = '作者上传的 Release ZIP'; list.append(label);
+      const assets = releaseGroup('作者上传的 Release ZIP');
+      for (const release of releases) for (const asset of release.assets) {
+        const item = document.createElement('button'); item.type = 'button';
+        item.textContent = release.tag + ' · ' + asset.name + ' · ' + (asset.size / 1048576).toFixed(1) + ' MB';
+        item.onclick = () => finish({ type: 'release', assetId: asset.id }); assets.append(item);
+      }
     }
-    for (const release of releases) for (const asset of release.assets) {
-      const item = document.createElement('button'); item.type = 'button';
-      item.textContent = release.tag + ' · ' + asset.name + ' · ' + (asset.size / 1048576).toFixed(1) + ' MB';
-      item.onclick = () => finish({ type: 'release', assetId: asset.id }); list.append(item);
-    }
-    if (canBrowse) list.append(browse);
+    if (canBrowse) releaseGroup('按目录选择').append(browse);
     if (snapshots.length) {
-      const label = document.createElement('strong'); label.textContent = '整仓备选：Release 源码快照'; list.append(label);
+      const backups = releaseGroup('整仓备选：Release 源码快照');
+      for (const release of snapshots) {
+        const item = document.createElement('button'); item.type = 'button';
+        item.textContent = release.tag + ' · 整仓源码 ZIP…';
+        item.onclick = () => confirmWhole({ type: 'snapshot', tag: release.tag }, `将下载 ${release.tag} 的整仓源码快照，而不是单个 Skill 的安装包。`); backups.append(item);
+      }
     }
-    for (const release of snapshots) {
-      const item = document.createElement('button'); item.type = 'button';
-      item.textContent = release.tag + ' · 整仓源码 ZIP…';
-      item.onclick = () => confirmWhole({ type: 'snapshot', tag: release.tag }, `将下载 ${release.tag} 的整仓源码快照，而不是单个 Skill 的安装包。`); list.append(item);
+    if (!dialog.open) {
+      try { dialog.showModal(); }
+      catch (error) {
+        window.preloadAPI.resolveReleaseChoice({ type: 'cancel' });
+        notifyFailure('无法打开下载方式选择', error);
+      }
     }
-    if (!dialog.open) dialog.showModal();
   });
   const docs = document.createElement('dialog'); docs.id = 'skill-docs';
   const docsTitle = document.createElement('h2'); docsTitle.textContent = 'Skill 使用说明';
   docsTitle.id = 'skill-docs-title'; docs.setAttribute('aria-labelledby', docsTitle.id);
-  const tabs = document.createElement('div'); tabs.className = 'release-actions';
-  const content = document.createElement('pre');
-  const close = document.createElement('button'); close.textContent = '关闭'; close.onclick = () => docs.close();
-  docs.append(docsTitle, tabs, content, close); document.body.append(docs);
-  window.addEventListener('skill-open-docs', async e => {
-    const detail = typeof e.detail === 'string' ? { path: e.detail } : e.detail;
+  const content = document.createElement('div'); content.className = 'ss-doc-dialog-content';
+  const docsActions = document.createElement('div'); docsActions.className = 'ss-doc-dialog-actions';
+  const close = document.createElement('button'); close.type = 'button'; close.textContent = '关闭'; close.onclick = () => docs.close();
+  docsActions.append(close);
+  docs.append(docsTitle, content, docsActions); document.body.append(docs);
+  let docsRequest = 0;
+  window.openSkillDocs = async value => {
+    const detail = typeof value === 'string' ? { path: value } : value;
+    if (!detail) return;
     try {
       const url = new URL(detail.source || '');
       if (url.protocol === 'https:' && url.hostname === 'github.com' && !url.username && !url.password && !url.port && /^\/[^/]+\/[^/]+/.test(url.pathname)) {
@@ -112,14 +132,34 @@
         if (parts[0] && repo && !['.', '..'].includes(parts[0]) && !['.', '..'].includes(repo)) { window.preloadAPI.openUrl('https://github.com/' + parts[0] + '/' + repo); return; }
       }
     } catch {}
-    content.textContent = '正在读取本地说明…'; tabs.replaceChildren(); if (!docs.open) docs.showModal();
+    if (typeof detail.path !== 'string' || !detail.path.trim()) return;
+    const request = ++docsRequest;
+    content.replaceChildren(); content.textContent = '正在读取本地说明…'; if (!docs.open) docs.showModal();
     try {
       const files = await window.preloadAPI.readSkillDocs(detail.path);
-      tabs.replaceChildren();
-      for (const file of files) { const tab = document.createElement('button'); tab.textContent = file.name; tab.onclick = () => { content.textContent = file.text; }; tabs.append(tab); }
-      content.textContent = files[0].text;
-    } catch (error) { content.textContent = error.message; }
+      if (request !== docsRequest || !docs.open) return;
+      content.textContent = '';
+      if (files.length && window.skillStackDocs) window.skillStackDocs.mount(content, files, { openUrl: url => window.preloadAPI.openUrl(url) });
+      else if (files.length) { const raw = document.createElement('pre'); raw.textContent = files[0].text; content.replaceChildren(raw); }
+      else content.textContent = '未找到本地说明。';
+    } catch (error) { if (request === docsRequest && docs.open) content.textContent = error.message; }
+  };
+  window.addEventListener('skill-open-docs', e => {
+    void window.openSkillDocs(e.detail).catch(error => notifyFailure('无法打开 Skill 说明', error));
   });
+  let active = 0;
+  window.addEventListener('skill-download-state', e => {
+    active = e.detail?.active ? active + 1 : Math.max(0, active - 1);
+    button.hidden = active === 0;
+    if (!active) { button.disabled = false; button.textContent = '取消下载'; }
+  });
+  button.onclick = async () => {
+    button.disabled = true; button.textContent = '正在停止…';
+    try { await window.preloadAPI.cancelDownloads(); }
+    catch (error) { notifyFailure('取消下载失败', error); }
+    finally { if (active) { button.disabled = false; button.textContent = '取消下载'; } }
+  };
+  if (isWorkspace3) return;
   const nicknameDialog = document.createElement('dialog'); nicknameDialog.id = 'skill-nickname';
   const nicknameTitle = document.createElement('h2'); nicknameTitle.textContent = 'Skill 昵称';
   nicknameTitle.id = 'skill-nickname-title'; nicknameDialog.setAttribute('aria-labelledby', nicknameTitle.id);
@@ -186,17 +226,9 @@
       }
     }
   };
-  new MutationObserver(compactTargets).observe(document.getElementById('app'), { childList: true, subtree: true });
-  compactTargets();
-  let active = 0;
-  window.addEventListener('skill-download-state', e => {
-    active = e.detail.active ? active + 1 : Math.max(0, active - 1);
-    button.hidden = active === 0;
-    if (!active) { button.disabled = false; button.textContent = '取消下载'; }
-  });
-  button.onclick = async () => {
-    button.disabled = true; button.textContent = '正在停止…';
-    try { await window.preloadAPI.cancelDownloads(); }
-    finally { if (active) { button.disabled = false; button.textContent = '取消下载'; } }
-  };
+  const root = document.getElementById('app');
+  if (root) {
+    new MutationObserver(compactTargets).observe(root, { childList: true, subtree: true });
+    compactTargets();
+  }
 })();

@@ -5,8 +5,8 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { identifyTarget } = require('./skill-update.cjs');
 const { forgetRestoredBackup } = require('./backup-retention.cjs');
+const { inspectBackupRootSync, ensureBackupRootSync, assertBackupRootSync, matchesBackupName } = require('./backup-paths.cjs');
 
-const UUID = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
 const MAX_METADATA = 1024 * 1024;
 const equalPath = (a, b) => path.relative(a, b) === '';
 const sameId = (a, b) => a?.dev === b?.dev && a?.ino === b?.ino;
@@ -58,26 +58,36 @@ function readMetadata(dir, label = '备份版本') {
   } finally { fs.closeSync(fd); }
 }
 
+function verifyStorage(target, storage) {
+  assertDirectory(target.parentPath, target.parent);
+  if (storage) assertBackupRootSync(storage);
+  else if (inspectBackupRootSync(target.parentPath)) throw changed();
+}
+
 function latestBackup(target) {
-  const dir = path.dirname(target);
-  // The installer uses the on-disk folder name (not the display name) and a UUID.
-  const prefix = `.skill-backup-${path.basename(target)}-`;
-  const match = process.platform === 'win32' ? prefix.toLowerCase() : prefix;
+  assertDirectory(target.parentPath, target.parent);
+  const storage = inspectBackupRootSync(target.parentPath);
   const backups = [];
-  for (const name of fs.readdirSync(dir)) {
-    const comparison = process.platform === 'win32' ? name.toLowerCase() : name;
-    if (!comparison.startsWith(match) || !UUID.test(name.slice(prefix.length))) continue;
-    const filename = path.join(dir, name);
-    const info = stat(filename);
-    if (info?.isDirectory() && !info.isSymbolicLink() && skillFile(filename)) backups.push({ filename, info });
+  for (const folder of storage ? [storage, null] : [null]) {
+    const dir = folder?.path ?? target.parentPath;
+    verifyStorage(target, storage);
+    for (const name of fs.readdirSync(dir)) {
+      if (!matchesBackupName(target.real, name)) continue;
+      const filename = path.join(dir, name);
+      const info = stat(filename);
+      if (info?.isDirectory() && !info.isSymbolicLink() && equalPath(fs.realpathSync(filename), filename) && skillFile(filename)) {
+        backups.push({ filename, info, storage: folder });
+      }
+    }
   }
+  verifyStorage(target, storage);
   // Older installers used random UUIDs and did not log a timestamp. On local
   // filesystems the directory change time reflects the move into the backup name.
   backups.sort((a, b) => b.info.ctimeMs - a.info.ctimeMs);
   if (backups.length > 1 && backups[0].info.ctimeMs === backups[1].info.ctimeMs) {
     throw error('AMBIGUOUS_BACKUP', '无法安全确定最近一次备份，未撤销更新。');
   }
-  return backups[0];
+  return { backup: backups[0], storage };
 }
 
 function restoredEntry(previous, skill, backup, target, metadata, description) {
@@ -131,7 +141,7 @@ function sourceChange(current, backup) {
 
 // Registry adapters must be synchronous. writeRegistry must atomically publish a
 // new registry and must not update the in-memory registry if persistence fails.
-function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegistry, invalidate = () => {},
+function createSkillRecovery({ getSkills, managedRoots, readRegistry, writeRegistry, invalidate = () => {},
   describe, getTrashItem, confirmUndo, confirmUninstallRedirect, confirmPermanent }) {
   let queue = Promise.resolve();
   function enqueue(work) {
@@ -163,7 +173,7 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
   }
 
   async function inspect(skill, { allowLeafLink = true } = {}) {
-    const target = await identifyTarget(skill, readOnlyRoots, { allowRedirect: true, allowLeafLink });
+    const target = await identifyTarget(skill, managedRoots, { allowRedirect: true, allowLeafLink });
     if (/^\.skill-(?:install|backup|undo)-/i.test(path.basename(skill.localPath)) ||
         /^\.skill-(?:install|backup|undo)-/i.test(path.basename(target.real))) throw changed();
     const parentPath = path.dirname(target.real);
@@ -185,8 +195,11 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     assertDirectory(target.real, target);
   }
 
-  async function identifyBackup(backup) {
-    await identifyTarget({ localPath: backup.filename }, readOnlyRoots);
+  async function identifyBackup(target, backup, storage) {
+    verifyStorage(target, storage);
+    assertDirectory(backup.filename, backup.info);
+    await identifyTarget({ localPath: backup.filename }, managedRoots, { allowBackupStorage: Boolean(backup.storage), allowLeafLink: false });
+    verifyStorage(target, storage);
     assertDirectory(backup.filename, backup.info);
   }
 
@@ -198,9 +211,9 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
   async function undo(id) {
     const skill = await resolve(id);
     const initial = await inspect(skill);
-    const backup = latestBackup(initial.real);
+    const { backup, storage } = latestBackup(initial);
     if (!backup) throw error('NO_SKILL_BACKUP', '没有找到此技能的上一版本备份。');
-    await identifyBackup(backup);
+    await identifyBackup(initial, backup, storage);
     const initialMetadata = readMetadata(initial.real, '当前版本');
     const backupMetadata = readMetadata(backup.filename);
     const source = sourceChange(initialMetadata, backupMetadata);
@@ -208,51 +221,67 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
       if (await confirmUndo?.(details(skill, initial, backup, source)) !== true) return { status: 'cancelled' };
     }
     // Verify the selected backup after the prompt and all asynchronous reads.
-    await identifyBackup(backup);
+    await identifyBackup(initial, backup, storage);
     await assertRegularTree(backup.filename);
+    await identifyBackup(initial, backup, storage);
     const description = await describe?.(backup.filename);
-    await identifyBackup(backup);
+    await identifyBackup(initial, backup, storage);
     const target = await recheck(skill, initial);
-    const currentBackup = latestBackup(target.real);
+    verifyStorage(target, storage);
+    const { backup: currentBackup } = latestBackup(target);
     if (!currentBackup || currentBackup.filename !== backup.filename || !sameId(currentBackup.info, backup.info) || currentBackup.info.ctimeMs !== backup.info.ctimeMs) throw changed();
     verifyImmediately(target);
+    verifyStorage(target, storage);
     assertDirectory(backup.filename, backup.info);
     const metadata = readMetadata(backup.filename);
     const currentMetadata = readMetadata(target.real, '当前版本');
     if (!metadata.bytes.equals(backupMetadata.bytes) || !currentMetadata.bytes.equals(initialMetadata.bytes)) throw changed();
     const { registry, index } = registryFor(skill);
+    verifyImmediately(target);
+    verifyStorage(target, storage);
+    assertDirectory(backup.filename, backup.info);
     const entry = restoredEntry(registry[index], skill, backup.filename, target.real, metadata.value, description);
     const next = [...registry];
     if (index < 0) next.push(entry); else next[index] = entry;
     // Keep the current version outside the `.skill-backup-` sequence so that
     // another undo can go backward rather than alternating between versions.
-    const preservedPath = path.join(target.parentPath, `.skill-undo-${randomUUID()}`);
+    const preservedStorage = storage ?? ensureBackupRootSync(target.parentPath);
+    const preservedPath = path.join(preservedStorage.path, `.skill-undo-${randomUUID()}`);
+    verifyImmediately(target);
+    verifyStorage(target, preservedStorage);
+    assertDirectory(backup.filename, backup.info);
     requireVacant(preservedPath);
+    verifyStorage(target, preservedStorage);
     fs.renameSync(target.real, preservedPath);
     let restored = false;
     try {
+      verifyStorage(target, preservedStorage);
       requireVacant(target.real);
+      assertDirectory(backup.filename, backup.info);
+      verifyStorage(target, preservedStorage);
       fs.renameSync(backup.filename, target.real);
       restored = true;
       writeRegistry(next);
     } catch (cause) {
       try {
-        assertDirectory(target.parentPath, target.parent);
+        verifyStorage(target, preservedStorage);
         assertDirectory(preservedPath, target);
         if (restored) {
           assertDirectory(target.real, backup.info);
           requireVacant(backup.filename);
+          verifyStorage(target, preservedStorage);
           fs.renameSync(target.real, backup.filename);
           restored = false;
         }
         requireVacant(target.real);
+        verifyStorage(target, preservedStorage);
         fs.renameSync(preservedPath, target.real);
       } catch (rollbackError) {
         throw error('RECOVERY_ROLLBACK_FAILED', `撤销更新未完成，自动复原失败。当前版本保留位置：${preservedPath}\n上一版本位置：${restored ? target.real : backup.filename}`, new AggregateError([cause, rollbackError]));
       }
       throw error('SKILL_UNDO_FAILED', `撤销更新失败，已恢复原目录：${cause.message}`, cause);
     } finally { invalidate(); }
-    await forgetRestoredBackup(backup.filename, target.real, backup.info);
+    await forgetRestoredBackup(backup.filename, target.real, backup.info, backup.storage ?? undefined);
     return { status: 'restored', targetPath: target.real, preservedPath };
   }
 
@@ -276,13 +305,22 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
     }
     await assertRegularTree(initial.real);
     const target = await recheck(skill, initial, policy);
-    registryFor(skill);
-    verifyImmediately(target);
-    const alias = stat(skill.localPath);
-    if (!alias?.isDirectory() || !sameId(alias, target) || !equalPath(fs.realpathSync(skill.localPath), target.real)) throw changed();
+    const verifyUninstall = () => {
+      registryFor(skill);
+      verifyImmediately(target);
+      const alias = stat(skill.localPath);
+      if (!alias?.isDirectory() || !sameId(alias, target) || !equalPath(fs.realpathSync(skill.localPath), target.real)) throw changed();
+    };
+    verifyUninstall();
     try {
       if (permanent) fs.rmSync(target.real, { recursive: true });
-      else await trash(target.real);
+      else await trash(target.real, async () => {
+        // The Windows adapter calls this only before a safe retry. Recheck the
+        // tree, policy, alias, and registry after waiting for the first attempt.
+        await assertRegularTree(target.real);
+        await recheck(skill, target, policy);
+        verifyUninstall();
+      });
       if (stat(target.real)) throw changed();
     } catch (cause) {
       invalidate();
@@ -305,9 +343,9 @@ function createSkillRecovery({ getSkills, readOnlyRoots, readRegistry, writeRegi
         const skill = await resolve(id);
         const target = await inspect(skill);
         if (target.redirected && !confirmUndo) return null;
-        const backup = latestBackup(target.real);
+        const { backup, storage } = latestBackup(target);
         if (!backup) return null;
-        await identifyBackup(backup);
+        await identifyBackup(target, backup, storage);
         const source = sourceChange(readMetadata(target.real, '当前版本'), readMetadata(backup.filename));
         if (source.explicitlyChangedSource && !confirmUndo) return null;
         return details(skill, target, backup, source);

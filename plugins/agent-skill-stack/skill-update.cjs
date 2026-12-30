@@ -4,6 +4,7 @@ const fs = require('node:fs/promises');
 const { createReadStream } = require('node:fs');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
+const { isBackupStoragePath } = require('./backup-paths.cjs');
 
 function key(value) {
   const normalized = path.resolve(value);
@@ -16,20 +17,22 @@ function inside(root, value) {
 function blocked(message, code) { return Object.assign(new Error(message), { code }); }
 function isContentFingerprint(value) { return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value); }
 
-async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false, allowLeafLink = true } = {}) {
-  const readOnly = () => blocked('该 Skill 位于只读扫描目录，不会更新。', 'READ_ONLY');
-  if (skill.scanOnly) throw readOnly();
+async function identifyTarget(skill, managedRoots = () => [], { allowRedirect = false, allowLeafLink = true, allowBackupStorage = false } = {}) {
+  const isRoot = () => blocked('不能将扫描根目录或包含扫描根目录的目录作为单个 Skill 修改。', 'SCAN_ROOT_PROTECTED');
+  const isBackup = () => blocked('不能将备份目录作为已安装的 Skill 修改。', 'BACKUP_STORAGE_PROTECTED');
   const target = skill.localPath;
   if (typeof target !== 'string' || !path.isAbsolute(target) || target !== path.normalize(target) || target === path.parse(target).root) {
     throw new Error('原安装目录无效，请刷新后重试。');
   }
-  const roots = readOnlyRoots();
-  if (roots.some(root => inside(root, target) || inside(target, root))) throw readOnly();
+  if (!allowBackupStorage && isBackupStoragePath(target)) throw isBackup();
+  const roots = managedRoots();
+  if (roots.some(root => inside(target, root))) throw isRoot();
   const link = await fs.lstat(target);
   const leafLink = link.isSymbolicLink();
   if (leafLink && !allowLeafLink) throw blocked('Skill 本身是符号链接或目录联接，不能通过卸载删除它指向的目录。', 'SKILL_IS_LINK');
   if (!leafLink && !link.isDirectory()) throw new Error('原安装位置不是有效的目录，未更新。');
   const real = await fs.realpath(target);
+  if (!allowBackupStorage && isBackupStoragePath(real)) throw isBackup();
   const redirected = leafLink || key(real) !== key(target);
   if (key(real) === key(path.parse(real).root)) throw new Error('实际目录不能是磁盘根目录，未更新。');
   for (const root of roots) {
@@ -37,7 +40,7 @@ async function identifyTarget(skill, readOnlyRoots, { allowRedirect = false, all
       if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null;
       throw error;
     });
-    if (resolved && (inside(resolved, real) || inside(real, resolved))) throw readOnly();
+    if (resolved && inside(real, resolved)) throw isRoot();
   }
   if (redirected && !allowRedirect) throw new Error('原安装路径已重定向，未进行此操作。');
   const stat = await fs.lstat(real);
@@ -137,7 +140,7 @@ async function matchesDirectoryManifest(root, manifest) {
   return await walk(root) && expected.size === 0;
 }
 
-function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, cleanup, confirmRedirect, confirmLocalChanges, confirmRelease, recordRelease }) {
+function createSkillUpdater({ getSkills, managedRoots, getSource, replace, cleanup, confirmRedirect, confirmLocalChanges, confirmRelease, recordRelease }) {
   let queue = Promise.resolve();
   function enqueue(run) {
     const result = queue.then(run);
@@ -156,7 +159,7 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
       report(`${skill.name}：${reason}`);
       return { status: 'skipped', reason };
     };
-    const inspect = () => identifyTarget(skill, readOnlyRoots, { allowRedirect: true });
+    const inspect = () => identifyTarget(skill, managedRoots, { allowRedirect: true });
     const original = await inspect();
     const verify = async () => {
       const current = await inspect();
@@ -269,7 +272,7 @@ function createSkillUpdater({ getSkills, readOnlyRoots, getSource, replace, clea
             if (result.status === 'skipped') results.skipped.push({ id, name: skill?.name, error: result.reason });
             else results[result.status === 'current' ? 'current' : 'success'].push(id);
           } catch (error) {
-            const skipped = ['READ_ONLY', 'CANCELLED', 'UPDATE_SOURCE_REQUIRED', 'SOURCE_DOWNLOAD_DECLINED'].includes(error.code);
+            const skipped = ['SCAN_ROOT_PROTECTED', 'CANCELLED', 'UPDATE_SOURCE_REQUIRED', 'SOURCE_DOWNLOAD_DECLINED'].includes(error.code);
             results[skipped ? 'skipped' : 'failed'].push({ id, name: skill?.name, error: error.message });
             onProgress?.({ type: 'batch', text: `${skill?.name || id}：${error.message}\n` });
             if (error.code === 'CANCELLED' || error.code === 'PROCESS_STILL_RUNNING') {

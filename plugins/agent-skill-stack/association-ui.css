@@ -55,3 +55,26 @@ body:has(.skills-container.dark-theme) .association-status[data-tone="success"] 
 body:has(.skills-container.dark-theme) .association-status[data-tone="warning"] { color: #fde68a; }
 body:has(.skills-container.dark-theme) .association-status[data-tone="error"] { color: #fca5a5; }
 @media (max-width: 480px) { .skill-association-dialog { padding: 18px; } .association-repo-row { flex-wrap: wrap; } }
+
+/* Update source stages disclose repository controls and technical details on demand. */
+.skill-source-dialog[open] { width: 500px; }
+.skill-source-dialog [hidden] { display: none !important; }
+.skill-source-dialog .association-source-details { margin-top: 12px; }
+.skill-source-dialog .association-source-details > summary {
+  width: fit-content;
+  max-width: 100%;
+  padding-block: 4px;
+  color: var(--ss-muted, #64748b);
+  cursor: pointer;
+  font-weight: 600;
+}
+.skill-source-dialog .association-source-details > summary:hover { color: var(--ss-accent-ink, #4338ca); }
+.skill-source-dialog .association-source-details > summary:focus-visible { outline: 2px solid var(--ss-accent-ink, #6366f1); outline-offset: 2px; }
+.skill-source-dialog .association-source-details .association-repo-row { margin-top: 6px; }
+.skill-source-dialog .association-source-details .association-hint { margin: 6px 0 0; }
+.skill-source-dialog .association-error-detail { white-space: pre-wrap; }
+.skill-source-dialog .association-hint:empty { display: none; }
+.skill-source-dialog .association-local-path { overflow-wrap: anywhere; user-select: text; }
+.skill-source-dialog .association-review { margin-top: 12px; }
+.skill-source-dialog .association-review .association-warning { margin-bottom: 0; }
+body:has(.skills-container.dark-theme) .skill-source-dialog .association-source-details > summary { color: var(--ss-muted, #a8b5c9); }

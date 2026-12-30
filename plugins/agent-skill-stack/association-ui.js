@@ -14,6 +14,18 @@
     const node = el('button', text); node.type = 'button'; node.onclick = action; return node;
   };
   const message = error => error && error.message ? error.message : String(error);
+  const isWorkspace3 = () => document.documentElement?.dataset.skillstackWorkspace === '3';
+  async function refreshSkills() {
+    try {
+      if (typeof window.refreshSkillStack === 'function') await window.refreshSkillStack();
+      else if (!isWorkspace3()) {
+        const refresh = document.querySelector('.btn-refresh');
+        if (refresh) refresh.click(); else window.location.reload();
+      }
+    } catch (error) {
+      window.skillStackFeedback?.notify?.(`更改已保存，但技能列表刷新失败：${message(error)}`, { tone: 'error' });
+    }
+  }
   function validGitHubUrl(value) {
     try {
       const url = new URL(value);
@@ -90,7 +102,7 @@
     const reason = result?.reason ? `：${result.reason}` : '。';
     switch (result?.status) {
       case 'source-required': finish(status, 'warning', `${prefix}需要指定更新来源，未替换文件${reason}`); break;
-      case 'release-choice': finish(status, 'info', '请选择要下载的 Release ZIP。'); break;
+      case 'release-choice': finish(status, 'info', '请选择更新方式。'); break;
       case 'current': finish(status, 'info', result.sourceSaved === true ? '内容未变化，只保存了 Release 来源，未替换本地文件。' : `${prefix}内容未变化，无需更新。`); break;
       case 'updated': finish(status, 'success', `${prefix}检测到内容变化，已更新 Skill。${result.backupPath ? `\n旧版本备份：${result.backupPath}` : ''}`); break;
       case 'skipped': finish(status, 'warning', `${prefix}已跳过更新，未替换文件${reason}`); break;
@@ -146,10 +158,10 @@
     if (result?.status === 'release-choice') {
       close();
       try { if (window.openSkillUpdateSource?.(result)) return result; }
-      catch (error) { finish(status, 'error', `无法打开 Release 选择：${message(error)}`); }
+      catch (error) { finish(status, 'error', `无法打开更新窗口：${message(error)}`); }
       if (active || pending) return result;
       show();
-      source.textContent = '选择 Release ZIP'; source.hidden = !result.skillPath;
+      source.textContent = '选择更新方式'; source.hidden = !result.skillPath;
     } else if (result?.status === 'source-required') {
       if (typeof onResult === 'function') {
         close();
@@ -159,8 +171,11 @@
         show();
       }
       source.hidden = !result.skillPath;
-    } else if (result && typeof onResult === 'function') {
-      try { await onResult(result); }
+    } else if (result) {
+      try {
+        if (typeof onResult === 'function') await onResult(result);
+        else if (result.status === 'updated' || result.sourceSaved === true) await refreshSkills();
+      }
       catch (error) { status.textContent += `\n无法刷新技能列表：${message(error)}`; }
     }
     if (dialog.open && (document.activeElement === heading || document.activeElement === document.body || !dialog.contains(document.activeElement))) dismiss.focus();
@@ -179,19 +194,29 @@
     let archive = null;
     let verified = null;
     let selected = null;
+    let sourceInDetails = false;
     let mode = 'release';
     let releaseWork = null;
-    const dialog = el('dialog', undefined, 'skill-association-dialog');
-    const heading = el('h2', updateRequest?.status === 'release-choice' ? '选择更新用的 Release ZIP' : updateRequest ? '指定更新来源' : '来源与版本'); heading.id = 'skill-association-heading';
+    const dialog = el('dialog', undefined, 'skill-association-dialog skill-source-dialog');
+    const heading = el('h2', updateRequest?.status === 'release-choice' ? '更新 Skill' : updateRequest ? '指定更新来源' : '来源与版本'); heading.id = 'skill-association-heading'; heading.tabIndex = -1;
     dialog.setAttribute('aria-labelledby', heading.id);
-    const hint = el('p', '输入 GitHub 仓库地址，优先查看作者上传的 ZIP。下载附件只做预览，确认更新后才替换当前 Skill。没有作者 ZIP 时，优先浏览仓库目录。', 'association-hint');
-    const localPath = el('p', skillPath, 'association-hint');
+    const hint = el('p', '输入 GitHub 链接，查找更新包或对应的 Skill 目录。', 'association-hint');
+    const localPath = el('p', `本地目录：${skillPath}`, 'association-hint association-local-path');
+    const details = el('details', undefined, 'association-source-details');
+    const summary = el('summary', '来源与其他选项');
+    const detailEntry = el('div');
     const repo = el('input'); repo.type = 'url'; repo.placeholder = 'GitHub 仓库、分支或标签链接'; repo.setAttribute('aria-label', 'GitHub 来源链接');
     repo.value = savedRepo;
     const row = el('div', undefined, 'association-repo-row');
+    const entry = el('div', undefined, 'association-source-entry');
     const alternative = el('div', undefined, 'association-alternatives');
     const list = el('fieldset', undefined, 'association-candidates'); list.hidden = true;
-    const warning = el('p', '请核对来源和 Skill。只有确认且内容有变化时，才备份并替换原目录。', 'association-warning');
+    const choicesBody = el('div', undefined, 'association-choice-list');
+    const body = el('div', undefined, 'association-body');
+    const review = el('div', undefined, 'association-review');
+    const previewSource = el('p', '', 'association-hint');
+    const targetPath = el('p', localPath.textContent, 'association-hint association-local-path');
+    const warning = el('p', '内容有变化时，仍需确认后才会备份并替换文件。', 'association-warning');
     const status = el('p', updateRequest?.reason || '', 'association-status'); status.setAttribute('role', 'status');
     const progress = createProgress('skill-association-progress-stage');
     const actions = el('div', undefined, 'association-actions');
@@ -249,43 +274,93 @@
       if (closed || saving) return;
       if (archive && !await discardArchive()) return;
       closed = true; verified = null; dialog.close(); dialog.remove(); active = false;
-      if (changed) {
-        const refresh = document.querySelector('.btn-refresh');
-        if (refresh) refresh.click(); else window.location.reload();
-      } else if (opener?.isConnected) opener.focus();
+      if (opener?.isConnected) opener.focus();
+      if (changed) await refreshSkills();
     }
     const cancel = button('取消', close);
     const browse = button('浏览仓库目录', verifyDirectory);
-    const useGit = button('继续使用已关联的 Git 来源', useSavedDirectory);
-    let rateLimited = false;
-    const openReleases = button('打开 GitHub Releases', () => {
-      const page = !openReleases.hidden && releasesPage(repo.value.trim());
-      if (page) window.preloadAPI.openUrl(page);
+    browse.className = 'association-primary';
+    const useGit = button('使用已关联的目录', useSavedDirectory);
+    const checkSaved = button('按已关联目录检查', useSavedDirectory);
+    checkSaved.className = 'association-primary';
+    const backFromDirectory = button('返回更新来源', () => {
+      if (pending || saving || changed || backFromDirectory.hidden) return;
+      showReleases(catalog, releaseIssue?.message, releaseIssue?.code);
+      focusNext();
     });
+    let rateLimited = false;
+    let releaseIssue = null;
+    function openReleasePage() {
+      const page = !pending && !saving && !changed && releasesPage(repo.value.trim());
+      if (page) window.preloadAPI.openUrl(page);
+    }
+    const openReleases = button('在 GitHub 查看 Release', openReleasePage);
+    const browserPrimary = button('打开 GitHub Releases', openReleasePage); browserPrimary.className = 'association-primary';
+    async function startLocalImport() {
+      if (pending || saving || changed || typeof window.openLocalSkillImport !== 'function') return;
+      await close();
+      if (closed) window.openLocalSkillImport('zip');
+    }
+    const importZip = button('导入本地 ZIP', startLocalImport);
+    const importWhenLimited = button('选择本地 ZIP', startLocalImport);
+    const manualHint = el('p', '', 'association-hint');
+    const technical = el('p', '', 'association-hint association-error-detail');
+    const rateHint = el('p', '可在浏览器下载 ZIP，再使用本地导入。', 'association-hint association-rate-hint');
     const back = button('返回附件列表', async () => {
       if (pending || saving || changed || !archive || !await discardArchive()) return;
       showReleases(catalog);
-      verify.focus();
+      list.querySelectorAll('input')[0]?.focus();
     });
-    const verify = button('加载 Release ZIP', loadReleaseOptions);
+    const verify = button('查找更新', loadReleaseOptions);
+    repo.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); void loadReleaseOptions(); } });
     function assets() {
       return (catalog?.releases || []).flatMap(release => release.assets.map(asset => ({ ...asset, tag: release.tag })));
     }
     function syncControls() {
       const busy = pending || saving || changed;
-      const fallback = lookedUp && !rateLimited && !assets().length && !archive;
-      const sourceFallback = fallback && mode === 'release' && catalog?.releases.some(release => release.hasSourceZip);
-      browse.hidden = !fallback || changed;
-      useGit.hidden = !fallback || changed || !updateRequest?.allowGit || !updateRequest?.skillId || repo.value.trim() !== savedRepo;
-      openReleases.hidden = !(rateLimited || sourceFallback) || !releasesPage(repo.value.trim()) || changed;
+      const sourceReady = lookedUp && !changed && !archive;
+      const canOpenRepo = !!releasesPage(repo.value.trim());
+      const canBrowse = sourceReady && !rateLimited && !assets().length && canOpenRepo;
+      const directoryReady = mode === 'git' && !!verified?.skills.length && !changed;
+      const canUseSaved = canBrowse && !directoryReady && updateRequest?.allowGit && updateRequest.skillId && repo.value.trim() === savedRepo;
+      const preferSaved = canUseSaved && mode === 'release' && catalog?.releases.length === 0;
+      const browserFallback = sourceReady && rateLimited && canOpenRepo;
+      const sourceZip = catalog?.releases.find(release => release.hasSourceZip);
+      const localFallback = sourceReady && (rateLimited || !!sourceZip && !assets().length);
+      entry.hidden = sourceInDetails || changed;
+      details.hidden = !!archive || directoryReady;
+      summary.textContent = !sourceInDetails ? '本地目录' : changed ? '来源详情' : '来源与其他选项';
+      verify.textContent = lookedUp ? '重新查找' : '查找更新';
+      verify.className = sourceInDetails ? '' : 'association-primary';
+      const browseHost = preferSaved ? alternative : actions;
+      if (!browseHost.contains(browse)) {
+        if (preferSaved) alternative.append(browse);
+        else actions.insertBefore(browse, checkSaved);
+      }
+      browse.className = preferSaved ? '' : 'association-primary';
+      browse.hidden = !canBrowse || directoryReady;
+      useGit.hidden = !canUseSaved || preferSaved;
+      checkSaved.hidden = !preferSaved;
+      backFromDirectory.hidden = !directoryReady;
+      openReleases.hidden = !localFallback || rateLimited || !canOpenRepo;
+      browserPrimary.hidden = !browserFallback;
+      rateHint.hidden = !browserFallback;
+      const canImport = localFallback && typeof window.openLocalSkillImport === 'function';
+      importZip.hidden = !canImport || rateLimited;
+      importWhenLimited.hidden = !canImport || !rateLimited;
+      manualHint.hidden = !localFallback || rateLimited || !sourceZip;
+      manualHint.textContent = manualHint.hidden ? '' : `也可在 GitHub 下载 ${sourceZip.tag} 的整仓源码 ZIP，再使用本地导入。`;
       back.hidden = !archive || changed;
+      review.hidden = changed || (!archive && !directoryReady);
+      row.hidden = !!archive || changed;
       repo.disabled = verify.disabled = busy || !!archive;
-      browse.disabled = useGit.disabled = back.disabled = openReleases.disabled = busy;
+      browse.disabled = useGit.disabled = checkSaved.disabled = backFromDirectory.disabled = back.disabled = openReleases.disabled = browserPrimary.disabled = importZip.disabled = importWhenLimited.disabled = busy;
       if (unlink) unlink.disabled = busy || !!archive;
       if (undo) undo.disabled = busy || !!archive;
       cancel.disabled = saving && !releaseWork?.cancellable;
       cancel.textContent = changed ? '关闭' : releaseWork?.cancellable ? releaseWork.cancelLabel : '取消';
-      confirm.disabled = busy || selected === null;
+      confirm.hidden = changed || list.hidden || rateLimited;
+      confirm.disabled = busy || confirm.hidden || selected === null;
       confirm.textContent = mode === 'archive' ? '确认更新此 Skill' : mode === 'git'
         ? updateRequest ? '保存来源并检查更新' : '确认关联' : '下载并预览 ZIP';
       for (const input of list.querySelectorAll('input')) input.disabled = busy;
@@ -293,40 +368,48 @@
     function showChoices(title, entries, { autoSelectSingle = false } = {}) {
       selected = null;
       list.replaceChildren();
-      if (entries.length) list.append(el('legend', title));
+      choicesBody.replaceChildren();
+      if (entries.length) list.append(el('legend', title), choicesBody);
+      list.dataset.kind = mode;
       for (const { title, detail, value } of entries) {
         const label = el('label', undefined, 'association-candidate');
         const input = el('input'); input.type = 'radio'; input.name = 'association-candidate';
         input.onchange = () => { selected = value; syncControls(); };
         if (autoSelectSingle && entries.length === 1) { input.checked = true; selected = value; }
         const details = el('span'); details.append(el('strong', title), el('small', detail));
-        label.append(input, details); list.append(label);
+        label.append(input, details); choicesBody.append(label);
       }
       list.hidden = !entries.length;
+      choicesBody.scrollTop = 0;
       syncControls();
     }
     function showReleases(result, reason, errorCode) {
       mode = 'release'; verified = null; lookedUp = true; catalog = result;
+      if (!sourceInDetails) { sourceInDetails = true; detailEntry.append(row); }
+      details.open = false;
       rateLimited = errorCode === 'GITHUB_RATE_LIMIT';
+      releaseIssue = reason || errorCode ? { message: reason, code: errorCode } : null;
+      technical.textContent = reason || '';
+      previewSource.textContent = '';
       const choices = assets();
-      showChoices('选择作者发布的 Release ZIP', choices.map(asset => ({ title: asset.name, detail: `${asset.tag} · ${size(asset.size)}`, value: asset.id })));
-      if (choices.length) finish(status, 'info', '请选择附件。只下载你选中的 ZIP，不会先扫描或克隆仓库。');
-      else if (reason) finish(status, rateLimited ? 'warning' : 'error', reason);
+      showChoices('选择作者发布的 Release ZIP', rateLimited ? [] : choices.map(asset => ({ title: asset.name, detail: `${asset.tag} · ${size(asset.size)}`, value: asset.id })));
+      if (rateLimited) finish(status, 'warning', 'GitHub API 暂时限流。');
+      else if (choices.length) finish(status, 'info', '');
+      else if (reason) finish(status, 'error', '暂时无法读取 Release。');
       else if (catalog?.releases.length) {
         const latest = catalog.releases[0];
-        const source = catalog.releases.find(release => release.hasSourceZip);
-        finish(status, 'info', `找到 Release ${latest.tag}，但没有可用的作者 ZIP 附件。建议先浏览仓库目录。` + (source
-          ? ` 备选：在 GitHub Releases 下载 ${source.tag} 的 Source code (zip)。这是 GitHub 自动生成的整仓源码，可通过「本地 ZIP」导入。`
-          : ''));
-      } else finish(status, 'warning', '未找到稳定 Release。可重试或手动浏览仓库目录。');
+        finish(status, 'info', `Release ${latest.tag} 没有作者上传的 ZIP。`);
+      } else finish(status, 'info', '未找到稳定 Release。');
     }
     repo.oninput = () => {
       lookedUp = rateLimited = false; catalog = verified = null; mode = 'release';
+      releaseIssue = null;
+      technical.textContent = '';
       showChoices('', []); finish(status, 'info', '');
     };
     function readRepo() {
       const value = repo.value.trim();
-      if (validGitHubUrl(value)) return value;
+      if (releasesPage(value)) return value;
       finish(status, 'error', '请输入 HTTPS GitHub 仓库、分支或标签链接。'); repo.focus();
       return null;
     }
@@ -334,24 +417,25 @@
       if (pending || saving || changed || archive) return;
       const value = readRepo();
       if (!value) return;
-      pending = true; rateLimited = false; mode = 'release'; verified = null; showChoices('', []);
+      pending = true; lookedUp = rateLimited = false; mode = 'release'; catalog = verified = null; showChoices('', []);
+      technical.textContent = '';
       finish(status, 'info', ''); progress.report({ stage: 'releases' });
       try {
         const result = await window.preloadAPI.listSkillReleaseOptions(value);
         if (!closed) showReleases(result);
       } catch (error) {
-        if (!closed) showReleases(null, error?.code === 'GITHUB_RATE_LIMIT' ? message(error)
-          : `加载 Release 失败：${message(error)}。可重试，或手动浏览仓库目录。`, error?.code);
+        if (!closed) showReleases(null, message(error), error?.code);
       } finally {
         pending = false;
-        if (!closed) { progress.hide(); syncControls(); }
+        if (!closed) { progress.hide(); syncControls(); focusNext(); }
       }
     }
     async function verifyDirectory() {
-      if (pending || saving || changed || archive || !lookedUp || assets().length) return;
+      if (pending || saving || changed || browse.hidden) return;
       const value = readRepo();
       if (!value) return;
-      pending = true; mode = 'git'; verified = null; showChoices('', []);
+      pending = true; mode = 'git'; verified = null; details.open = false; showChoices('', []);
+      technical.textContent = '';
       finish(status, 'info', '');
       progress.report({ stage: 'validate' });
       try {
@@ -361,12 +445,17 @@
         if (closed) return;
         verified = result;
         showChoices('选择对应的 Skill 目录', result.skills.map(skill => ({ title: skill.name, detail: skill.path === '.' ? '仓库根目录 · 更新时需确认下载整仓' : skill.path, value: skill.path })));
-        if (result.skills.length) finish(status, 'success', `仓库验证完成。来源${result.kind === 'tag' ? '标签' : '分支'}：${result.ref}。请选择精确对应的 Skill。`);
-        else finish(status, 'warning', '仓库中未发现可关联的 Skill。');
-      } catch (error) { if (!closed) finish(status, 'error', `验证失败：${message(error)}`); }
+        previewSource.textContent = `来源${result.kind === 'tag' ? '标签' : '分支'}：${result.ref}`;
+        if (!result.skills.length) finish(status, 'warning', '仓库中没有找到 Skill 目录。');
+      } catch (error) {
+        if (!closed) {
+          technical.textContent = message(error);
+          finish(status, 'error', '暂时无法读取仓库目录。');
+        }
+      }
       finally {
         pending = false;
-        if (!closed) { progress.hide(); syncControls(); }
+        if (!closed) { progress.hide(); syncControls(); focusNext(); }
       }
     }
     const report = event => { if (saving) progress.report(event); };
@@ -379,9 +468,19 @@
       saving = false; progress.hide();
       syncControls();
       if (changed) { cancel.textContent = '关闭'; cancel.focus(); }
+      else focusNext();
+    }
+    function focusNext() {
+      const current = document.activeElement;
+      const accessible = node => !node.hidden && !node.disabled && (!details.contains(node) || (!details.hidden && (details.open || node === summary)));
+      if (!dialog.contains(current) || !accessible(current)) {
+        const next = [checkSaved, browse, browserPrimary, ...list.querySelectorAll('input'), verify, importWhenLimited, summary, cancel]
+          .find(accessible);
+        next?.focus();
+      }
     }
     async function useSavedDirectory() {
-      if (pending || saving || changed || useGit.hidden || useGit.disabled) return;
+      if (pending || saving || changed || (useGit.hidden && checkSaved.hidden)) return;
       startWork('check');
       try {
         const updated = await window.preloadAPI.updateSkill(updateRequest.skillId, report, { inline: true, useGit: true });
@@ -408,14 +507,17 @@
         }
         archive = result;
         mode = 'archive';
+        details.open = false;
+        previewSource.textContent = `已预览 ${archive.release.tag} · ${archive.release.assetName}`;
         showChoices('核对发行包内要安装的 Skill', archive.skills.map(skill => ({ title: skill.name, detail: skill.path === '.' ? '发行包根目录' : skill.path, value: skill.path })), { autoSelectSingle: true });
-        finish(status, 'info', `已预览 ${archive.release.tag} · ${archive.release.assetName}。确认后才解压所选目录，尚未替换本地文件。`);
       } catch (error) {
         if (releaseWork !== work) return;
         if (error?.code === 'CANCELLED') finish(status, 'info', '已取消下载和预览。本地文件未替换。');
         else if (error?.code === 'GITHUB_RATE_LIMIT') {
           rateLimited = true;
-          finish(status, 'warning', `${message(error)} 本地文件未替换。`);
+          technical.textContent = message(error);
+          showChoices('', []);
+          finish(status, 'warning', 'GitHub API 暂时限流。本地文件未替换。');
         }
         else finish(status, 'error', `Release ZIP 未能下载或预览：${message(error)}。本地文件未替换。`);
       } finally { if (releaseWork === work) { releaseWork = null; endWork(); } }
@@ -479,20 +581,29 @@
         finish(status, 'error', `保存来源失败：${message(error)}；请重新验证仓库后重试。`);
       } finally { endWork(); }
     }
-    row.append(repo, verify); alternative.append(browse, useGit, openReleases, back);
-    if (unlink) actions.append(unlink); actions.append(cancel, confirm);
+    row.append(repo, verify); entry.append(hint, row);
+    alternative.append(useGit, openReleases, importZip);
+    details.append(summary, detailEntry, localPath, technical, manualHint, alternative);
+    review.append(previewSource, targetPath, warning);
+    if (unlink) actions.append(unlink); actions.append(back, backFromDirectory, cancel, browse, checkSaved, importWhenLimited, browserPrimary, confirm);
     if (undo) window.preloadAPI.getUndoInfo(skillId).then(info => {
       if (!closed && info) { actions.insertBefore(undo, cancel); syncControls(); }
     }).catch(() => {});
-    dialog.append(heading, hint, localPath, row, alternative, list, warning, progress.node, status, actions);
+    body.append(entry, status, rateHint, progress.node, list, review, details);
+    dialog.append(heading, body, actions);
     dialog.addEventListener('cancel', event => { event.preventDefault(); void close(); });
     if (updateRequest?.status === 'release-choice') showReleases(updateRequest.catalog, updateRequest.reason, updateRequest.errorCode);
     else syncControls();
     document.body.append(dialog);
     try { dialog.showModal(); }
     catch (error) { dialog.remove(); throw error; }
-    active = true; repo.focus();
+    active = true; (sourceInDetails ? heading : repo).focus();
   }
+  window.openSkillAssociation = (skillPath, { associated = false, skillId = '' } = {}) => {
+    if (typeof skillPath !== 'string' || !skillPath.trim() || active || pending) return false;
+    open(skillPath, null, associated, skillId);
+    return true;
+  };
   window.openSkillUpdateSource = request => {
     if (!request?.skillPath || active || pending) return false;
     open(request.skillPath, request);
@@ -504,7 +615,7 @@
       if (!container || doc.dataset.skillReadOnly === 'true' || container.querySelector('.skill-association-button')) continue;
       const action = button('', event => {
         event.stopPropagation();
-        open(doc.dataset.skillPath, null, doc.dataset.skillAssociated === 'true', doc.dataset.skillId);
+        window.openSkillAssociation(doc.dataset.skillPath, { associated: doc.dataset.skillAssociated === 'true', skillId: doc.dataset.skillId });
       });
       action.className = 'btn-icon-link skill-action-button skill-association-button';
       action.title = '来源与版本'; action.setAttribute('aria-label', '来源与版本');
@@ -518,6 +629,7 @@
     }
   }
   function start() {
+    if (isWorkspace3()) return;
     const root = document.getElementById('app');
     if (!root) return;
     new MutationObserver(inject).observe(root, { childList: true, subtree: true });
