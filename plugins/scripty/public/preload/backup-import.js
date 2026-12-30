@@ -106,7 +106,7 @@ function assertPortableScript(script, legacy = false) {
 
 /** Validates the exact portable Task shape, including null device paths and bounded execution settings. */
 function assertPortableTask(task, scripts) {
-  assertExactKeys(task, ['id', 'name', 'note', 'scriptId', 'interpreter', 'args', 'workingDirectory', 'cron', 'timeoutMs', 'enabled', 'concurrency', 'createdAt', 'updatedAt'], '任务')
+  assertExactKeys(task, ['id', 'name', 'note', 'scriptId', 'interpreter', 'args', 'workingDirectory', 'cron', 'timeoutMs', 'enabled', 'concurrency', 'environmentIds', 'createdAt', 'updatedAt'], '任务')
   assertTimestampedEntity(task, '任务')
   assertExactKeys(task.interpreter, ['kind', 'executable'], '任务解释器')
   const script = scripts.get(task.scriptId)
@@ -120,6 +120,7 @@ function assertPortableTask(task, scripts) {
     throw new RepositoryError('PACKAGE_INVALID', '任务 Cron 或超时时间无效')
   }
   if (typeof task.enabled !== 'boolean') throw new RepositoryError('PACKAGE_INVALID', '任务状态无效')
+  if (!Array.isArray(task.environmentIds ?? []) || (task.environmentIds ?? []).some(id => typeof id !== 'string')) throw new RepositoryError('PACKAGE_INVALID', '任务环境变量选择无效')
   assertConcurrency(task.concurrency, '任务')
 }
 
@@ -130,7 +131,7 @@ function assertPortableEnvironment(variable, tasks, manifest, namesByScope) {
   if (!ENVIRONMENT_NAME_PATTERN.test(variable.name) || typeof variable.value !== 'string' || variable.value.length > MAX_ENVIRONMENT_VALUE_LENGTH || typeof variable.valueIncluded !== 'boolean' || typeof variable.sensitive !== 'boolean' || typeof variable.enabled !== 'boolean') {
     throw new RepositoryError('PACKAGE_INVALID', '环境变量格式无效')
   }
-  if (variable.scope === 'global' ? variable.taskId !== null : variable.scope !== 'task' || !tasks.has(variable.taskId)) {
+  if (!['global', 'task'].includes(variable.scope) || (variable.scope === 'global' && variable.taskId !== null) || (variable.taskId !== null && !tasks.has(variable.taskId))) {
     throw new RepositoryError('PACKAGE_INVALID', '环境变量作用域或任务引用无效')
   }
   const key = `${variable.scope}\0${variable.taskId ?? ''}\0${variable.name}`
@@ -397,7 +398,10 @@ function validateImportDocuments(manifest, documents, hashes) {
     if (!['node', 'python'].includes(dependency.kind) || typeof dependency.name !== 'string' || typeof dependency.versionSpec !== 'string' || !isCanonicalIsoDateTime(dependency.createdAt) || !isCanonicalIsoDateTime(dependency.updatedAt) || dependencyNames.has(key)) throw new RepositoryError('PACKAGE_INVALID', '依赖声明无效或重复')
     dependencyNames.add(key)
   }
-  for (const task of tasks.values()) assertPortableTask(task, scripts)
+  for (const task of tasks.values()) {
+    if (!Array.isArray(task.environmentIds)) task.environmentIds = []
+    assertPortableTask(task, scripts)
+  }
   const namesByScope = new Set()
   for (const variable of documents.environments.data) assertPortableEnvironment(variable, tasks, manifest, namesByScope)
   if (!manifest.options.includeEnvironments && documents.environments.data.length !== 0) throw new RepositoryError('PACKAGE_INVALID', '未声明环境变量却包含环境数据')

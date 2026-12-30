@@ -8,11 +8,59 @@ body,
 #app {
   height: 100%;
   margin: 0;
+  background: transparent;
+}
+
+// ztools-ui's bundled stylesheet contains minified `html.dark { background: ... }`
+// rules that paint a grey layer on the root element, hiding the native ZTools
+// background. Override them with a root-level transparent background.
+html.dark {
+  background: transparent !important;
+  border-color: transparent !important;
+  color: var(--text-color);
+}
+
+// Layered translucent surfaces. Every layer derives from the host text color
+// at a different alpha so the native window background (mica / acrylic / solid
+// host background) shows through and establishes hierarchy without hardcoded
+// colors. Card edges are carried by these surface tints plus soft shadows,
+// not by hairline borders.
+:root {
+  // Fallback when the host does not inject --plugin-primary-color; ZTools
+  // overrides this with the current theme color (including custom colors).
+  --plugin-primary-color: #0284c7;
+  --surface-main: transparent;
+  --surface-sidebar: color-mix(in srgb, var(--text-color) 3%, transparent);
+  --surface-inset: color-mix(in srgb, var(--text-color) 4%, transparent);
+  --surface-card: color-mix(in srgb, var(--text-color) 6%, transparent);
+  --surface-card-muted: color-mix(in srgb, var(--text-color) 3.5%, transparent);
+  --surface-card-hover: color-mix(in srgb, var(--text-color) 9%, transparent);
+  --surface-chip: color-mix(in srgb, var(--text-color) 7%, transparent);
+  --surface-hover: color-mix(in srgb, var(--text-color) 8%, transparent);
+  --surface-popover: color-mix(in srgb, var(--text-color) 12%, transparent);
+  --surface-primary: color-mix(in srgb, var(--plugin-primary-color) 14%, transparent);
+  --surface-primary-strong: color-mix(in srgb, var(--plugin-primary-color) 24%, transparent);
+  --surface-info: color-mix(in srgb, var(--plugin-primary-color) 9%, transparent);
+  --surface-warning: color-mix(in srgb, var(--warning-color) 13%, transparent);
+
+  // Depth tokens: low-alpha offsets + blur so cards lift off the Mica/Light
+  // background without outlines. Dark mode gets slightly stronger shadows.
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.06), 0 4px 12px -4px rgba(0, 0, 0, 0.1);
+  --shadow-card-hover: 0 2px 4px rgba(0, 0, 0, 0.08), 0 8px 20px -6px rgba(0, 0, 0, 0.14);
+  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.1);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+html.dark {
+  --plugin-primary-color: #38bdf8;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 6px 16px -6px rgba(0, 0, 0, 0.32);
+  --shadow-card-hover: 0 2px 5px rgba(0, 0, 0, 0.34), 0 10px 24px -8px rgba(0, 0, 0, 0.42);
+  --shadow-inset: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  --shadow-popover: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.28);
 }
 
 body {
   overflow: hidden;
-  background: var(--bg-color);
   color: var(--text-color);
   font-family: Inter, "PingFang SC", "Microsoft YaHei", sans-serif;
 }
@@ -31,7 +79,7 @@ textarea {
 // controls (input/select/textarea) below intentionally drop outline and rely on
 // their border highlight instead.
 :where(button, [tabindex]):focus-visible {
-  outline: 3px solid color-mix(in srgb, var(--primary-color) 55%, transparent) !important;
+  outline: 3px solid color-mix(in srgb, var(--plugin-primary-color) 55%, transparent) !important;
   outline-offset: 0px !important;
 }
 
@@ -42,5 +90,5 @@ textarea:focus-visible {
 }
 
 ::selection {
-  background: color-mix(in srgb, var(--primary-color) 28%, transparent);
+  background: color-mix(in srgb, var(--plugin-primary-color) 28%, transparent);
 }

@@ -126,12 +126,12 @@ function projectLocalEntity(kind, entity, manifest) {
     return { id, name, managedFileName, relativePath, language, contentHash, note, createdAt, updatedAt }
   }
   if (kind === 'tasks') {
-    const { id, name, note, scriptId, args, cron, timeoutMs, enabled, concurrency, createdAt, updatedAt } = entity
-    return { id, name, note, scriptId, interpreter: { kind: entity.interpreter.kind, executable: null }, args, workingDirectory: null, cron, timeoutMs, enabled, concurrency, createdAt, updatedAt }
+    const { id, name, note, scriptId, args, cron, timeoutMs, enabled, concurrency, environmentIds, createdAt, updatedAt } = entity
+    return { id, name, note, scriptId, interpreter: { kind: entity.interpreter.kind, executable: null }, args, workingDirectory: null, cron, timeoutMs, enabled, concurrency, environmentIds: environmentIds ?? [], createdAt, updatedAt }
   }
-  const { id, name, note, scope, taskId, enabled, sensitive, createdAt, updatedAt } = entity
+  const { id, name, scope, taskId, enabled, sensitive, createdAt, updatedAt } = entity
   const valueIncluded = manifest.options.includeEnvironmentValues && (!sensitive || manifest.options.includeSensitiveValues)
-  return { id, name, value: valueIncluded ? entity.value : '', valueIncluded, note, scope, taskId, enabled, sensitive, createdAt, updatedAt }
+  return { id, name, value: valueIncluded ? entity.value : '', valueIncluded, note: entity.note, scope, taskId, enabled, sensitive, createdAt, updatedAt }
 }
 
 /** Projects device settings onto the shared subset represented by backup protocol 1.0. */
@@ -271,6 +271,7 @@ function createBackupsApi(metadataRepository, managedScriptRepository, options =
   const importValidator = options.validateImportPackage ?? validateImportPackage
   const dataRoot = options.dataRoot
   const scheduler = options.scheduler
+  const hostScheduler = options.hostScheduler
   const importCommitter = options.commitImportTarget ?? commitImportTarget
   const automaticBackup = options.createAutomaticBackup
 
@@ -394,6 +395,7 @@ function createBackupsApi(metadataRepository, managedScriptRepository, options =
             throw error
           }
           scheduler.commitSnapshot(scheduleChange)
+          if (hostScheduler?.refresh) await hostScheduler.refresh()
           const changes = createImportPreview(snapshot, {
             scripts: { data: current.scripts }, scriptFolders: { data: current.scriptFolders }, dependencies: { data: current.dependencies }, tasks: { data: current.tasks },
             environments: { data: current.environments }, settings: { data: current.settings }

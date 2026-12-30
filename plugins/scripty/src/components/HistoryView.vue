@@ -4,6 +4,7 @@ import type { LogChunk, RunEvent } from '../types/api'
 import type { RunRecord, RunStatus, RunTrigger } from '../types/domain'
 import RunStatusTag from './RunStatusTag.vue'
 import ImageViewer from './ImageViewer.vue'
+import AppIcon from './AppIcon.vue'
 
 interface ActiveLogEntry {
   timestamp: string
@@ -424,7 +425,7 @@ onBeforeUnmount(disposeHistory)
 <template>
   <section class="history-view" aria-labelledby="history-heading">
     <div class="view-toolbar">
-      <div class="section-heading"><div><h2 id="history-heading">运行历史</h2></div><div class="section-heading__actions"><ZButton type="danger" size="small" :loading="cleaning" :disabled="total === 0" @click="clearAllHistory">全部清空</ZButton></div></div>
+      <div class="section-heading"><div><h2 id="history-heading">运行历史</h2></div><div class="section-heading__actions"><ZButton type="default" class="outline-danger" :loading="cleaning" :disabled="total === 0" @click="clearAllHistory"><template #icon><AppIcon name="trash" :size="15" /></template>全部清空</ZButton></div></div>
       <div class="history-filters">
         <ZInput v-model="search" placeholder="搜索任务、脚本" />
         <ZSelect v-model="status" :options="statusOptions" />
@@ -454,21 +455,21 @@ onBeforeUnmount(disposeHistory)
         <time class="history-row__time" :datetime="record.startedAt">{{ formatDateTime(record.startedAt) }}</time>
         <p v-if="record.errorSummary" class="history-error">{{ record.errorSummary }}</p>
         <div v-if="activeRunIds.has(record.id) || record.status === 'failed'" class="history-row__actions" @click.stop @keydown.stop>
-          <ZButton v-if="activeRunIds.has(record.id)" type="danger" size="small" :loading="stoppingRunIds.has(record.id)" @click="stopActiveRun(record.id)">停止</ZButton>
-          <ZButton v-if="record.status === 'failed'" size="small" type="primary" :loading="retryingId === record.id" @click="retry(record)">快速重跑</ZButton>
+          <ZButton v-if="activeRunIds.has(record.id)" type="danger" size="small" :loading="stoppingRunIds.has(record.id)" @click="stopActiveRun(record.id)"><template #icon><AppIcon name="stop" :size="15" /></template>停止</ZButton>
+          <ZButton v-if="record.status === 'failed'" size="small" type="primary" :loading="retryingId === record.id" @click="retry(record)"><template #icon><AppIcon name="refresh" :size="15" /></template>快速重跑</ZButton>
         </div>
       </li>
     </ul>
     <div class="history-pagination">
       <span class="history-pagination__total">共 {{ total }} 条</span>
       <div v-if="total > pageSize" class="history-pagination__controls">
-        <ZButton size="small" :disabled="page <= 1" @click="movePage(page - 1)">上一页</ZButton>
+        <ZButton size="small" class="icon-button" :disabled="page <= 1" aria-label="上一页" title="上一页" @click="movePage(page - 1)"><template #icon><AppIcon name="chevron-left" :size="15" /></template></ZButton>
         <span>{{ page }} / {{ pageCount }}</span>
-        <ZButton size="small" :disabled="page >= pageCount" @click="movePage(page + 1)">下一页</ZButton>
+        <ZButton size="small" class="icon-button" :disabled="page >= pageCount" aria-label="下一页" title="下一页" @click="movePage(page + 1)"><template #icon><AppIcon name="chevron-right" :size="15" /></template></ZButton>
       </div>
     </div>
 
-    <ZDrawer v-model:show="detailVisible" placement="right" width="560" trap-focus auto-focus @update:show="(show: boolean) => { if (!show) closeDetail() }">
+    <ZDrawer v-model:show="detailVisible" placement="right" :width="560" trap-focus auto-focus @update:show="(show: boolean) => { if (!show) closeDetail() }">
       <ZDrawerContent title="运行详情" closable>
         <div v-if="selected" class="history-detail">
           <div class="backup-preview__heading"><div><h3>{{ selected.taskNameSnapshot }}</h3><p>{{ selected.scriptNameSnapshot }}</p></div><RunStatusTag :status="selected.status" /></div>
@@ -506,9 +507,18 @@ onBeforeUnmount(disposeHistory)
 
 .history-filters {
   display: grid;
-  grid-template-columns: auto repeat(2, 150px);
-  gap: 12px;
-  margin-bottom: 20px;
+  grid-template-columns: minmax(0, 1fr) 140px 140px;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.history-filters > * {
+  min-width: 0;
+}
+
+.history-filters :deep(.z-select) {
+  width: 100%;
+  min-width: 0;
 }
 
 .history-row__actions,
@@ -531,7 +541,7 @@ onBeforeUnmount(disposeHistory)
 
 .history-pagination {
   justify-content: space-between;
-  margin-top: 18px;
+  margin-top: 0;
 }
 
 .history-pagination__total {
@@ -562,9 +572,9 @@ onBeforeUnmount(disposeHistory)
   max-height: 420px;
   overflow: auto;
   padding: 14px;
-  border: 1px solid var(--border-color);
   border-radius: 10px;
-  background: var(--code-bg, var(--card-bg));
+  background: var(--surface-inset);
+  box-shadow: var(--shadow-inset);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font: 12px/1.6 "SFMono-Regular", Consolas, monospace;
@@ -624,43 +634,40 @@ onBeforeUnmount(disposeHistory)
 
 .history-list {
   display: grid;
-  gap: 12px;
-  margin: 0;
-  padding: 0;
+  align-content: start;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+  /* Negative margin + 8px padding gives card shadows and focus rings room while
+     keeping every card edge aligned with the heading and filter bar above. */
+  margin: -8px -8px 12px;
+  padding: 8px;
   list-style: none;
-  height: 100%;
-  overflow: auto;
-  margin-bottom: 20px;
-  /* top/bottom padding absorbs the focus glow on the row action buttons of the
-     first/last row, which `overflow: auto` would otherwise clip. */
-  padding-top: 8px;
-  padding-bottom: 8px;
-  padding-right: 10px;
+  overflow-y: auto;
 }
 
 .history-row {
-  max-height: 150px;
   display: grid;
+  min-width: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 16px;
-  padding: 16px 18px;
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  background: var(--card-bg);
+  gap: 8px 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
   cursor: pointer;
-  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
 }
 
 .history-row:hover {
-  border-color: color-mix(in srgb, var(--primary-color) 40%, var(--border-color));
-  background: var(--hover-bg);
+  background: var(--surface-card-hover);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .history-row:focus-visible {
   outline: none;
-  border-color: var(--primary-color);
-  box-shadow: 0 0 0 3px var(--primary-light-bg);
+  box-shadow: 0 0 0 3px var(--surface-primary-strong), var(--shadow-card-hover);
 }
 
 .history-row__summary {
@@ -682,9 +689,8 @@ onBeforeUnmount(disposeHistory)
   align-items: center;
   gap: 5px;
   padding: 4px 9px;
-  border: 1px solid var(--border-color);
   border-radius: 999px;
-  background: var(--card-bg);
+  background: var(--surface-chip);
   font-size: 12px;
   white-space: nowrap;
 }

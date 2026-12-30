@@ -53,13 +53,18 @@ function materializeEnvironments(importedVariables, localVariables) {
 function validateImportTarget(target) {
   const scriptIds = new Set(target.scripts.map(script => script.id))
   const taskIds = new Set(target.tasks.map(task => task.id))
+  const environmentIds = new Set(target.environments.map(variable => variable.id))
   if (target.tasks.some(task => !scriptIds.has(task.scriptId))) throw new RepositoryError('IMPORT_CONFLICT', '导入目标包含悬空脚本引用')
   const names = new Set()
   for (const variable of target.environments) {
-    if (variable.scope === 'task' && !taskIds.has(variable.taskId)) throw new RepositoryError('IMPORT_CONFLICT', '导入目标包含悬空任务引用')
+    if (variable.taskId !== null && !taskIds.has(variable.taskId)) throw new RepositoryError('IMPORT_CONFLICT', '导入目标包含悬空任务引用')
     const key = `${variable.scope}\0${variable.taskId ?? ''}\0${variable.name}`
     if (names.has(key)) throw new RepositoryError('IMPORT_CONFLICT', '导入后同一作用域将出现重名环境变量')
     names.add(key)
+  }
+  for (const task of target.tasks) {
+    const filtered = (task.environmentIds ?? []).filter(id => environmentIds.has(id))
+    if (filtered.length !== (task.environmentIds ?? []).length) task.environmentIds = filtered
   }
   const nodes = []
   for (const script of target.scripts) {

@@ -6,19 +6,16 @@ const { invoke } = require('./task-service')
 
 const ENVIRONMENT_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
 
-/** Validates environment input, references, and same-scope uniqueness before persistence. */
-function normalizeEnvironmentInput(input, environments, tasks, currentId = null) {
+/** Validates task-independent environment input; global variables apply to every task. */
+function normalizeEnvironmentInput(input, environments, _tasks = [], currentId = null) {
   const name = typeof input?.name === 'string' ? input.name.trim() : ''
   if (!ENVIRONMENT_NAME_PATTERN.test(name)) throw new RepositoryError('VALIDATION_ERROR', '环境变量名称格式无效')
-  const scope = input?.scope
-  if (!['global', 'task'].includes(scope)) throw new RepositoryError('VALIDATION_ERROR', '环境变量作用域无效')
-  const taskId = scope === 'task' ? input.taskId : null
-  if (scope === 'task' && !tasks.some(task => task.id === taskId)) throw new RepositoryError('REFERENCE_CONFLICT', '任务级环境变量必须引用已存在任务')
-  if (environments.some(variable => variable.id !== currentId && variable.name === name && variable.scope === scope && variable.taskId === taskId)) {
-    throw new RepositoryError('NAME_CONFLICT', '同一作用域内已存在同名环境变量')
+  const scope = input?.scope === 'global' ? 'global' : 'task'
+  if (environments.some(variable => variable.id !== currentId && variable.name === name)) {
+    throw new RepositoryError('NAME_CONFLICT', '已存在同名环境变量')
   }
   if (typeof input.value !== 'string' || input.value.length > 10000) throw new RepositoryError('VALIDATION_ERROR', '环境变量值无效或过长')
-  return { name, value: input.value, note: typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '', scope, taskId, enabled: Boolean(input.enabled), sensitive: Boolean(input.sensitive) }
+  return { name, value: input.value, note: typeof input.note === 'string' ? input.note.trim().slice(0, 500) : '', scope, taskId: null, enabled: Boolean(input.enabled), sensitive: Boolean(input.sensitive) }
 }
 
 /** Removes raw values from ordinary list and mutation responses. */
@@ -27,11 +24,14 @@ function toSummary(variable) {
   return { ...summary, maskedValue: variable.sensitive ? '••••••••' : value }
 }
 
-/** Merges enabled variables in precedence order: system, global, then task-specific overrides. */
-function buildTaskEnvironment(systemEnvironment, environments, taskId) {
+/** Merges enabled global variables plus variables explicitly selected by one task. */
+function buildTaskEnvironment(systemEnvironment, environments, task) {
   const result = { ...systemEnvironment }
-  for (const variable of environments.filter(item => item.enabled && item.scope === 'global')) result[variable.name] = variable.value
-  for (const variable of environments.filter(item => item.enabled && item.scope === 'task' && item.taskId === taskId)) result[variable.name] = variable.value
+  const taskId = typeof task === 'object' && task !== null ? task.id : task
+  const selectedIds = new Set(Array.isArray(task?.environmentIds) ? task.environmentIds : [])
+  for (const variable of environments.filter(item => item.enabled && (item.scope === 'global' || item.taskId === taskId || selectedIds.has(item.id)))) {
+    result[variable.name] = variable.value
+  }
   return result
 }
 

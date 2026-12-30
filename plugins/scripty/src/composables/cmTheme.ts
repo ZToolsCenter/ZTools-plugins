@@ -22,7 +22,7 @@ const editorTheme = EditorView.theme({
   '.cm-content': { padding: '14px 0', caretColor: 'var(--text-color)' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--text-color)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-    backgroundColor: 'color-mix(in srgb, var(--primary-color) 22%, transparent)'
+    backgroundColor: 'color-mix(in srgb, var(--plugin-primary-color) 22%, transparent)'
   },
   '.cm-gutters': {
     backgroundColor: 'var(--input-bg)',
@@ -36,7 +36,7 @@ const editorTheme = EditorView.theme({
     color: 'var(--text-color)'
   },
   '.cm-matchingBracket, .cm-nonmatchingBracket': {
-    backgroundColor: 'color-mix(in srgb, var(--primary-color) 30%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--plugin-primary-color) 30%, transparent)',
     outline: 'none'
   },
   '.cm-tooltip, .cm-tooltipAutocomplete > ul > li[aria-selected]': {
@@ -44,14 +44,14 @@ const editorTheme = EditorView.theme({
     border: '1px solid var(--border-color)'
   },
   '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
-    backgroundColor: 'color-mix(in srgb, var(--primary-color) 18%, transparent)',
+    backgroundColor: 'color-mix(in srgb, var(--plugin-primary-color) 18%, transparent)',
     color: 'var(--text-color)'
   },
   '.cm-searchMatch': {
-    backgroundColor: 'color-mix(in srgb, var(--primary-color) 30%, transparent)'
+    backgroundColor: 'color-mix(in srgb, var(--plugin-primary-color) 30%, transparent)'
   },
   '.cm-searchMatch.cm-searchMatch-selected': {
-    backgroundColor: 'color-mix(in srgb, var(--primary-color) 55%, transparent)'
+    backgroundColor: 'color-mix(in srgb, var(--plugin-primary-color) 55%, transparent)'
   }
 }, { dark: false })
 
@@ -61,13 +61,13 @@ const editorTheme = EditorView.theme({
  */
 const highlightStyle = HighlightStyle.define([
   { tag: [t.comment, t.meta], color: 'var(--text-secondary)', fontStyle: 'italic' },
-  { tag: t.keyword, color: 'color-mix(in srgb, var(--primary-color) 75%, var(--text-color))', fontWeight: '600' },
-  { tag: [t.atom, t.bool, t.special(t.variableName)], color: 'color-mix(in srgb, var(--primary-color) 60%, var(--text-color))' },
+  { tag: t.keyword, color: 'color-mix(in srgb, var(--plugin-primary-color) 75%, var(--text-color))', fontWeight: '600' },
+  { tag: [t.atom, t.bool, t.special(t.variableName)], color: 'color-mix(in srgb, var(--plugin-primary-color) 60%, var(--text-color))' },
   { tag: t.number, color: 'color-mix(in srgb, #098658 70%, var(--text-color))' },
   { tag: t.string, color: 'color-mix(in srgb, #4271a8 80%, var(--text-color))' },
   { tag: [t.regexp, t.escape], color: 'color-mix(in srgb, #8a6a3f 80%, var(--text-color))' },
   { tag: [t.variableName, t.local(t.variableName)], color: 'var(--text-color)' },
-  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'color-mix(in srgb, var(--primary-color) 85%, var(--text-color))' },
+  { tag: [t.function(t.variableName), t.function(t.propertyName)], color: 'color-mix(in srgb, var(--plugin-primary-color) 85%, var(--text-color))' },
   { tag: [t.typeName, t.className, t.definition(t.typeName)], color: 'color-mix(in srgb, #8a5a2f 80%, var(--text-color))' },
   { tag: [t.propertyName, t.operator, t.punctuation, t.separator], color: 'var(--text-secondary)' },
   { tag: t.definition(t.propertyName), color: 'var(--text-color)' },

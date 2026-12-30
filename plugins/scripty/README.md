@@ -14,7 +14,7 @@
 
 - **管脚本**：JavaScript、Python、PowerShell、Shell 都能托管，源码统一放在 Scripty 自己的目录树里，不用满硬盘找文件
 - **跑任务**：把脚本关联成任务，配好参数、工作目录、超时和并发策略，想什么时候跑就什么时候跑
-- **定时触发**：填个五段式 Cron 到点自动跑，还能预览接下来几次的触发时间，填错了不会瞎等
+- **定时触发**：填个五段式 Cron 到点自动跑，还能预览接下来几次的触发时间，填错了不会瞎等；也可以选「每日一次」，当天首次启动插件时跑一次，跨天自动刷新（当天多次启动只跑一次）
 - **看输出**：stdout / stderr 实时刷屏，跑完去历史里翻退出码、耗时和分块日志
 - **管环境变量**：全局的和任务级的都支持，敏感值默认遮罩，写日志前也会脱敏，不会偷偷漏进日志文件
 - **依赖环境**：Node 的 `package.json` / `node_modules`、Python 的 `requirements.txt` / `.venv` 都在依赖页统一维护，不污染系统全局
@@ -35,9 +35,11 @@
 
 ## 几件得先知道的事
 
-### Cron 只在插件活着的时候管用
+### 定时任务由 ZTools 主程序托管
 
-Scripty 不是系统级守护进程。插件开着，调度正常跑；把窗口挂到后台、最小化都不影响；但完全退出插件或 ZTools 之后，调度就停了。它不承诺关掉之后还能后台执行，真要常驻请用系统的 cron / 计划任务。
+当 ZTools 提供 `ztools.scheduledTasks` 接口时，Scripty 会把启用且带周期规则的定时任务同步给 ZTools 主程序（首次创建或变更规则时 ZTools 会弹出确认窗）。同步后的任务由主程序调度，即使 Scripty 窗口退出或插件进程被回收，到点仍会在后台加载插件执行；「每日一次」会以每天 00:00、错过后补执行的规则托管。
+
+如果 ZTools 版本不支持该接口，或任务尚未同步（任务页顶部会出现「同步到 ZTools」提示），调度会退回插件内定时器：仅插件存活期间生效，退出插件或 ZTools 后停止。
 
 ### 数据和敏感信息
 
@@ -130,10 +132,27 @@ npm ci
 npm run dev          # 开发地址 http://localhost:5177
 ```
 
-构建走类型检查、Vite 生产构建和 preload 依赖打包，最终产物在 `dist/`，可以直接整体导入 ZTools：
+### 脱离 ZTools 浏览器调试（Mock 模式）
+
+不启动 ZTools 也可以直接调试界面：`npm run dev` 后在浏览器打开 `http://localhost:5177`，或运行：
 
 ```bash
-npm run build
+npm run dev:mock
+```
+
+当页面没有检测到 `window.scripty`（即不在 ZTools 宿主内）时，开发环境会自动安装浏览器 Mock：
+
+- `window.ztools`：主题、插件入口、主窗口等宿主能力的最小替身
+- `window.scripty`：完整的前端 API Mock，数据保存在浏览器 `localStorage`（`scripty.mock.v1`），首次启动自动写入示例脚本、任务、环境变量、依赖和运行历史
+- 运行任务会模拟实时日志输出、停止和重跑，文件选择/依赖同步/备份导出导入也会给出模拟结果
+- 控制台执行 `__scriptyMock.reset()` 可恢复示例数据
+
+Mock 仅在 Vite 开发模式且缺少真实宿主 API 时启用，不会影响 ZTools 内的真实 preload。
+
+构建走类型检查、Vite 生产构建、preload 依赖打包和 ZIP 归档，最终产物在 `dist/`，并生成 `release/scripty-<version>.zip`，可以整体导入 ZTools：
+
+```bash
+pnpm build
 ```
 
 `build` 会把 `cron-parser`、压缩包处理等 preload 依赖内嵌到 `dist/preload/services.js`，不会在插件中保留 `node_modules` 或未打包的 preload 源文件。可以额外运行构建校验：

@@ -338,7 +338,7 @@ function createRunService(metadataRepository, managedScriptRepository, logFileRe
           effectiveTimeoutMs = task.timeoutMs ?? metadataRepository.read('settings').defaultTimeoutMs
           scriptPath = managedScriptRepository.getFilePath(script, script.language)
           const environments = metadataRepository.read('environments')
-          const taskEnvironment = buildTaskEnvironment(process.env, environments, task.id)
+          const taskEnvironment = buildTaskEnvironment(process.env, environments, task)
           if (process.env.PATH !== undefined) taskEnvironment.PATH = process.env.PATH
           spawnOptions = {
             cwd: task.workingDirectory ?? managedScriptRepository.scriptsDirectory,
@@ -349,7 +349,7 @@ function createRunService(metadataRepository, managedScriptRepository, logFileRe
             stdio: ['ignore', 'pipe', 'pipe']
           }
           sensitiveValues = environments
-            .filter(variable => variable.enabled && variable.sensitive && (variable.scope === 'global' || variable.taskId === task.id))
+            .filter(variable => variable.enabled && variable.sensitive && (variable.scope === 'global' || variable.taskId === task.id || (task.environmentIds ?? []).includes(variable.id)))
             .map(variable => variable.value)
           record = {
             id: runId,
