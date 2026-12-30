@@ -1,0 +1,209 @@
+#skill-docs{width:760px;max-width:92vw;max-height:85vh;border:1px solid #94a3b855;border-radius:14px;padding:20px;background:#f8fafc;color:#1e293b;font:13px/1.7 system-ui,sans-serif}#skill-docs::backdrop{background:#0f172a99}#skill-docs h2{font-size:18px}#skill-docs pre{max-height:56vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.9 Consolas,"Microsoft YaHei",monospace;background:#e2e8f066;border-radius:8px;padding:16px}#skill-docs button{cursor:pointer;border:1px solid #818cf866;border-radius:6px;padding:7px 12px;background:transparent;color:inherit}#skill-docs .release-actions{justify-content:flex-start;flex-wrap:wrap}@media(prefers-color-scheme:dark){#skill-docs{background:#172032;color:#e2e8f0}}
+#release-picker{box-sizing:border-box;width:560px;max-width:92vw;max-height:80vh;overflow:auto;border:1px solid #94a3b844;border-radius:14px;padding:24px;background:#f8fafc;color:#1e293b;font:13px/1.7 system-ui,sans-serif}#release-picker::backdrop{background:#0f172a99}#release-picker h2{font-size:18px;margin:0 0 12px}#release-picker p{color:#64748b;font-size:12px}.release-assets{display:grid;gap:8px;margin:20px 0}.release-assets button,.release-actions button{font:inherit;text-align:left;cursor:pointer;border:1px solid #6366f155;border-radius:7px;padding:10px;color:#4f46e5;background:#6366f10a;overflow-wrap:anywhere}.release-actions{display:flex;justify-content:flex-end;gap:10px}.release-assets button:hover{background:#6366f122}@media(prefers-color-scheme:dark){#release-picker{background:#172032;color:#e2e8f0}#release-picker p{color:#94a3b8}.release-assets button,.release-actions button{color:#a5b4fc}}
+#skill-task-progress{position:fixed;right:22px;bottom:76px;z-index:10000;box-sizing:border-box;width:340px;max-width:calc(100vw - 44px);padding:14px 16px;border:1px solid #a5b4fc;border-radius:10px;background:#f8fafc;color:#1e293b;font:12px/1.6 system-ui,sans-serif;box-shadow:0 4px 16px #0002;overflow-wrap:anywhere}#skill-task-progress[hidden],#skill-task-progress progress[hidden]{display:none}#skill-task-progress progress{display:block;width:100%;height:10px;margin-top:10px;accent-color:#4f46e5}#skill-task-progress[data-state=error]{border-color:#ef4444}@media(prefers-color-scheme:dark){#skill-task-progress{background:#172032;color:#e2e8f0}}
+.full-agent-grid.compact-agent-targets:not(.show-extra-targets) > .extra-agent-target{display:none!important}.skills-container .glass-modal .full-agent-grid.compact-agent-targets{grid-template-columns:repeat(3,minmax(0,1fr))!important}.compact-agent-targets > label:has(input[value=codex]){order:-3}.compact-agent-targets > label:not(.extra-agent-target):not(:has(input[value=codex])){order:-2}.compact-agent-targets > .more-agent-targets{order:-1;box-sizing:border-box;min-width:0;min-height:70px;padding:10px 12px;text-align:left;font:600 12px/1.5 Inter,system-ui,sans-serif;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc;color:#1e293b;cursor:pointer}.compact-agent-targets > .more-agent-targets:hover{border-color:#818cf8;background:#6366f10d}.compact-agent-targets > .more-agent-targets:focus-visible{outline:2px solid #818cf8;outline-offset:2px}.skills-container.dark-theme .compact-agent-targets > .more-agent-targets{background:#0f172a4d;border-color:#334155;color:#e2e8f0}.compact-agent-targets > .more-agent-targets[aria-expanded=true]{border-color:#818cf8;background:#6366f114}@media(max-width:480px){.skills-container .glass-modal .full-agent-grid.compact-agent-targets{grid-template-columns:repeat(3,minmax(0,1fr))!important}.compact-agent-targets .check-info span{font-size:9px!important}.compact-agent-targets .check-info strong{font-size:11px!important}.compact-agent-targets > label.glass-checkbox{padding:8px!important;gap:6px!important}}
+.skills-container .card-top,.skills-container .card-meta,.skills-container .card-title-row{min-width:0}.skills-container .card-meta{flex:1;overflow:hidden}.skills-container .card-title-row{display:flex;gap:6px}.skills-container .card-title-row h3{min-width:0;flex:1 1 0!important;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.skills-container .badge-row{flex:0 0 auto;gap:3px}.skills-container .card-title-row h3{font-size:13px}.skills-container .badge-row .skill-action-button{width:24px;height:24px;min-width:24px}.skills-container .badge-tag{max-width:90px;overflow:hidden;text-overflow:ellipsis}.skill-nickname-button.has-nickname{color:#818cf8!important}.skill-original-name{display:block;min-width:0;max-width:100%;margin-top:2px;color:#94a3b8;font:11px/1.5 system-ui;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.skills-container .glass-card.list .card-title-row{max-width:50%;min-width:0}.skills-container .child-info{min-width:0;overflow:hidden}.skills-container .child-info strong{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#skill-nickname{box-sizing:border-box;width:400px;max-width:calc(100vw - 32px);border:1px solid #e2e8f0;border-radius:12px;padding:20px;background:#fff;color:#1e293b;font:12px/1.5 Inter,system-ui,sans-serif;box-shadow:0 16px 48px #0f172a26}#skill-nickname::backdrop{background:#0f172a80}#skill-nickname h2{margin:0 0 14px;font:700 16px/1.4 Inter,system-ui,sans-serif;letter-spacing:-.2px}#skill-nickname input{box-sizing:border-box;display:block;width:100%;height:36px;min-height:36px;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#f8fafc;color:inherit;font:12px/20px Inter,system-ui,sans-serif;outline:none}#skill-nickname input:focus{border-color:#818cf8;box-shadow:0 0 0 2px #6366f11a}#skill-nickname input::placeholder{color:#94a3b8}#skill-nickname p{margin:8px 0 16px;font:11px/1.6 Inter,system-ui,sans-serif;color:#94a3b8}.nickname-actions{display:flex;justify-content:flex-end;gap:8px;border-top:1px solid #e2e8f080;padding-top:12px}#skill-nickname button{height:32px;padding:0 14px;margin:0;border:1px solid #cbd5e180;border-radius:6px;background:#94a3b80d;color:#64748b;font:600 12px/1 Inter,system-ui,sans-serif;cursor:pointer}#skill-nickname button.nickname-primary{background:#6366f1;border-color:#6366f1;color:#fff}#skill-nickname button:hover{filter:brightness(.96)}#skill-nickname button:focus-visible{outline:2px solid #818cf8;outline-offset:2px}body:has(.dark-theme) #skill-nickname{background:#1e293b;color:#e2e8f0;border-color:#334155}body:has(.dark-theme) #skill-nickname input{background:#0f172a66;border-color:#475569}body:has(.dark-theme) #skill-nickname input:focus{border-color:#818cf8}body:has(.dark-theme) .nickname-actions{border-color:#334155}body:has(.dark-theme) #skill-nickname button:not(.nickname-primary){color:#cbd5e1;border-color:#475569;background:#33415555}
+.skills-container .logo-box{background:#10182c url('./logo.png') center/cover no-repeat!important;box-shadow:none!important}.skills-container .logo-box .logo-icon{visibility:hidden}
+#plugin-build-version{display:block;text-align:right;padding:6px 20px;color:#94a3b8;font:10px system-ui,sans-serif}
+#cancel-skill-download{position:fixed;right:22px;bottom:22px;z-index:10000;border:1px solid #a5b4fc;border-radius:8px;background:#4f46e5;color:#fff;padding:10px 18px;font:600 12px system-ui,sans-serif;cursor:pointer;box-shadow:0 4px 16px #0002}#cancel-skill-download[hidden]{display:none}#cancel-skill-download:disabled{opacity:.65;cursor:wait}#cancel-skill-download:focus-visible{outline:3px solid #818cf8;outline-offset:3px}
+
+.skills-container .glass-modal {
+  box-sizing: border-box;
+  width: 720px;
+  max-width: min(720px, calc(100vw - 32px));
+  max-height: min(88vh, calc(100dvh - 32px));
+  padding: 24px;
+  overflow: hidden;
+  text-align: left;
+  color: #1e293b;
+  background: #fff;
+  border-color: #e2e8f0;
+  border-radius: 14px;
+}
+.skills-container .glass-modal.large { width: 720px; }
+.skills-container .glass-modal .modal-header-sleek { flex-shrink: 0; }
+.skills-container .glass-modal .modal-header-sleek h3 {
+  margin: 0 0 6px;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: #0f172a;
+}
+.skills-container .glass-modal .modal-header-sleek p {
+  margin-bottom: 18px;
+  line-height: 1.6;
+}
+.skills-container .glass-modal .modal-body-scroller {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
+  margin: 0 0 18px;
+  padding-right: 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.skills-container .glass-modal .section-title { margin-bottom: 10px; }
+.skills-container .glass-modal .path-grid { gap: 8px; min-width: 0; }
+.skills-container .glass-modal .full-agent-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: 70px;
+  gap: 8px;
+}
+.skills-container .glass-modal .glass-checkbox {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  min-height: 58px;
+  gap: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+.skills-container .glass-modal .glass-checkbox:hover {
+  background: #f5f6ff;
+  border-color: #a5b4fc;
+}
+.skills-container .glass-modal .glass-checkbox:has(input:checked) {
+  background: #eef2ff;
+  border-color: #a5b4fc;
+}
+.skills-container .glass-modal .custom-check {
+  box-sizing: border-box;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  border-width: 1px;
+  border-radius: 4px;
+}
+.skills-container .glass-modal .custom-check::after { top: 1px; left: 5px; width: 3px; height: 7px; }
+.skills-container .glass-modal .glass-checkbox input:focus-visible ~ .custom-check {
+  outline: 2px solid #6366f1;
+  outline-offset: 3px;
+}
+.skills-container .glass-modal .check-info,
+.skills-container .glass-modal .skill-info { flex: 1; min-width: 0; text-align: left; }
+.skills-container .glass-modal .check-info strong,
+.skills-container .glass-modal .check-info .check-label,
+.skills-container .glass-modal .skill-info strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+  color: #1e293b;
+  font: 600 12px/1.5 system-ui, sans-serif;
+  text-align: left;
+}
+.skills-container .glass-modal .check-info span:not(.check-label),
+.skills-container .glass-modal .skill-info > span {
+  display: block;
+  min-width: 0;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #64748b;
+  font: 11px/1.5 ui-monospace, Consolas, monospace;
+  text-align: left;
+}
+.skills-container .glass-modal .skill-desc-preview { margin: 3px 0 0; text-align: left; opacity: 1; }
+.skills-container .glass-modal .modal-footer-sleek,
+.skills-container .glass-modal .modal-actions-sleek {
+  align-items: center;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid #e2e8f0;
+}
+.skills-container .glass-modal .btn-cancel,
+.skills-container .glass-modal .btn-confirm {
+  min-height: 34px;
+  padding: 7px 14px;
+  font-size: 12px;
+  line-height: 1.5;
+  border-radius: 7px;
+  box-shadow: none;
+}
+.skills-container .glass-modal .btn-confirm { background: #4f46e5; }
+.skills-container .glass-modal .btn-confirm:hover:not(:disabled) { background: #4338ca; transform: none; box-shadow: none; }
+.skills-container .glass-modal button:focus-visible { outline: 2px solid #6366f1; outline-offset: 3px; }
+.skills-container.dark-theme .glass-modal { color: #e2e8f0; background: #1e293b; border-color: #334155; }
+.skills-container.dark-theme .glass-modal .modal-header-sleek h3 { color: #f1f5f9; }
+.skills-container.dark-theme .glass-modal .glass-checkbox { background: #182333; border-color: #334155; }
+.skills-container.dark-theme .glass-modal .glass-checkbox:hover { background: #25304a; border-color: #6366f1; }
+.skills-container.dark-theme .glass-modal .glass-checkbox:has(input:checked) { background: #282f50; border-color: #818cf8; }
+.skills-container.dark-theme .glass-modal .check-info strong,
+.skills-container.dark-theme .glass-modal .check-info .check-label,
+.skills-container.dark-theme .glass-modal .skill-info strong { color: #f1f5f9; }
+.skills-container.dark-theme .glass-modal .check-info span:not(.check-label),
+.skills-container.dark-theme .glass-modal .skill-info > span { color: #a8b5c9; }
+.skills-container.dark-theme .glass-modal .modal-footer-sleek,
+.skills-container.dark-theme .glass-modal .modal-actions-sleek { border-top-color: #334155; }
+
+.skills-container :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]) {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 26px;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  min-width: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: #64748b;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: none;
+}
+.skills-container :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]) svg { width: 16px; height: 16px; flex-shrink: 0; }
+.skills-container :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]):hover { color: #4f46e5; background: #eef2ff; border-color: #c7d2fe; }
+.skills-container :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]):focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+.skills-container.dark-theme :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]) { color: #94a3b8; }
+.skills-container.dark-theme :is(.skill-action-button,.skill-doc-button,button[title="打开本地目录"],button[title="打开目录"]):hover { color: #c7d2fe; background: #312e55; border-color: #6366f1; }
+
+#skill-docs {
+  box-sizing: border-box;
+  width: 760px;
+  max-width: calc(100vw - 32px);
+  max-height: min(88vh, calc(100dvh - 32px));
+  padding: 24px;
+  overflow: auto;
+  color: #334155;
+  background: #fff;
+  border-color: #e2e8f0;
+  color-scheme: light;
+  box-shadow: 0 20px 60px #0f172a26;
+  text-align: left;
+}
+#skill-docs::backdrop { background: #0f172a80; }
+#skill-docs h2 { margin: 0 0 16px; color: #0f172a; font: 650 17px/1.5 system-ui, sans-serif; }
+#skill-docs .release-actions { gap: 6px; padding-bottom: 12px; border-bottom: 1px solid #e2e8f0; }
+#skill-docs button { font: 500 12px/1.5 system-ui, sans-serif; padding: 6px 10px; border-color: #cbd5e1; border-radius: 6px; box-shadow: none; }
+#skill-docs button:hover { color: #4f46e5; background: #eef2ff; border-color: #a5b4fc; }
+#skill-docs button:focus-visible { outline: 2px solid #6366f1; outline-offset: 2px; }
+#skill-docs .release-actions button { color: #475569; background: #f8fafc; text-align: left; overflow-wrap: anywhere; }
+#skill-docs .release-actions button:hover,
+#skill-docs .release-actions button[aria-selected="true"] { color: #4338ca; background: #eef2ff; border-color: #a5b4fc; }
+#skill-docs pre { margin: 16px 0; max-height: 52vh; padding: 16px; color: inherit; background: #f8fafc; border: 1px solid #e2e8f0; font: 12px/1.85 ui-monospace, Consolas, "Microsoft YaHei", monospace; tab-size: 2; }
+body:has(.skills-container.dark-theme) #skill-docs { color: #cbd5e1; background: #1e293b; border-color: #334155; color-scheme: dark; }
+body:has(.skills-container.dark-theme) #skill-docs h2 { color: #f1f5f9; }
+body:has(.skills-container.dark-theme) #skill-docs .release-actions { border-color: #334155; }
+body:has(.skills-container.dark-theme) #skill-docs pre { background: #182333; border-color: #334155; }
+body:has(.skills-container.dark-theme) #skill-docs button { color: #cbd5e1; border-color: #475569; }
+body:has(.skills-container.dark-theme) #skill-docs .release-actions button { color: #cbd5e1; background: #182333; }
+body:has(.skills-container.dark-theme) #skill-docs button:hover,
+body:has(.skills-container.dark-theme) #skill-docs .release-actions button[aria-selected="true"] { color: #c7d2fe; background: #312e55; border-color: #818cf8; }
+@media (max-width: 600px) {
+  .skills-container .glass-modal { padding: 24px; }
+  .skills-container .glass-modal .full-agent-grid { grid-template-columns: minmax(0, 1fr); }
+  .skills-container .glass-modal .modal-footer-sleek { flex-wrap: wrap; }
+  #skill-docs { padding: 20px; }
+}

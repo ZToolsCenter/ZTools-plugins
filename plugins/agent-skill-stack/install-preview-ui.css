@@ -1,0 +1,17 @@
+.ss-install-plan {
+  margin: 8px 16px;
+  padding: 8px 11px;
+  border: 1px solid var(--ss-dialog-border);
+  border-radius: 8px;
+  background: var(--ss-dialog-surface);
+  color: var(--ss-dialog-muted);
+  font: 13px/1.5 system-ui, 'Microsoft YaHei', sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.ss-import-dialog .ss-import-estimate {
+  padding: 8px 0 0;
+  border-top: 1px solid var(--ss-line);
+  color: var(--ss-muted);
+  overflow-wrap: anywhere;
+}

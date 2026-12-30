@@ -1,0 +1,88 @@
+:root {
+  --ss-dialog-bg: #fff;
+  --ss-dialog-surface: #f4f6fa;
+  --ss-dialog-ink: #172238;
+  --ss-dialog-muted: #49566d;
+  --ss-dialog-border: #d9e0ed;
+  --ss-dialog-accent: #4939c9;
+  --ss-dialog-danger: #b32639;
+  --ss-dialog-danger-soft: #fce8eb;
+  --ss-dialog-warning: #895013;
+  --ss-dialog-warning-soft: #fff2da;
+  --ss-dialog-success: #087550;
+  --ss-dialog-shadow: 0 20px 55px #0b122742;
+}
+body:has(.skills-container.dark-theme) {
+  --ss-dialog-bg: #1d293b;
+  --ss-dialog-surface: #152132;
+  --ss-dialog-ink: #f1f5ff;
+  --ss-dialog-muted: #bdc9dd;
+  --ss-dialog-border: #3c4d67;
+  --ss-dialog-accent: #5141d2;
+  --ss-dialog-danger: #c32a46;
+  --ss-dialog-danger-soft: #502437;
+  --ss-dialog-warning: #ffd58c;
+  --ss-dialog-warning-soft: #45351e;
+  --ss-dialog-success: #76e0b4;
+  --ss-dialog-shadow: 0 20px 55px #03081684;
+}
+.ss-feedback-dialog, .ss-notice {
+  box-sizing: border-box;
+  border: 1px solid var(--ss-dialog-border);
+  border-radius: 14px;
+  background: var(--ss-dialog-bg);
+  color: var(--ss-dialog-ink);
+  box-shadow: var(--ss-dialog-shadow);
+  font: 13px/1.55 system-ui, 'Microsoft YaHei', sans-serif;
+  text-align: start;
+}
+.ss-feedback-dialog { width: 460px; max-width: calc(100% - 28px); max-height: calc(100% - 28px); padding: 22px; }
+.ss-feedback-dialog::backdrop { background: #08112599; }
+.ss-feedback-heading { display: flex; align-items: center; gap: 11px; }
+.ss-feedback-heading h2 { margin: 0; color: inherit; font: 700 18px/1.35 system-ui, 'Microsoft YaHei', sans-serif; letter-spacing: 0; }
+.ss-feedback-mark, .ss-notice-mark { display: grid; flex-shrink: 0; place-items: center; width: 30px; height: 30px; border-radius: 8px; font: 750 16px/1 system-ui, sans-serif; }
+.ss-feedback-mark { background: var(--ss-dialog-warning-soft); color: var(--ss-dialog-warning); }
+.ss-feedback-dialog[data-tone='danger'] .ss-feedback-mark, .ss-notice[data-tone='error'] .ss-notice-mark { background: var(--ss-dialog-danger-soft); color: var(--ss-dialog-danger); }
+body:has(.skills-container.dark-theme) :is(.ss-feedback-dialog[data-tone='danger'] .ss-feedback-mark, .ss-notice[data-tone='error'] .ss-notice-mark) { color: #ffa6b5; }
+.ss-feedback-message { margin: 13px 0; color: var(--ss-dialog-muted); }
+.ss-feedback-details { display: grid; grid-template-columns: minmax(54px, auto) minmax(0, 1fr); column-gap: 13px; row-gap: 9px; margin: 14px 0 0; padding: 12px; border: 1px solid var(--ss-dialog-border); border-radius: 9px; background: var(--ss-dialog-surface); font-size: 12px; }
+.ss-feedback-details dt { color: var(--ss-dialog-muted); font-weight: 650; }
+.ss-feedback-details dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
+.ss-feedback-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.ss-feedback-dialog button, .ss-notice-close { min-height: 34px; border: 1px solid var(--ss-dialog-border); border-radius: 8px; padding: 6px 13px; background: var(--ss-dialog-bg); color: var(--ss-dialog-ink); font: inherit; font-weight: 650; cursor: pointer; }
+.ss-feedback-dialog .ss-feedback-accept { background: var(--ss-dialog-accent); color: #fff; border-color: transparent; }
+.ss-feedback-dialog[data-tone='danger'] .ss-feedback-accept { background: var(--ss-dialog-danger); }
+.ss-feedback-dialog button:hover, .ss-notice-close:hover { filter: brightness(.94); }
+.ss-feedback-dialog button:focus-visible, .ss-notice-close:focus-visible { outline: 2px solid #7985ff; outline-offset: 3px; }
+.ss-notices { position: fixed; inset-block-end: 10px; inset-inline-end: 10px; z-index: 10050; box-sizing: border-box; width: min(310px, calc(100% - 20px)); display: grid; gap: 5px; padding: 4px; pointer-events: none; max-height: min(45vh, 280px); overflow: auto; overscroll-behavior: contain; }
+.ss-notice { display: flex; align-items: flex-start; gap: 8px; padding: 8px 7px 8px 9px; pointer-events: auto; border-radius: 11px; font-size: 12px; box-shadow: 0 3px 7px #0b122721; }
+.ss-notice-mark { width: 21px; height: 21px; font-size: 12px; background: var(--ss-dialog-surface); color: var(--ss-dialog-success); }
+.ss-notice[data-tone='warning'] .ss-notice-mark { background: var(--ss-dialog-warning-soft); color: var(--ss-dialog-warning); }
+.ss-notice[data-tone='info'] .ss-notice-mark { color: var(--ss-dialog-muted); }
+.ss-notice-copy { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.ss-notice-copy p { margin: 0; white-space: pre-wrap; max-height: 5em; overflow: auto; color: var(--ss-dialog-muted); user-select: text; }
+.ss-notice-issues { margin-top: 6px; }
+.ss-notice-issues summary { cursor: pointer; font-weight: 650; }
+.ss-notice-issues ul { margin: 5px 0 0; padding-inline-start: 18px; max-height: 6em; overflow: auto; user-select: text; }
+.ss-notice-issues li + li { margin-top: 4px; }
+.ss-notice-close { min-height: 24px; padding: 0 6px; border: 0; font-size: 17px; }
+/* Legacy forms use their own palette. Do not apply this ID-specific group to
+   3.0 dialogs, which already define their surfaces using the workspace theme. */
+:where(html:not([data-skillstack-workspace="3"])) :is(#release-picker, #skill-docs, #skill-nickname, .skill-import-dialog, .local-skill-dialog, .skill-association-dialog, .scan-roots-dialog) {
+  background: var(--ss-dialog-bg);
+  color: var(--ss-dialog-ink);
+  border-color: var(--ss-dialog-border);
+  box-shadow: var(--ss-dialog-shadow);
+  color-scheme: light;
+}
+:where(html:not([data-skillstack-workspace="3"])) body:has(.skills-container.dark-theme) :is(#release-picker, #skill-docs, #skill-nickname, .skill-import-dialog, .local-skill-dialog, .skill-association-dialog, .scan-roots-dialog) {
+  background: var(--ss-dialog-bg);
+  color: var(--ss-dialog-ink);
+  border-color: var(--ss-dialog-border);
+  color-scheme: dark;
+}
+:where(html:not([data-skillstack-workspace="3"])) :is(#release-picker, #skill-docs, #skill-nickname, .skill-import-dialog, .local-skill-dialog, .skill-association-dialog, .scan-roots-dialog)::backdrop { background: #08112599; }
+:where(html:not([data-skillstack-workspace="3"])) :is(#release-picker, #skill-nickname) p { color: var(--ss-dialog-muted); }
+:where(html:not([data-skillstack-workspace="3"])) #skill-docs pre { background: var(--ss-dialog-surface); }
+:where(html:not([data-skillstack-workspace="3"])) :is(#release-picker, #skill-docs, #skill-nickname) button:focus-visible { outline: 2px solid #7985ff; outline-offset: 3px; }
+@media (max-width: 420px) { .ss-feedback-dialog { padding: 16px; } }

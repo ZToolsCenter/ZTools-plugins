@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <title>SkillStack</title>
+  <rect width="48" height="48" rx="13" fill="#493BD2" />
+  <path d="M9 20 24 12l15 8-15 8z" fill="#FFFFFF" />
+  <path d="m11 26 13 7 13-7" fill="none" stroke="#C9C2FF" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="m13 32 11 6 11-6" fill="none" stroke="#A89BFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" />
+</svg>

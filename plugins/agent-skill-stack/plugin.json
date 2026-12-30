@@ -1,0 +1,36 @@
+{
+  "name": "agent-skill-stack",
+  "title": "SkillStack · 技能工作台",
+  "description": "在一个界面管理多个 AI 工具的 Skill，支持预览、导入、更新和分发。",
+  "version": "3.0.0",
+  "author": "Joel",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "features": [
+    {
+      "code": "manage",
+      "explain": "打开 AI 技能工作台",
+      "cmds": [
+        "skillstack",
+        "技能工作台",
+        "技能管理"
+      ]
+    },
+    {
+      "code": "quick-install",
+      "explain": "快捷安装技能",
+      "cmds": [
+        {
+          "type": "regex",
+          "label": "安装技能",
+          "match": "/^https?:\\/\\/github\\.com\\/[\\w-]+\\/[\\w-]+/i",
+          "minLength": 10
+        }
+      ]
+    }
+  ],
+  "platform": [
+    "win32"
+  ]
+}
