@@ -87,7 +87,6 @@ const groups = computed<GroupEntry[]>(() => [
     </nav>
 
     <div class="sidebar-footer">
-      <span class="sidebar-hint">Ctrl+Enter 换行</span>
       <button
         type="button"
         class="settings-btn"
@@ -95,14 +94,23 @@ const groups = computed<GroupEntry[]>(() => [
         aria-label="打开设置"
         @click="emit('openSettings')"
       >
-        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-          <circle cx="10" cy="10" r="2.6" />
-          <path
-            d="M10 2.6l1.1 1.9 2.2-.3 .6 2.1 2 1-1 1.9 1 1.9-2 1-.6 2.1-2.2-.3L10 17.4l-1.1-1.9-2.2.3-.6-2.1-2-1 1-1.9-1-1.9 2-1 .6-2.1 2.2.3z"
+        <span class="settings-icon" aria-hidden="true">
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
             stroke-linejoin="round"
-          />
-        </svg>
+          >
+            <path
+              d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"
+            />
+            <circle cx="12" cy="12" r="3" />
+          </svg>
+        </span>
         <span class="settings-label">设置</span>
+        <span class="settings-key" aria-hidden="true">?</span>
       </button>
     </div>
   </aside>
@@ -185,49 +193,80 @@ const groups = computed<GroupEntry[]>(() => [
 .sidebar-footer {
   display: flex;
   flex-direction: column;
-  gap: 4px;
   min-width: 0;
-}
-
-.sidebar-hint {
-  padding-left: 4px;
-  font-size: 10px;
-  line-height: 1.3;
-  white-space: nowrap;
-  color: var(--plugin-text-muted, #8a919f);
 }
 
 .settings-btn {
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
   min-width: 0;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: 4px 6px 4px 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   font-size: 12px;
   color: var(--plugin-text-muted, #8a919f);
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .settings-btn:hover {
-  background: color-mix(in srgb, var(--plugin-accent, #2f6bff) 12%, transparent);
+  border-color: color-mix(in srgb, var(--plugin-accent, #2f6bff) 24%, transparent);
+  background: color-mix(in srgb, var(--plugin-accent, #2f6bff) 9%, transparent);
   color: var(--plugin-accent, #2f6bff);
 }
 
-.settings-btn svg {
+.settings-icon {
+  display: grid;
   flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid color-mix(in srgb, var(--plugin-border, #e6e8eb) 82%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--plugin-surface, #fff) 78%, transparent);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.settings-btn:hover .settings-icon {
+  border-color: color-mix(in srgb, var(--plugin-accent, #2f6bff) 36%, var(--plugin-border, #e6e8eb));
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+}
+
+.settings-icon svg {
   width: 16px;
   height: 16px;
 }
 
 .settings-label {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-align: left;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+.settings-key {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border: 1px solid var(--plugin-border, #e6e8eb);
+  border-radius: 5px;
+  background: var(--plugin-surface, #fff);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+  line-height: 1;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.settings-btn:hover .settings-key {
+  border-color: color-mix(in srgb, var(--plugin-accent, #2f6bff) 30%, var(--plugin-border, #e6e8eb));
+  color: var(--plugin-accent, #2f6bff);
 }
 
 @media (max-width: 720px) {
@@ -251,7 +290,7 @@ const groups = computed<GroupEntry[]>(() => [
 
   .group-label,
   .settings-label,
-  .sidebar-hint {
+  .settings-key {
     display: none;
   }
 
@@ -263,7 +302,7 @@ const groups = computed<GroupEntry[]>(() => [
 
   .settings-btn {
     justify-content: center;
-    padding: 6px 2px;
+    padding: 4px 2px;
   }
 }
 

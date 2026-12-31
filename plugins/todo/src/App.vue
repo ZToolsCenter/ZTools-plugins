@@ -10,6 +10,7 @@ import { useTodoList } from './todo/useTodoList'
 const GROUP_ORDER: GroupId[] = ['pending', 'done']
 const CHORD_TIMEOUT = 900
 const DISARM_TIMEOUT = 4000
+const UNDO_NOTICE_MS = 3000
 
 const {
   state,
@@ -36,10 +37,16 @@ const {
   toggleDone,
   removeTask,
   clearCompleted,
+  canUndo,
+  undoMessage,
+  undoNoticeVersion,
+  undoLastAction,
   startEdit,
   commitEdit,
   cancelEdit,
   moveTask,
+  nestRootTask,
+  detachTaskToRoot,
   moveTaskBy,
   updateSetting,
   loadMoreOlder,
@@ -55,7 +62,11 @@ const clearArmed = ref(false)
 const draggingId = ref<string | null>(null)
 const dragArmedId = ref<string | null>(null)
 const dropTargetId = ref<string | null>(null)
+const dropNestId = ref<string | null>(null)
+const dropDetachId = ref<string | null>(null)
+const dropRootArea = ref(false)
 const dropBefore = ref(true)
+const undoNoticeVisible = ref(false)
 
 const newTaskInput = ref<HTMLTextAreaElement | null>(null)
 const searchEl = ref<HTMLInputElement | null>(null)
@@ -63,8 +74,37 @@ const listEl = ref<HTMLElement | null>(null)
 
 let chordTimer: number | null = null
 let disarmTimer: number | null = null
+let undoNoticeTimer: number | null = null
 let pendingG = false
 let pendingD = false
+
+/** 隐藏底部撤销提示条并清理计时器。 */
+function hideUndoNotice(): void {
+  undoNoticeVisible.value = false
+  if (undoNoticeTimer !== null) {
+    window.clearTimeout(undoNoticeTimer)
+    undoNoticeTimer = null
+  }
+}
+
+/** 点击撤销或 Ctrl+Z 撤销后立即隐藏提示条。 */
+function handleUndoAction(): void {
+  undoLastAction()
+  hideUndoNotice()
+}
+
+watch(undoNoticeVersion, () => {
+  undoNoticeVisible.value = true
+  if (undoNoticeTimer !== null) window.clearTimeout(undoNoticeTimer)
+  undoNoticeTimer = window.setTimeout(() => {
+    undoNoticeVisible.value = false
+    undoNoticeTimer = null
+  }, UNDO_NOTICE_MS)
+})
+
+watch(canUndo, (value) => {
+  if (!value) hideUndoNotice()
+})
 
 /** 侧边栏展示的近三天完成数量。 */
 const recentDoneCount = computed(() => recentDone.value.length)
@@ -325,6 +365,15 @@ function editSelected(): void {
 }
 
 /**
+ * 为当前选中的待处理任务打开分支输入（派生模式）。
+ * @returns 无返回值。
+ */
+function deriveSelected(): void {
+  const item = state.value.items.find((entry) => entry.id === selectedId.value)
+  if (item && !item.done) beginDerive(item)
+}
+
+/**
  * 上移/下移待处理任务（键盘兜底排序）。
  * @param delta -1 上移，1 下移。
  * @returns 无返回值。
@@ -343,6 +392,10 @@ function moveSelected(delta: number): void {
 function handleDragStart(event: DragEvent, item: TodoItem): void {
   draggingId.value = item.id
   selectedId.value = item.id
+  dropTargetId.value = null
+  dropNestId.value = null
+  dropDetachId.value = null
+  dropRootArea.value = false
   if (event.dataTransfer) {
     event.dataTransfer.effectAllowed = 'move'
     event.dataTransfer.setData('text/plain', item.id)
@@ -350,27 +403,71 @@ function handleDragStart(event: DragEvent, item: TodoItem): void {
 }
 
 /**
- * 拖动经过目标卡片，按中点判断插入位置。
+ * 拖动经过目标卡片：同级任务按上下区域重排；根任务拖到另一根任务中部时改为加入其分支。
  * @param event 拖动事件。
  * @param item 目标卡片任务。
  * @returns 无返回值。
  */
 function handleDragOver(event: DragEvent, item: TodoItem): void {
+  dropRootArea.value = false
   if (!draggingId.value || draggingId.value === item.id) return
   const source = state.value.items.find((entry) => entry.id === draggingId.value)
-  if (!source || (source.parentId ?? null) !== (item.parentId ?? null)) {
+  const sourceParent = source?.parentId ?? null
+  const targetParent = item.parentId ?? null
+  if (!source || source.done || item.done) {
     if (dropTargetId.value === item.id) dropTargetId.value = null
+    if (dropNestId.value === item.id) dropNestId.value = null
+    if (dropDetachId.value === item.id) dropDetachId.value = null
+    return
+  }
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const ratio = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5
+
+  // 非根分支拖到根分支区域：脱离父级成为独立根分支。
+  if (sourceParent !== null && targetParent === null) {
+    event.preventDefault()
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+    dropTargetId.value = item.id
+    dropBefore.value = ratio < 0.5
+    dropNestId.value = null
+    dropDetachId.value = item.id
+    return
+  }
+
+  if (sourceParent !== targetParent) {
+    if (dropTargetId.value === item.id) dropTargetId.value = null
+    if (dropNestId.value === item.id) dropNestId.value = null
+    if (dropDetachId.value === item.id) dropDetachId.value = null
     return
   }
   event.preventDefault()
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  dropDetachId.value = null
+
+  if (sourceParent === null) {
+    // 根分支保留上下边缘排序区，中间区域用于拖入另一根分支。
+    if (ratio < 0.28) {
+      dropTargetId.value = item.id
+      dropBefore.value = true
+      dropNestId.value = null
+    } else if (ratio > 0.72) {
+      dropTargetId.value = item.id
+      dropBefore.value = false
+      dropNestId.value = null
+    } else {
+      dropTargetId.value = null
+      dropNestId.value = item.id
+    }
+    return
+  }
+
   dropTargetId.value = item.id
-  dropBefore.value = event.clientY < rect.top + rect.height / 2
+  dropNestId.value = null
+  dropBefore.value = ratio < 0.5
 }
 
 /**
- * 放下任务完成重排。
+ * 放下任务：根分支加入目标分支，其余情况完成同级重排。
  * @param event 拖动事件。
  * @param item 目标卡片任务。
  * @returns 无返回值。
@@ -378,7 +475,43 @@ function handleDragOver(event: DragEvent, item: TodoItem): void {
 function handleDrop(event: DragEvent, item: TodoItem): void {
   event.preventDefault()
   const sourceId = draggingId.value || event.dataTransfer?.getData('text/plain') || ''
-  if (sourceId && sourceId !== item.id) moveTask(sourceId, item.id, dropBefore.value)
+  if (sourceId && sourceId !== item.id) {
+    if (dropDetachId.value === item.id) detachTaskToRoot(sourceId, item.id, dropBefore.value)
+    else if (dropNestId.value === item.id) nestRootTask(sourceId, item.id)
+    else if (dropTargetId.value === item.id) moveTask(sourceId, item.id, dropBefore.value)
+  }
+  resetDrag()
+}
+
+/**
+ * 拖到根分支区域空白处：非根分支松手后独立成根并追加到末尾。
+ * @param event 拖动事件。
+ * @returns 无返回值。
+ */
+function handleListDragOver(event: DragEvent): void {
+  if (!draggingId.value) return
+  const target = event.target
+  if (!(target instanceof HTMLElement) || target.closest('.task-card')) return
+  const source = state.value.items.find((entry) => entry.id === draggingId.value)
+  if (!source || source.done || (source.parentId ?? null) === null) return
+  event.preventDefault()
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move'
+  dropTargetId.value = null
+  dropNestId.value = null
+  dropDetachId.value = null
+  dropRootArea.value = true
+}
+
+/**
+ * 在根分支区域空白处放下非根分支。
+ * @param event 拖动事件。
+ * @returns 无返回值。
+ */
+function handleListDrop(event: DragEvent): void {
+  if (!dropRootArea.value) return
+  event.preventDefault()
+  const sourceId = draggingId.value || event.dataTransfer?.getData('text/plain') || ''
+  if (sourceId) detachTaskToRoot(sourceId, null, false)
   resetDrag()
 }
 
@@ -390,6 +523,9 @@ function resetDrag(): void {
   draggingId.value = null
   dragArmedId.value = null
   dropTargetId.value = null
+  dropNestId.value = null
+  dropDetachId.value = null
+  dropRootArea.value = false
 }
 
 /**
@@ -475,6 +611,23 @@ function handleKeydown(event: KeyboardEvent): void {
   if (typing) {
     if (event.key === 'Enter' && target === searchEl.value && target instanceof HTMLElement) target.blur()
     return
+  }
+
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'z') {
+    if (canUndo.value) {
+      event.preventDefault()
+      handleUndoAction()
+      return
+    }
+  }
+
+  if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === 'b') {
+    const item = state.value.items.find((entry) => entry.id === selectedId.value)
+    if (item && !item.done) {
+      event.preventDefault()
+      deriveSelected()
+      return
+    }
   }
 
   if (settingsOpen.value && (event.key === 'j' || event.key === 'k')) {
@@ -630,6 +783,7 @@ onMounted(() => {
       flush()
       resetChords()
       disarmClear()
+      hideUndoNotice()
       resetDrag()
       deriveParentId.value = null
     })
@@ -642,6 +796,7 @@ onBeforeUnmount(() => {
   flush()
   resetChords()
   disarmClear()
+  hideUndoNotice()
 })
 </script>
 
@@ -685,8 +840,16 @@ onBeforeUnmount(() => {
         </div>
       </header>
 
-      <div ref="listEl" class="task-list" role="list">
+      <div
+        ref="listEl"
+        class="task-list"
+        :class="{ 'drop-root-area': dropRootArea }"
+        role="list"
+        @dragover="handleListDragOver"
+        @drop="handleListDrop"
+      >
         <p v-if="navList.length === 0" class="empty-state">{{ emptyText }}</p>
+        <p v-if="dropRootArea" class="drop-root-hint">松手独立成根</p>
 
         <template v-if="activeGroup === 'pending'">
           <TaskTree
@@ -705,6 +868,8 @@ onBeforeUnmount(() => {
             :drag-armed-id="dragArmedId"
             :drop-target-id="dropTargetId"
             :drop-before="dropBefore"
+            :drop-nest-id="dropNestId"
+            :drop-detach-id="dropDetachId"
             @select="selectTask"
             @start-edit="beginEdit"
             @toggle="toggleDone"
@@ -730,6 +895,7 @@ onBeforeUnmount(() => {
               <TaskTree
                 v-for="(node, idx) in recentDoneTree"
                 :key="node.item.id"
+                :collapsible="true"
                 :node="node"
                 :sibling-index="idx"
                 :selected-id="selectedId"
@@ -764,6 +930,7 @@ onBeforeUnmount(() => {
               <TaskTree
                 v-for="(node, idx) in olderDoneTree"
                 :key="node.item.id"
+                :collapsible="true"
                 :node="node"
                 :sibling-index="idx"
                 :selected-id="selectedId"
@@ -796,6 +963,7 @@ onBeforeUnmount(() => {
             <TaskTree
               v-for="(node, idx) in allDoneTree"
               :key="node.item.id"
+              :collapsible="true"
               :node="node"
               :sibling-index="idx"
               :selected-id="selectedId"
@@ -828,6 +996,23 @@ onBeforeUnmount(() => {
             </button>
           </template>
         </template>
+      </div>
+
+      <div v-if="canUndo && undoNoticeVisible" class="undo-bar" role="status" aria-live="polite">
+        <span class="undo-message">{{ undoMessage }}</span>
+        <button
+          type="button"
+          class="undo-action"
+          title="撤销 (Ctrl+Z)"
+          @click="handleUndoAction"
+        >
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6.2 3.6 3.2 6.6l3 3" />
+            <path d="M3.4 6.6h5.1a3.7 3.7 0 0 1 0 7.4H6.2" />
+          </svg>
+          <span>撤销</span>
+          <kbd>Ctrl+Z</kbd>
+        </button>
       </div>
 
       <div v-if="deriveParent" class="derive-bar">
@@ -967,6 +1152,27 @@ onBeforeUnmount(() => {
   padding: 4px 18px 14px;
 }
 
+.task-list.drop-root-area {
+  outline: 1.5px dashed color-mix(in srgb, var(--plugin-accent, #2f6bff) 55%, transparent);
+  outline-offset: -6px;
+  border-radius: 10px;
+}
+
+.drop-root-hint {
+  position: sticky;
+  bottom: 6px;
+  align-self: center;
+  margin: 4px 0 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--plugin-accent, #2f6bff);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  pointer-events: none;
+  z-index: 4;
+}
+
 .empty-state {
   margin: 44px auto;
   text-align: center;
@@ -1020,6 +1226,63 @@ onBeforeUnmount(() => {
   color: var(--plugin-accent, #2f6bff);
 }
 
+.undo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+  padding: 6px 18px;
+  border-top: 1px solid var(--plugin-border, #e6e8eb);
+  background: color-mix(in srgb, var(--plugin-surface-alt, #f2f4f7) 82%, transparent);
+  font-size: 12px;
+  color: var(--plugin-text-muted, #8a919f);
+}
+
+.undo-message {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.undo-action {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--plugin-accent, #2f6bff) 28%, var(--plugin-border, #e6e8eb));
+  border-radius: 7px;
+  background: var(--plugin-surface, #fff);
+  color: var(--plugin-accent, #2f6bff);
+  font-size: 11px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.undo-action:hover {
+  border-color: var(--plugin-accent, #2f6bff);
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+}
+
+.undo-action svg {
+  width: 12px;
+  height: 12px;
+}
+
+.undo-action kbd {
+  padding: 0 4px;
+  border: 1px solid var(--plugin-border, #e6e8eb);
+  border-radius: 4px;
+  background: var(--plugin-surface-alt, #f2f4f7);
+  color: var(--plugin-text-muted, #8a919f);
+  font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+}
+
 .derive-bar {
   display: flex;
   align-items: center;
@@ -1033,7 +1296,8 @@ onBeforeUnmount(() => {
   color: var(--plugin-accent, #2f6bff);
 }
 
-.derive-bar + .composer {
+.derive-bar + .composer,
+.undo-bar + .composer {
   border-top: none;
 }
 
@@ -1141,7 +1405,8 @@ onBeforeUnmount(() => {
     padding: 4px 14px 12px;
   }
 
-  .derive-bar {
+  .derive-bar,
+  .undo-bar {
     padding: 6px 14px;
   }
 
