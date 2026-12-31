@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "ztools-win-menu-manager",
+  "title": "Win右键菜单管理",
+  "description": "Windows 11 右键菜单管理：新式上下文菜单 + 经典上下文菜单（显示更多选项）。通过独立提权助手一次性完成加载与批量应用，无需重启 ZTools",
+  "author": "Agitator",
+  "version": "0.5.3",
+  "platform": [
+    "win32"
+  ],
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "winmenu",
+      "explain": "管理 Windows 11 右键菜单（短菜单 + 更多选项）",
+      "platform": [
+        "win32"
+      ],
+      "icon": "logo.png",
+      "cmds": [
+        "右键菜单",
+        "右键菜单管理",
+        "winmenu",
+        "contextmenu"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+node_modules/
+src-ztools/dist/
+src-ztools/resources/WinMenuHelper.new*.exe
+*.log
+
+.orca
+package-lock.json
+release/

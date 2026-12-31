@@ -1,0 +1,150 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Win11 右键菜单管理">
+  <title>Win11 右键菜单管理</title>
+  <defs>
+    <!-- 圆角应用底板：Windows 11 蓝渐变 -->
+    <linearGradient id="bg" x1="64" y1="30" x2="450" y2="484" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#4CA8FF" />
+      <stop offset="0.55" stop-color="#1E7BEF" />
+      <stop offset="1" stop-color="#0B56C4" />
+    </linearGradient>
+    <radialGradient
+      id="glow"
+      cx="0"
+      cy="0"
+      r="1"
+      gradientUnits="userSpaceOnUse"
+      gradientTransform="translate(124 88) rotate(48) scale(340 265)"
+    >
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.32" />
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0" />
+    </radialGradient>
+
+    <!-- 菜单卡片 -->
+    <linearGradient id="card" x1="182" y1="96" x2="408" y2="316" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" />
+      <stop offset="1" stop-color="#EDF4FE" />
+    </linearGradient>
+
+    <!-- 菜单项图标块 -->
+    <linearGradient id="tileA" x1="168" y1="118" x2="208" y2="158" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7AB8FF" />
+      <stop offset="1" stop-color="#3A82F2" />
+    </linearGradient>
+    <linearGradient id="tileB" x1="168" y1="182" x2="208" y2="222" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#2F86F8" />
+      <stop offset="1" stop-color="#0F5FD8" />
+    </linearGradient>
+    <linearGradient id="tileC" x1="168" y1="246" x2="208" y2="286" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3ED3A5" />
+      <stop offset="1" stop-color="#0FA47A" />
+    </linearGradient>
+
+    <!-- 高亮行与开关 -->
+    <linearGradient id="rowHi" x1="158" y1="170" x2="422" y2="234" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EDF6FF" />
+      <stop offset="1" stop-color="#DCEEFF" />
+    </linearGradient>
+    <linearGradient id="toggle" x1="354" y1="187" x2="412" y2="217" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B93FF" />
+      <stop offset="1" stop-color="#1266E0" />
+    </linearGradient>
+
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#062B6B" flood-opacity="0.35" />
+    </filter>
+    <filter id="cursorShadow" x="-40%" y="-30%" width="200%" height="200%">
+      <feDropShadow dx="-6" dy="10" stdDeviation="9" flood-color="#04245A" flood-opacity="0.38" />
+    </filter>
+  </defs>
+
+  <!-- 圆角应用底板 -->
+  <rect x="28" y="28" width="456" height="456" rx="112" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="112" fill="url(#glow)" />
+  <rect
+    x="30.5"
+    y="30.5"
+    width="451"
+    height="451"
+    rx="109.5"
+    fill="none"
+    stroke="#FFFFFF"
+    stroke-opacity="0.26"
+    stroke-width="3"
+  />
+
+  <!-- 前景内容整体垂直居中 -->
+  <g transform="translate(0 34)">
+    <!-- 右键菜单卡片 -->
+    <g filter="url(#shadow)">
+      <rect x="146" y="96" width="288" height="220" rx="34" fill="url(#card)" />
+    </g>
+    <rect
+      x="146.5"
+      y="96.5"
+      width="287"
+      height="219"
+      rx="33.5"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-opacity="0.9"
+      stroke-width="1"
+    />
+  
+    <!-- 菜单项 1：窗口类命令 -->
+    <rect x="168" y="118" width="40" height="40" rx="12" fill="url(#tileA)" />
+    <rect x="178" y="128" width="20" height="20" rx="5" fill="none" stroke="#FFFFFF" stroke-width="3" />
+    <line x1="178" y1="135" x2="198" y2="135" stroke="#FFFFFF" stroke-width="2.6" />
+    <rect x="222" y="130" width="124" height="16" rx="8" fill="#C4D6EC" />
+  
+    <!-- 菜单项 2（高亮）：已启用的菜单项 + 开关 -->
+    <rect x="158" y="170" width="264" height="64" rx="16" fill="url(#rowHi)" />
+    <rect
+      x="158.5"
+      y="170.5"
+      width="263"
+      height="63"
+      rx="15.5"
+      fill="none"
+      stroke="#A9CEFF"
+      stroke-width="1.5"
+    />
+    <rect x="168" y="182" width="40" height="40" rx="12" fill="url(#tileB)" />
+    <path
+      d="M182 202l7 7 14-14"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="4.4"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <rect x="222" y="194" width="96" height="16" rx="8" fill="#2F7BF0" />
+    <rect x="354" y="187" width="58" height="30" rx="15" fill="url(#toggle)" />
+    <circle cx="397" cy="202" r="11" fill="#FFFFFF" />
+  
+    <!-- 菜单项 3：终端类命令 -->
+    <rect x="168" y="246" width="40" height="40" rx="12" fill="url(#tileC)" />
+    <path
+      d="M180 258l8 8-8 8"
+      fill="none"
+      stroke="#FFFFFF"
+      stroke-width="3.4"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+    <line x1="193" y1="274" x2="202" y2="274" stroke="#FFFFFF" stroke-width="3.4" stroke-linecap="round" />
+    <rect x="222" y="258" width="112" height="16" rx="8" fill="#C4D6EC" />
+  
+    <!-- 鼠标指针：指向高亮的菜单项 -->
+    <g filter="url(#cursorShadow)">
+      <path
+        transform="translate(160 228) scale(-1.08 1.08)"
+        d="M0 0 L0 92 L24 70 L40 106 L58 97 L42 62 L72 62 Z"
+        fill="#FFFFFF"
+        stroke="#0D3C86"
+        stroke-width="7.5"
+        stroke-linejoin="round"
+        paint-order="stroke"
+      />
+    </g>
+  </g>
+</svg>
