@@ -380,11 +380,11 @@ async function waitForPluginReady(electronApp, expectedUrl, timeout = 20_000) {
 }
 
 /**
- * 打开一个完整的插件会话：隔离目录 + 宿主进程 + 已启动插件。
- * @returns {Promise<{electronApp: import('@playwright/test').ElectronApplication, workspace: object, expectedUrl: string, run: (script: string) => Promise<unknown>, close: () => Promise<void>}>} 会话对象。
+ * 在指定隔离工作区内启动宿主并安装、启动生产插件（用于同一数据目录的宿主重启复验）。
+ * @param {object} workspace 隔离环境描述。
+ * @returns {Promise<{electronApp: import('@playwright/test').ElectronApplication, workspace: object, expectedUrl: string, run: (script: string) => Promise<unknown>, closeHost: () => Promise<void>}>} 会话对象。
  */
-async function openPluginSession() {
-  const workspace = await createIsolatedWorkspace()
+async function launchSessionForWorkspace(workspace) {
   const executablePath = await resolveZToolsExecutable()
   let electronApp = null
   try {
@@ -393,21 +393,38 @@ async function openPluginSession() {
     await waitForPluginReady(electronApp, workspace.expectedUrl)
   } catch (error) {
     await electronApp?.close()
-    await fs.rm(workspace.dataRoot, { recursive: true, force: true })
     throw error
   }
-
-  const session = {
+  return {
     electronApp,
     workspace,
     expectedUrl: workspace.expectedUrl,
     run: (script) => executeInPlugin(electronApp, workspace.expectedUrl, script),
-    close: async () => {
-      await electronApp?.close()
-      await fs.rm(workspace.dataRoot, { recursive: true, force: true })
+    closeHost: async () => {
+      await electronApp.close()
     },
   }
-  return session
+}
+
+/**
+ * 打开一个完整的插件会话：隔离目录 + 宿主进程 + 已启动插件。
+ * @returns {Promise<{electronApp: import('@playwright/test').ElectronApplication, workspace: object, expectedUrl: string, run: (script: string) => Promise<unknown>, closeHost: () => Promise<void>, close: () => Promise<void>}>} 会话对象。
+ */
+async function openPluginSession() {
+  const workspace = await createIsolatedWorkspace()
+  try {
+    const session = await launchSessionForWorkspace(workspace)
+    return {
+      ...session,
+      close: async () => {
+        await session.closeHost()
+        await fs.rm(workspace.dataRoot, { recursive: true, force: true })
+      },
+    }
+  } catch (error) {
+    await fs.rm(workspace.dataRoot, { recursive: true, force: true })
+    throw error
+  }
 }
 
 /**
@@ -610,6 +627,28 @@ async function sendKey(session, keyCode, modifiers = []) {
     contents.sendInputEvent({ type: 'keyDown', keyCode: payload.keyCode, modifiers: payload.modifiers })
     contents.sendInputEvent({ type: 'keyUp', keyCode: payload.keyCode, modifiers: payload.modifiers })
   }, { targetUrl: session.expectedUrl, keyCode, modifiers })
+}
+
+/**
+ * 向插件页面注入真实鼠标移动事件，用于验证 hover 样式。
+ * @param {object} session 插件会话。
+ * @param {number} x 视口 X 坐标（CSS 像素）。
+ * @param {number} y 视口 Y 坐标（CSS 像素）。
+ * @returns {Promise<void>} 无返回值。
+ */
+async function sendMouseMove(session, x, y) {
+  await session.electronApp.evaluate(async ({ webContents }, payload) => {
+    const normalize = (value) =>
+      decodeURI(String(value || ''))
+        .replace(/\\/g, '/')
+        .toLowerCase()
+    const contents = webContents
+      .getAllWebContents()
+      .find((item) => normalize(item.getURL()) === normalize(payload.targetUrl))
+    if (!contents) throw new Error('未找到插件页面')
+    contents.focus()
+    contents.sendInputEvent({ type: 'mouseMove', x: Math.round(payload.x), y: Math.round(payload.y) })
+  }, { targetUrl: session.expectedUrl, x, y })
 }
 
 /**
@@ -1140,11 +1179,13 @@ test('R5/R6/R7 侧边栏宽度、设置面板与 Ctrl+Enter 行为', async () =>
       { label: '下一个分组', keys: 'L / →' },
       { label: '完成 / 取消完成', keys: 'Space' },
       { label: '编辑任务', keys: 'Enter 或 I' },
+      { label: '派生子待办', keys: 'Ctrl+B' },
       { label: '进入编辑', keys: '双击' },
       { label: '新建任务', keys: 'Tab 或 Ctrl+N' },
       { label: '搜索', keys: '/' },
       { label: '取消编辑 / 关闭设置 / 失焦', keys: 'Esc' },
       { label: '删除任务', keys: 'DD 或 Delete' },
+      { label: '撤销最近删除', keys: 'Ctrl+Z' },
       { label: '跳到顶部', keys: 'GG' },
       { label: '跳到底部', keys: 'G' },
       { label: '打开设置', keys: '?' },
@@ -1347,12 +1388,25 @@ test('R8/R9 待办树派生、肘形连接线、完成折叠与复制按钮', as
     const copyButtons = await session.run(
       '[...document.querySelectorAll(".task-card")].map((card) => {' +
         ' const button = card.querySelector(".copy-btn");' +
-        ' return { hasCopy: Boolean(button), isLast: card.lastElementChild === button, opacity: button ? getComputedStyle(button).opacity : null };' +
+        ' const actions = card.querySelector(".task-actions");' +
+        ' const style = actions ? getComputedStyle(actions) : null;' +
+        ' return {' +
+        '   hasCopy: Boolean(button),' +
+        '   isLast: card.lastElementChild === actions,' +
+        '   position: style?.position ?? null,' +
+        '   opacity: style?.opacity ?? null' +
+        ' };' +
         '})',
     )
     const hoverNone = await session.run('window.matchMedia("(hover: none)").matches')
     expect(
-      copyButtons.every((entry) => entry.hasCopy && entry.isLast && (hoverNone || entry.opacity === '0')),
+      copyButtons.every(
+        (entry) =>
+          entry.hasCopy &&
+          entry.isLast &&
+          entry.position === 'absolute' &&
+          (hoverNone || entry.opacity === '0'),
+      ),
       'copyButtons=' + JSON.stringify(copyButtons),
     ).toBe(true)
     await session.run(
@@ -1390,6 +1444,19 @@ test('R8/R9 待办树派生、肘形连接线、完成折叠与复制按钮', as
         'document.querySelector(".task-card .derive-btn") === null && document.querySelector(".task-card .copy-btn") !== null',
       ),
     ).toBe(true)
+    // 已完成根任务默认折叠，点击展开后必须能看到随父任务移入的待处理子分支。
+    expect(
+      await session.run(
+        'document.querySelector(".tree-node > .branch-toggle")?.getAttribute("aria-expanded") === "false" && document.querySelectorAll(".tree-node").length === 1',
+      ),
+    ).toBe(true)
+    await session.run('document.querySelector(".tree-node > .branch-toggle").click(); true')
+    await expect
+      .poll(
+        () => session.run('[...document.querySelectorAll(".task-card .task-text")].map((node) => node.textContent).join("|")'),
+        { timeout: 10_000 },
+      )
+      .toBe('父任务|子任务二|子任务一|孙任务')
 
     await session.run('document.querySelector(".task-card .check").click(); true')
     await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('0')
@@ -1417,6 +1484,50 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
       ],
       settings: { renderMarkdown: false, showCreatedAt: false, showCompletedAt: true, groupDoneByDate: true },
     })
+    const actionOverlay = await session.run(
+      '(() => {' +
+        ' const card = document.querySelector(\'.task-card[data-id="r1"]\');' +
+        ' const actions = card.querySelector(".task-actions");' +
+        ' const body = card.querySelector(".task-body");' +
+        ' const cardRect = card.getBoundingClientRect();' +
+        ' const bodyRect = body.getBoundingClientRect();' +
+        ' const style = getComputedStyle(actions);' +
+        ' return {' +
+        '   position: style.position,' +
+        '   opacity: style.opacity,' +
+        '   rightGap: Math.round(cardRect.right - bodyRect.right)' +
+        ' };' +
+        '})()',
+    )
+    const hoverNone = await session.run('window.matchMedia("(hover: none)").matches')
+    expect(actionOverlay.position).toBe('absolute')
+    expect(actionOverlay.rightGap, '任务正文右侧留白 ' + actionOverlay.rightGap + 'px').toBeLessThanOrEqual(14)
+    expect(hoverNone || actionOverlay.opacity === '0').toBe(true)
+    if (!hoverNone) {
+      const cardRect = await session.run(
+        '(() => { const rect = document.querySelector(\'.task-card[data-id="r1"]\').getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()',
+      )
+      await sendMouseMove(session, cardRect.x + cardRect.width / 2, cardRect.y + cardRect.height / 2)
+      await expect
+        .poll(
+          () =>
+            session.run(
+              'getComputedStyle(document.querySelector(\'.task-card[data-id="r1"] .task-actions\')).opacity',
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe('0.9')
+      await sendMouseMove(session, 2, 2)
+      await expect
+        .poll(
+          () =>
+            session.run(
+              'getComputedStyle(document.querySelector(\'.task-card[data-id="r1"] .task-actions\')).opacity',
+            ),
+          { timeout: 10_000 },
+        )
+        .toBe('0')
+    }
     await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-btn\').click(); true')
     await expect
       .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
@@ -1424,7 +1535,7 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
     await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-branch-btn\').click(); true')
     await expect
       .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
-      .toBe('父任务\n子任务一\n孙任务\n第二行\n子任务二')
+      .toBe('父任务\n  1. 子任务一\n    A. 孙任务\n第二行\n  2. 子任务二')
     await session.run('window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true })); true')
     await expect.poll(() => session.run('Boolean(document.querySelector(".settings-panel"))'), { timeout: 10_000 }).toBe(true)
     expect(
@@ -1441,7 +1552,7 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
     await session.run('document.querySelector(\'.task-card[data-id="r1"] .copy-branch-btn\').click(); true')
     await expect
       .poll(() => session.electronApp.evaluate(({ clipboard }) => clipboard.readText()), { timeout: 10_000 })
-      .toBe('父任务；子任务一；孙任务 第二行；子任务二')
+      .toBe('父任务；1. 子任务一；A. 孙任务 第二行；2. 子任务二')
 
     // ---------- F2: 滚动定位（点击靠后子项 / Enter 新增子项 / Enter 新增根项） ----------
     const scrollItems = []
@@ -1518,7 +1629,7 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
     expect(handles['d5-a'].label).toBe('A')
     expect(handles['d6-a'].label).toBe('a')
 
-    // ---------- F4: 已完成树索引绑定、空圈占位、删除保树、全部完成后恢复完整结构 ----------
+    // ---------- F4: 已完成树索引绑定、空圈占位、删除分支级联销毁全部后代、全部完成后恢复完整结构 ----------
     await seedState(session, {
       version: 2,
       items: [
@@ -1541,6 +1652,7 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
       '   pIndex: p?.dataset.nodeIndex ?? null,' +
       '   pText: p?.querySelector(":scope > .task-card .task-text")?.textContent || null,' +
       '   mExists: Boolean(m),' +
+      '   gExists: Boolean(g),' +
       '   gDepth: g?.dataset.depth ?? null,' +
       '   gParentIndex: g?.dataset.parentIndex ?? null,' +
       '   gInsideP: Boolean(p?.contains(g)),' +
@@ -1556,24 +1668,536 @@ test('F1-F4 复制模式与分行设置、滚动定位、拖动编号、已完�
     expect(beforeDelete.gDepth).toBe('2')
     expect(beforeDelete.gParentIndex).toBe(beforeDelete.pIndex === '0' ? '1' : '1')
     expect(beforeDelete.sVisible).toBe(false)
+    // 删除非根分支 M 同样级联销毁孙任务 G，不把 G 越级提升到 P 下。
     await session.run('document.querySelector(\'.task-card[data-id="m"] .delete-btn\').click(); true')
     await expect.poll(() => session.run(snapDone + '.mExists'), { timeout: 10_000 }).toBe(false)
     const afterDelete = await session.run(snapDone)
-    expect(afterDelete.pPlaceholder).toBe('true')
-    expect(afterDelete.pHasCircle).toBe(true)
-    expect(afterDelete.gInsideP).toBe(true)
-    expect(afterDelete.gDepth).toBe('1')
-    expect(afterDelete.gParentIndex).toBe(afterDelete.pIndex)
+    expect(afterDelete.gExists).toBe(false)
+    expect(afterDelete.pPlaceholder).toBeNull()
+    expect(afterDelete.placeholders).toBe(0)
     await switchGroup(session, 'pending')
+    expect(await session.run('Boolean(document.querySelector(\'.task-card[data-id="s"]\'))')).toBe(true)
     await session.run('document.querySelector(\'.task-card[data-id="p"] .check\').click(); true')
     await switchGroup(session, 'done')
     await expect.poll(() => session.run(snapDone + '.pText'), { timeout: 10_000 }).toBe('总任务P')
     const afterComplete = await session.run(snapDone)
     expect(afterComplete.pPlaceholder).toBeNull()
     expect(afterComplete.placeholders).toBe(0)
-    expect(afterComplete.gInsideP).toBe(true)
-    expect(afterComplete.gDepth).toBe('1')
+    expect(afterComplete.gExists).toBe(false)
     expect(afterComplete.pBranchBtn).toBe(true)
+    // 包含根任务的已完成分支默认折叠，展开后未完成子任务仍要显示。
+    expect(
+      await session.run(
+        'document.querySelector(\'.tree-node[data-id="p"] > .branch-toggle\')?.getAttribute("aria-expanded")',
+      ),
+    ).toBe('false')
+    await session.run('document.querySelector(\'.tree-node[data-id="p"] > .branch-toggle\').click(); true')
+    await expect.poll(() => session.run(snapDone + '.sVisible'), { timeout: 10_000 }).toBe(true)
+    const afterExpand = await session.run(snapDone)
+    expect(afterExpand.gExists).toBe(false)
+    expect(afterExpand.sVisible).toBe(true)
+    expect(
+      await session.run('document.querySelector(\'.task-card[data-id="s"]\')?.dataset.done'),
+    ).toBe('false')
+  } finally {
+    await session.close()
+  }
+})
+
+test('N1-N6 设置图标、悬停操作区、Ctrl+B 分支、根分支拖入、级联删除与撤销', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  try {
+    const now = Date.now()
+    await seedState(session, {
+      version: 2,
+      items: [
+        { id: 'root-a', text: '根分支 A', done: false, createdAt: now - 5000, completedAt: null, parentId: null },
+        { id: 'child-a', text: 'A 的子任务', done: false, createdAt: now - 4000, completedAt: null, parentId: 'root-a' },
+        { id: 'grand-a', text: 'A 的孙任务', done: false, createdAt: now - 3000, completedAt: null, parentId: 'child-a' },
+        { id: 'root-b', text: '根分支 B', done: false, createdAt: now - 2000, completedAt: null, parentId: null },
+      ],
+      settings: {
+        renderMarkdown: false,
+        showCreatedAt: false,
+        showCompletedAt: true,
+        groupDoneByDate: true,
+        copySubtreeMultiline: true,
+      },
+    })
+
+    // 1/2：设置图标改为带圆角底托的 24 视图齿轮，并移除与输入框 placeholder 重复的换行提示。
+    const sidebarUi = await session.run(
+      '(() => {' +
+        ' const sidebar = document.querySelector(".sidebar");' +
+        ' const button = sidebar.querySelector(".settings-btn");' +
+        ' const icon = button.querySelector(".settings-icon svg");' +
+        ' return {' +
+        '   hintExists: Boolean(sidebar.querySelector(".sidebar-hint")),' +
+        '   textHasNewlineHint: sidebar.innerText.includes("Ctrl+Enter 换行"),' +
+        '   iconViewBox: icon?.getAttribute("viewBox") ?? "",' +
+        '   iconShapes: icon ? icon.children.length : 0,' +
+        '   hasKeyHint: button.querySelector(".settings-key")?.textContent === "?"' +
+        ' };' +
+        '})()',
+    )
+    expect(sidebarUi.hintExists).toBe(false)
+    expect(sidebarUi.textHasNewlineHint).toBe(false)
+    expect(sidebarUi.iconViewBox).toBe('0 0 24 24')
+    expect(sidebarUi.iconShapes).toBe(2)
+    expect(sidebarUi.hasKeyHint).toBe(true)
+    expect(await session.run('document.querySelector(".new-task-input").placeholder')).toContain('Ctrl+Enter')
+
+    // 8：选中待处理任务后按 Ctrl+B 进入派生模式，并创建子待办。
+    await session.run('document.querySelector(\'.task-card[data-id="root-b"]\').click(); true')
+    await session.run(
+      'window.dispatchEvent(new KeyboardEvent("keydown", { key: "b", ctrlKey: true, bubbles: true, cancelable: true })); true',
+    )
+    await expect
+      .poll(
+        () =>
+          session.run(
+            'document.querySelector(".derive-bar")?.textContent.includes("根分支 B") ?? false',
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe(true)
+    await session.run(
+      '(() => {' +
+        ' const input = document.querySelector(".new-task-input");' +
+        ' const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;' +
+        ' setter.call(input, "B 的子任务");' +
+        ' input.dispatchEvent(new Event("input", { bubbles: true }));' +
+        ' input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));' +
+        ' return true;' +
+        '})()',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('5')
+    await waitForStored(
+      session,
+      (state) =>
+        state?.items?.some((item) => item.text === 'B 的子任务' && item.parentId === 'root-b') === true,
+      'Ctrl+B 子任务未写入父级',
+    )
+
+    // 3：把根分支 A 拖到根分支 B 的中部，A 连同子树成为 B 的子分支。
+    await session.run(
+      '(() => {' +
+        ' const source = document.querySelector(\'.task-card[data-id="root-a"]\');' +
+        ' const target = document.querySelector(\'.task-card[data-id="root-b"]\');' +
+        ' const dt = new DataTransfer();' +
+        ' source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' const rect = target.getBoundingClientRect();' +
+        ' const clientY = rect.top + rect.height / 2;' +
+        ' target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY }));' +
+        ' return true;' +
+        '})()',
+    )
+    await expect
+      .poll(
+        () =>
+          session.run(
+            '(() => { const target = document.querySelector(\'.task-card[data-id="root-b"]\'); return { badge: target.querySelector(".drop-nest-badge")?.textContent ?? "", dropInside: target.classList.contains("drop-inside") }; })()',
+          ),
+        { timeout: 10_000 },
+      )
+      .toEqual({ badge: '松手加入此分支', dropInside: true })
+    await session.run(
+      '(() => {' +
+        ' const source = document.querySelector(\'.task-card[data-id="root-a"]\');' +
+        ' const target = document.querySelector(\'.task-card[data-id="root-b"]\');' +
+        ' const dt = new DataTransfer();' +
+        ' target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' source.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' return true;' +
+        '})()',
+    )
+    await expect
+      .poll(
+        () =>
+          session.run(
+            '(() => { const node = document.querySelector(\'.tree-node[data-id="root-a"]\'); return { depth: node?.dataset.depth ?? "", parent: node?.parentElement.closest(".tree-node")?.dataset.id ?? "" }; })()',
+          ),
+        { timeout: 10_000 },
+      )
+      .toEqual({ depth: '1', parent: 'root-b' })
+    expect(await session.run('document.querySelector(\'.tree-node[data-id="grand-a"]\')?.dataset.depth')).toBe('3')
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return (
+          items.find((item) => item.id === 'root-a')?.parentId === 'root-b' &&
+          items.find((item) => item.id === 'child-a')?.parentId === 'root-a' &&
+          items.find((item) => item.id === 'grand-a')?.parentId === 'child-a'
+        )
+      },
+      '根分支拖入后父级关系未落盘',
+    )
+
+    // 4/5：删除根分支会销毁其全部后代；点击撤销按钮恢复整棵分支及父级关系。
+    await session.run('document.querySelector(\'.task-card[data-id="root-b"] .delete-btn\').click(); true')
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('0')
+    expect(
+      await session.run('document.querySelector(".undo-bar")?.textContent.includes("根分支") ?? false'),
+    ).toBe(true)
+    await waitForStored(
+      session,
+      (state) => Array.isArray(state?.items) && state.items.length === 0,
+      '根分支级联删除未落盘',
+    )
+    await session.run('document.querySelector(".undo-action").click(); true')
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('5')
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return (
+          items.length === 5 &&
+          items.find((item) => item.id === 'root-a')?.parentId === 'root-b' &&
+          items.find((item) => item.id === 'grand-a')?.parentId === 'child-a'
+        )
+      },
+      '撤销根分支删除后数据未恢复',
+    )
+
+    // 5：Ctrl+Z 同样撤销最近一次删除。
+    await session.run('document.querySelector(\'.task-card[data-id="root-b"] .delete-btn\').click(); true')
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('0')
+    await session.run(
+      'window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })); true',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('5')
+    await waitForStored(
+      session,
+      (state) => Array.isArray(state?.items) && state.items.length === 5,
+      'Ctrl+Z 撤销未落盘',
+    )
+  } finally {
+    await session.close()
+  }
+})
+
+test('N7 已完成分支折叠策略、待处理子任务展示与清空撤销', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  try {
+    const now = Date.now()
+    await seedState(session, {
+      version: 2,
+      items: [
+        { id: 'p', text: '已完成根任务 P', done: true, createdAt: now - 6000, completedAt: now - 1000, parentId: null },
+        { id: 'c', text: 'P 的待处理子任务 C', done: false, createdAt: now - 5000, completedAt: null, parentId: 'p' },
+        { id: 'd', text: 'P 的已完成孙任务 D', done: true, createdAt: now - 4000, completedAt: now - 2000, parentId: 'c' },
+        { id: 'r', text: '未完成根任务 R', done: false, createdAt: now - 3000, completedAt: null, parentId: null },
+        { id: 'h', text: 'R 下已完成子任务 H', done: true, createdAt: now - 2500, completedAt: now - 3000, parentId: 'r' },
+      ],
+      settings: {
+        renderMarkdown: false,
+        showCreatedAt: false,
+        showCompletedAt: true,
+        groupDoneByDate: true,
+        copySubtreeMultiline: true,
+      },
+    })
+    await switchGroup(session, 'done')
+    await expect
+      .poll(
+        () =>
+          session.run(
+            '[...document.querySelectorAll(".task-card .task-text")].map((node) => node.textContent).join("|")',
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe('已完成根任务 P|R 下已完成子任务 H')
+
+    const branchState = await session.run(
+      '(() => {' +
+        ' const p = document.querySelector(\'.tree-node[data-id="p"]\');' +
+        ' const r = document.querySelector(\'.tree-node[data-id="r"]\');' +
+        ' return {' +
+        '   pPlaceholder: p?.dataset.placeholder ?? null,' +
+        '   pExpanded: p?.querySelector(":scope > .branch-toggle")?.getAttribute("aria-expanded") ?? null,' +
+        '   pHasC: Boolean(p?.querySelector(\'.tree-node[data-id="c"]\')),' +
+        '   rPlaceholder: r?.dataset.placeholder ?? null,' +
+        '   rExpanded: r?.querySelector(":scope > .branch-toggle")?.getAttribute("aria-expanded") ?? null,' +
+        '   hVisible: Boolean(r?.querySelector(\'.tree-node[data-id="h"]\'))' +
+        ' };' +
+        '})()',
+    )
+    expect(branchState.pPlaceholder).toBeNull()
+    expect(branchState.pExpanded).toBe('false')
+    expect(branchState.pHasC).toBe(false)
+    expect(branchState.rPlaceholder).toBe('true')
+    expect(branchState.rExpanded).toBe('true')
+    expect(branchState.hVisible).toBe(true)
+
+    // 9：展开包含根任务的已完成分支后，待处理子任务 C 与已完成孙任务 D 都正常显示。
+    await session.run('document.querySelector(\'.tree-node[data-id="p"] > .branch-toggle\').click(); true')
+    await expect
+      .poll(
+        () =>
+          session.run(
+            'Boolean(document.querySelector(\'.tree-node[data-id="p"] .tree-node[data-id="c"]\'))',
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe(true)
+    expect(await session.run('document.querySelector(\'.task-card[data-id="c"]\')?.dataset.done')).toBe('false')
+    expect(await session.run('document.querySelector(\'.task-card[data-id="d"]\')?.dataset.done')).toBe('true')
+
+    // 清空已完成：待处理子任务 C 暂时重挂到根；撤销后恢复 C 的父级与全部已完成任务。
+    await session.run('window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", bubbles: true })); true')
+    await expect
+      .poll(() => session.run('Boolean(document.querySelector(".settings-panel"))'), { timeout: 10_000 })
+      .toBe(true)
+    await session.run('document.querySelector(".danger-button").click(); true')
+    await session.run('document.querySelector(".danger-button").click(); true')
+    await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('0')
+    await expect
+      .poll(() => session.run('Boolean(document.querySelector(".undo-bar"))'), { timeout: 10_000 })
+      .toBe(true)
+    await session.run('document.querySelector(".settings-close").click(); true')
+    await session.run('document.querySelector(".undo-action").click(); true')
+    await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('3')
+    expect(await groupCount(session, 'pending')).toBe('2')
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return (
+          items.length === 5 &&
+          items.find((item) => item.id === 'c')?.parentId === 'p' &&
+          items.find((item) => item.id === 'p')?.done === true
+        )
+      },
+      '清空已完成后撤销未恢复任务与父级',
+    )
+  } finally {
+    await session.close()
+  }
+})
+
+test('C1 核心操作实测：新增、编辑、完成/取消完成、删除与宿主重开后持久化', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  const workspace = session.workspace
+  let active = session
+  try {
+    expect(await groupCount(session, 'pending')).toBe('0')
+
+    // 1. 新增两条待办，进入待处理分组。
+    await addTask(session, 'C1 待编辑任务')
+    await addTask(session, 'C1 待删除任务')
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('2')
+    await expect.poll(() => session.run('document.body.innerText'), { timeout: 10_000 }).toContain('C1 待编辑任务')
+
+    // 2. 编辑：双击进入编辑，改写文本后 Enter 保存。
+    await session.run(
+      '(() => { const card = [...document.querySelectorAll(".task-card")].find((el) => el.textContent.includes("C1 待编辑任务")); if (!card) return false; card.dispatchEvent(new MouseEvent("dblclick", { bubbles: true })); return true })()',
+    )
+    await expect
+      .poll(() => session.run('Boolean(document.querySelector(".task-card .edit-input"))'), { timeout: 10_000 })
+      .toBe(true)
+    await session.run(
+      '(() => {' +
+        ' const input = document.querySelector(".task-card .edit-input");' +
+        ' const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;' +
+        ' setter.call(input, "C1 已编辑任务");' +
+        ' input.dispatchEvent(new Event("input", { bubbles: true }));' +
+        ' input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));' +
+        ' return true;' +
+        '})()',
+    )
+    await expect.poll(() => session.run('document.body.innerText'), { timeout: 10_000 }).toContain('C1 已编辑任务')
+    await expect
+      .poll(() => session.run('Boolean(document.querySelector(".task-card .edit-input"))'), { timeout: 10_000 })
+      .toBe(false)
+    await expect
+      .poll(() => session.run('document.body.innerText.includes("C1 待编辑任务")'), { timeout: 10_000 })
+      .toBe(false)
+
+    // 3. 标记完成：任务进入已完成分组。
+    await session.run(
+      '(() => { const card = [...document.querySelectorAll(".task-card")].find((el) => el.textContent.includes("C1 已编辑任务")); if (!card) return false; card.querySelector(".check").click(); return true })()',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('1')
+    await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('1')
+
+    // 4. 取消完成：任务回到待处理分组。
+    await switchGroup(session, 'done')
+    await expect.poll(() => session.run('document.body.innerText'), { timeout: 10_000 }).toContain('C1 已编辑任务')
+    await session.run(
+      '(() => { const card = [...document.querySelectorAll(".task-card")].find((el) => el.textContent.includes("C1 已编辑任务")); if (!card) return false; card.querySelector(".check").click(); return true })()',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('2')
+    await expect.poll(() => groupCount(session, 'done'), { timeout: 10_000 }).toBe('0')
+    await switchGroup(session, 'pending')
+
+    // 5. 删除：待删除任务从列表与存储中移除。
+    await session.run(
+      '(() => { const card = [...document.querySelectorAll(".task-card")].find((el) => el.textContent.includes("C1 待删除任务")); if (!card) return false; card.querySelector(".delete-btn").click(); return true })()',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe('1')
+    await expect
+      .poll(
+        () =>
+          session.run(
+            '[...document.querySelectorAll(".task-card .task-text")].some((el) => el.textContent.includes("C1 待删除任务"))',
+          ),
+        { timeout: 10_000 },
+      )
+      .toBe(false)
+
+    // 6. 编辑与删除结果已写入宿主存储。
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return items.length === 1 && items[0]?.text === 'C1 已编辑任务' && items[0]?.done === false
+      },
+      '编辑或删除后的状态未落盘',
+    )
+
+    // 7. 完全关闭宿主后在同一数据目录重启，任务仍存在且内容一致。
+    await session.closeHost()
+    active = await launchSessionForWorkspace(workspace)
+    await expect.poll(() => groupCount(active, 'pending'), { timeout: 10_000 }).toBe('1')
+    await expect.poll(() => groupCount(active, 'done'), { timeout: 10_000 }).toBe('0')
+    const reopenedText = await active.run('document.body.innerText')
+    expect(reopenedText).toContain('C1 已编辑任务')
+    const reopenedCards = await active.run(
+      '[...document.querySelectorAll(".task-card .task-text")].map((el) => el.textContent)',
+    )
+    expect(reopenedCards).toEqual(['C1 已编辑任务'])
+    const persisted = await readStoredState(active)
+    expect(Array.isArray(persisted?.items)).toBe(true)
+    expect(persisted.items).toHaveLength(1)
+    expect(persisted.items[0].text).toBe('C1 已编辑任务')
+    expect(persisted.items[0].done).toBe(false)
+  } finally {
+    await active.closeHost().catch(() => {})
+    await fs.rm(workspace.dataRoot, { recursive: true, force: true })
+  }
+})
+
+test('N8 撤销提示 3 秒隐藏、悬浮操作区移开消失与分支拖到根区域独立成根', async () => {
+  test.setTimeout(TEST_TIMEOUT)
+  const session = await openPluginSession()
+  try {
+    const now = Date.now()
+    await seedState(session, {
+      version: 2,
+      items: [
+        { id: 'root-a', text: '根A', done: false, createdAt: now - 4000, completedAt: null, parentId: null },
+        { id: 'child-a1', text: '子A1', done: false, createdAt: now - 3000, completedAt: null, parentId: 'root-a' },
+        { id: 'grand-a1', text: '孙A1', done: false, createdAt: now - 2000, completedAt: null, parentId: 'child-a1' },
+        { id: 'root-b', text: '根B', done: false, createdAt: now - 1000, completedAt: null, parentId: null },
+      ],
+      settings: {
+        renderMarkdown: false,
+        showCreatedAt: false,
+        showCompletedAt: true,
+        groupDoneByDate: true,
+        copySubtreeMultiline: true,
+      },
+    })
+
+    // 悬停操作区：移开后消失；点击按钮后的鼠标焦点不让操作区驻留。
+    const hoverNone = await session.run('window.matchMedia("(hover: none)").matches')
+    if (!hoverNone) {
+      const cardRect = await session.run(
+        '(() => { const rect = document.querySelector(\'.task-card[data-id="root-a"]\').getBoundingClientRect(); return { x: rect.x, y: rect.y, width: rect.width, height: rect.height }; })()',
+      )
+      await sendMouseMove(session, cardRect.x + cardRect.width / 2, cardRect.y + cardRect.height / 2)
+      await expect
+        .poll(
+          () => session.run('getComputedStyle(document.querySelector(\'.task-card[data-id="root-a"] .task-actions\')).opacity'),
+          { timeout: 10_000 },
+        )
+        .toBe('0.9')
+      await sendMouseMove(session, 2, 2)
+      await expect
+        .poll(
+          () => session.run('getComputedStyle(document.querySelector(\'.task-card[data-id="root-a"] .task-actions\')).opacity'),
+          { timeout: 10_000 },
+        )
+        .toBe('0')
+      const copyBtn = await session.run(
+        '(() => { const rect = document.querySelector(\'.task-card[data-id="root-a"] .copy-btn\').getBoundingClientRect(); return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }; })()',
+      )
+      await sendMouseMove(session, copyBtn.x, copyBtn.y)
+      await session.run('document.querySelector(\'.task-card[data-id="root-a"] .copy-btn\').click(); true')
+      await sendMouseMove(session, 2, 2)
+      await expect
+        .poll(
+          () => session.run('getComputedStyle(document.querySelector(\'.task-card[data-id="root-a"] .task-actions\')).opacity'),
+          { timeout: 10_000 },
+        )
+        .toBe('0')
+    }
+
+    // 撤销提示条 3 秒后自动隐藏，隐藏后 Ctrl+Z 仍可恢复整棵分支。
+    await session.run('document.querySelector(\'.task-card[data-id="root-a"] .delete-btn\').click(); true')
+    await expect.poll(() => session.run('Boolean(document.querySelector(".undo-bar"))'), { timeout: 10_000 }).toBe(true)
+    await expect.poll(() => session.run('Boolean(document.querySelector(".undo-bar"))'), { timeout: 8_000 }).toBe(false)
+    await session.run(
+      'window.dispatchEvent(new KeyboardEvent("keydown", { key: "z", ctrlKey: true, bubbles: true, cancelable: true })); true',
+    )
+    await expect.poll(() => groupCount(session, 'pending'), { timeout: 10_000 }).toBe(4)
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return items.length === 4 && items.find((item) => item.id === 'grand-a1')?.parentId === 'child-a1'
+      },
+      '撤销未恢复被级联删除的分支',
+    )
+
+    // 把非根分支拖到根分支卡片区域：连同子树脱离父级并独立成根。
+    await session.run(
+      '(() => {' +
+        ' const source = document.querySelector(\'.task-card[data-id="child-a1"]\');' +
+        ' const target = document.querySelector(\'.task-card[data-id="root-b"]\');' +
+        ' const dt = new DataTransfer();' +
+        ' source.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' const rect = target.getBoundingClientRect();' +
+        ' target.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: dt, clientY: rect.top + rect.height * 0.8 }));' +
+        ' return true;' +
+        '})()',
+    )
+    await expect
+      .poll(
+        () =>
+          session.run(
+            '(() => { const target = document.querySelector(\'.task-card[data-id="root-b"]\'); return { badge: target.querySelector(".drop-root-badge")?.textContent ?? "", dropRoot: target.classList.contains("drop-to-root") }; })()',
+          ),
+        { timeout: 10_000 },
+      )
+      .toEqual({ badge: '松手独立成根', dropRoot: true })
+    await session.run(
+      '(() => {' +
+        ' const source = document.querySelector(\'.task-card[data-id="child-a1"]\');' +
+        ' const target = document.querySelector(\'.task-card[data-id="root-b"]\');' +
+        ' const dt = new DataTransfer();' +
+        ' target.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' source.dispatchEvent(new DragEvent("dragend", { bubbles: true, cancelable: true, dataTransfer: dt }));' +
+        ' return true;' +
+        '})()',
+    )
+    await waitForStored(
+      session,
+      (state) => {
+        const items = state?.items ?? []
+        return (
+          items.find((item) => item.id === 'child-a1')?.parentId === null &&
+          items.find((item) => item.id === 'grand-a1')?.parentId === 'child-a1'
+        )
+      },
+      '分支拖到根分支区域后未独立成根',
+    )
+    expect(await session.run('document.querySelector(\'.tree-node[data-id="child-a1"]\')?.dataset.depth')).toBe('0')
+    expect(await session.run('document.querySelector(\'.tree-node[data-id="grand-a1"]\')?.dataset.depth')).toBe('1')
   } finally {
     await session.close()
   }

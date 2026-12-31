@@ -1,6 +1,6 @@
 # 待办插件 v2 优化规划（实施文档）
 
-> 目标：在保留现有用户数据（136 条：11 待处理 / 125 已完成）的前提下，完成 7 项体验与性能优化。
+> 目标：在保留现有用户数据的前提下，完成 7 项体验与性能优化。
 > 交付物：`todo/src-ztools/`（可安装插件目录）。
 
 ## 1. 需求拆解
@@ -88,15 +88,20 @@
   .group-item[data-group="pending|done"]  选中态 .active
     .group-label .group-count
 .task-list
-  .tree-node[data-depth][data-id]               (待处理待办树节点)
-    .task-card[data-id][data-done="true|false"]
-      .drag-handle .check .task-body .task-text .task-meta .derive-btn .delete-btn .copy-btn
+  .tree-node[data-depth][data-id]               (待处理 / 已完成递归树节点)
+    .task-card[data-id][data-done="true|false"]   (含 .selected .editing .drop-inside)
+      .drag-handle .check .task-body .task-text .task-meta
+      .task-actions > .derive-btn .delete-btn .copy-branch-btn .copy-btn
+        (绝对定位悬浮层，悬停 / 聚焦时 opacity 0.9)
       .edit-input (编辑态 textarea)
-    .tree-children > .tree-node                  (子节点，肘形折线由伪元素绘制)
-  > .task-card[data-id][data-done="true"]        (已完成分组保持平铺)
+      .drop-nest-badge                            (根分支拖入目标时显示)
+    > .branch-toggle                              (已完成分支展开 / 收起)
+    .tree-children > .tree-node                   (子节点，肘形折线由伪元素绘制)
   .done-section[data-section="recent|older"]
     .done-section-title .done-section-count
     .load-more
+.undo-bar
+  .undo-message .undo-action > kbd
 .derive-bar
   .derive-bar-text .derive-cancel
 .composer
@@ -110,10 +115,24 @@
 ## 7.1 增量改动（待办树 / 复制按钮 / 快捷键说明）
 - **数据**：`TodoItem` 新增 `parentId: string | null`（旧数据缺省读入为 `null`）；存储键与 `version: 2` 不变，`sanitizeState` 清理悬空/自指/成环父引用。
 - **树渲染**：`src/todo/tree.ts` 按 `items` 数组顺序构建树；`TaskTree.vue` 递归渲染 `.tree-node` 与 `.tree-children`，通过 `::before` 竖线 + `::after` 横线形成先向下再向右的肘形折线；每层缩进 26px，折线位于父节点左下方并保持层级对齐。
-- **折叠**：任一祖先 `done === true` 时其后代分支不渲染；已完成分组保持时间分区平铺。搜索时临时展示命中的折叠子任务。
-- **派生**：仅待处理卡片提供 `.derive-btn`；点击后底部输入框上方出现 `.derive-bar` 指明父待办，`Enter` 提交为子待办，`Esc` 或关闭按钮取消。删除父待办后子待办提升为根任务。
-- **复制**：每条卡片右侧末尾 `.copy-btn` 默认 `opacity: 0`，悬停卡片（或键盘聚焦）时显示；点击优先调用 `window.ztools.copyText`，预览回退 `navigator.clipboard.writeText` / `execCommand`，复制原始 `item.text`（含换行）。
-- **快捷键说明**：标题「快捷键」；字母键统一大写展示；删除末尾重复的「新建框提交 / 编辑框保存 Enter」行；实际键盘绑定未改变。
+- **折叠**：任一祖先 `done === true` 时其后代分支在待处理中不渲染；已完成分组按时间分区构建递归树，并纳入已完成根任务下仍为待处理的子分支。搜索时临时展示命中的折叠子任务。
+- **派生**：仅待处理卡片提供 `.derive-btn`；点击后底部输入框上方出现 `.derive-bar` 指明父待办，`Enter` 提交为子待办，`Esc` 或关闭按钮取消。删除根分支会级联销毁全部后代；删除非根分支仍将子待办重挂到其父级。
+- **复制**：每条卡片右侧末尾提供 `.copy-btn` 与 `.copy-branch-btn`；点击优先调用 `window.ztools.copyText`，预览回退 `navigator.clipboard.writeText` / `execCommand`。单条复制保留原文；分支复制带层级编号。
+- **快捷键说明**：标题「快捷键」；字母键统一大写展示；删除末尾重复的「新建框提交 / 编辑框保存 Enter」行；实际键盘绑定随 2.3.0 新增 Ctrl+B / Ctrl+Z。
+
+## 7.2 增量改动（v2.3.0）
+- **右侧操作区**：派生、删除、分支复制、单条复制统一放入 `.task-actions`，绝对定位悬浮于卡片右侧；默认不占正文宽度，悬停 / 键盘聚焦时以 0.9 透明度显示，编辑态隐藏。
+- **根分支拖入**：根任务拖到另一根任务卡片中部时进入 `.drop-inside` 状态并显示「松手加入此分支」徽标；放下后整棵子树挂为目标最后一个子分支，上下边缘保留根级排序。
+- **删除与撤销**：根分支级联删除；非根分支删除后子待办重挂到父级。删除与清空已完成写入内存撤销栈（最多 20 步），底部 `.undo-bar` 可点击撤销，`Ctrl+Z` 等价；撤销恢复任务顺序、父子关系与选中项。
+- **已完成分支折叠**：顶层 `.branch-toggle` 默认状态由根节点是否占位决定：真实根任务默认折叠，占位根默认展开。展开后调用 `buildDoneTree` 的 `includePendingDescendants` 展示已完成后代下的待处理子任务，且不改变其 `done` 状态。
+- **复制编号**：`formatNumberedBranchText` 以起始节点为 `1`，子节点 `1.1`、`1.2`，多行模式每层缩进两空格；单行模式以「；」连接。
+
+## 7.3 增量改动（v2.3.0 后续修订，替代 7.1 / 7.2 中冲突条目）
+- **撤销提示 3 秒自动隐藏**：底部 `.undo-bar` 在每次新删除/清空后显示 3 秒后自动隐藏；撤销栈仍保留最近 20 步，隐藏后 `Ctrl+Z` 仍可恢复，点击撤销或按 `Ctrl+Z` 会立即隐藏提示条。
+- **右侧操作区显隐**：`.task-actions` 默认 `opacity: 0` 且 `pointer-events: none`；仅在 `.task-card:hover` 或键盘 `:focus-visible` 时显示，鼠标移开立即消失。鼠标点击按钮后的焦点不再触发 `:focus-within` 驻留；触屏 `(hover: none)` 仅在卡片被选中时显示。
+- **任意分支级联删除**：删除任意任务（根分支或非根子分支）都会用 `collectSubtreeIds` 销毁其全部后代，不再把子待办重挂到父级；撤销快照包含整棵子树，可完整恢复。
+- **拖到根分支区域独立成根**：把非根分支拖到根分支卡片上进入 `.drop-to-root` 状态并显示「松手独立成根」徽标；放下后整棵子树脱离父级并插入目标根分支之前/之后，`parentId` 置为 `null`。
+- **复制前缀循环编号**：`formatNumberedBranchText` 改用与拖拽手柄一致的循环前缀：根待办前不加数字，一级子待办前加数字 `1.`/`2.`，二级子待办前加大写字母 `A.`/`B.`，三级子待办前加小写字母 `a.`/`b.`，再往下回到数字循环；多行缩进两个空格、单行以「；」连接保持不变。
 
 ## 8. 风险与取舍
 - 已完成不开放拖动（按日期分组后手动排序语义冲突），如需再迭代。
@@ -131,7 +150,7 @@
 | 拖动排序 + Alt+↓ | 顺序交换并持久化 | 通过 |
 | 多行任务 | textContent 保留 \n，white-space: pre-wrap | 通过 |
 | 已完成分区 | recent 显示「完成于 今天 HH:MM」，older 显示「完成时间未知」 | 通过 |
-| 真实用户数据迁移 | 136 条（11 待处理 / 125 已完成）零丢失，id 顺序不变 | 通过 |
+| 真实用户数据迁移 | 条数与顺序零丢失（已脱敏） | 通过 |
 
 E2E 用例：6/6 通过（基础回归 + R1~R7）。
 

@@ -69,11 +69,13 @@ const shortcuts: { label: string; keys: string }[] = [
   { label: '下一个分组', keys: 'L / →' },
   { label: '完成 / 取消完成', keys: 'Space' },
   { label: '编辑任务', keys: 'Enter 或 I' },
+  { label: '派生子待办', keys: 'Ctrl+B' },
   { label: '进入编辑', keys: '双击' },
   { label: '新建任务', keys: 'Tab 或 Ctrl+N' },
   { label: '搜索', keys: '/' },
   { label: '取消编辑 / 关闭设置 / 失焦', keys: 'Esc' },
   { label: '删除任务', keys: 'DD 或 Delete' },
+  { label: '撤销最近删除', keys: 'Ctrl+Z' },
   { label: '跳到顶部', keys: 'GG' },
   { label: '跳到底部', keys: 'G' },
   { label: '打开设置', keys: '?' },
@@ -193,7 +195,7 @@ function toggle(key: keyof TodoSettings): void {
             {{ clearArmed ? '再次点击确认清空' : `清空已完成（${counts.done}）` }}
           </button>
           <p v-if="counts.done === 0" class="danger-hint">暂无已完成任务</p>
-          <p v-else class="danger-hint">清空后不可恢复，请谨慎操作</p>
+          <p v-else class="danger-hint">清空后可用撤销（Ctrl+Z）恢复，或直接点击撤销条</p>
         </section>
       </div>
     </section>

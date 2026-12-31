@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import TaskCard from './TaskCard.vue'
-import { collectSubtreeTexts, formatBranchLabel, formatBranchText } from '../todo/tree'
+import { formatBranchLabel, formatNumberedBranchText } from '../todo/tree'
 import type { TodoTreeNode } from '../todo/tree'
 import type { TodoItem } from '../todo/types'
 
@@ -21,15 +21,24 @@ const props = withDefaults(
     dragArmedId: string | null
     dropTargetId: string | null
     dropBefore: boolean
+    /** 当前被拖动的根分支是否会落入该节点，用于高亮「加入此分支」。 */
+    dropNestId?: string | null
+    /** 当前被拖动的非根分支悬停在该节点上，松手后脱离父级成为独立根分支。 */
+    dropDetachId?: string | null
     showHandle?: boolean
     canDerive?: boolean
+    /** 是否允许折叠当前节点的子分支（已完成分组只在顶层根节点启用）。 */
+    collapsible?: boolean
   }>(),
   {
     depth: 0,
     siblingIndex: 0,
     copySubtreeMultiline: true,
+    dropNestId: null,
+    dropDetachId: null,
     showHandle: true,
     canDerive: true,
+    collapsible: false,
   },
 )
 
@@ -58,12 +67,29 @@ const handleLabel = computed(() => formatBranchLabel(props.depth, props.siblingI
 /** 层级循环色阶：0=数字，1=大写字母，2=小写字母。 */
 const depthCycle = computed(() => (props.depth > 0 ? (props.depth - 1) % 3 : -1))
 
-/** 子分支复制文本；仅在节点存在子节点且非占位时提供。 */
+/** 子分支是否折叠；包含根任务时默认折叠，不含根任务的占位分支默认展开。 */
+const collapsed = ref(false)
+watch(
+  () => [props.collapsible, props.node.placeholder, props.node.item.id] as const,
+  ([collapsible, placeholder]) => {
+    collapsed.value = Boolean(collapsible && !placeholder)
+  },
+  { immediate: true },
+)
+
+/** 子分支复制文本；包含根任务及其后代的前缀编号。 */
 const branchText = computed(() => {
   if (props.node.placeholder || props.node.children.length === 0) return ''
-  const texts = collectSubtreeTexts(props.node)
-  return texts.length > 0 ? formatBranchText(texts, props.copySubtreeMultiline) : ''
+  return formatNumberedBranchText(props.node, props.copySubtreeMultiline)
 })
+
+/**
+ * 切换当前分支子任务的展开 / 收起状态。
+ * @returns 无返回值。
+ */
+function toggleBranch(): void {
+  collapsed.value = !collapsed.value
+}
 
 /**
  * 转发卡片拖动开始事件，并附带当前任务。
@@ -156,6 +182,8 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
       :dragging="node.item.id === draggingId"
       :drop-before="node.item.id === dropTargetId && dropBefore"
       :drop-after="node.item.id === dropTargetId && !dropBefore"
+      :drop-nested="node.item.id === dropNestId"
+      :drop-to-root="node.item.id === dropDetachId"
       :show-handle="showHandle"
       :can-derive="canDerive"
       :handle-label="handleLabel"
@@ -176,7 +204,31 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
       @disarm-drag="emit('disarmDrag')"
     />
 
-    <div v-if="node.children.length" class="tree-children">
+    <button
+      v-if="collapsible && node.children.length"
+      type="button"
+      class="branch-toggle"
+      :aria-expanded="collapsed ? 'false' : 'true'"
+      :title="collapsed ? '展开已完成分支的子任务' : '收起已完成分支的子任务'"
+      @click.stop="toggleBranch"
+    >
+      <svg
+        class="branch-chevron"
+        :class="{ collapsed }"
+        viewBox="0 0 12 12"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.6"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M2.5 4.2 6 7.7l3.5-3.5" />
+      </svg>
+      <span>{{ collapsed ? '展开' : '收起' }}子任务（{{ node.children.length }}）</span>
+    </button>
+
+    <div v-if="node.children.length && !collapsed" class="tree-children">
       <TaskTree
         v-for="(child, childIndex) in node.children"
         :key="child.item.id"
@@ -194,6 +246,8 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
         :drag-armed-id="dragArmedId"
         :drop-target-id="dropTargetId"
         :drop-before="dropBefore"
+        :drop-nest-id="dropNestId"
+        :drop-detach-id="dropDetachId"
         :show-handle="showHandle"
         :can-derive="canDerive"
         @select="emit('select', $event)"
@@ -281,5 +335,45 @@ function forwardDrop(event: DragEvent, target: TodoItem): void {
 .tree-children > .tree-node:last-child::before {
   bottom: auto;
   height: 26px;
+}
+
+/* 已完成分支根节点下的展开 / 收起入口。 */
+.branch-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 4px 0 0 34px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--plugin-text-muted, #8a919f);
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.tree-node.is-placeholder > .branch-toggle {
+  margin-left: 2px;
+}
+
+.branch-toggle:hover {
+  background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
+  color: var(--plugin-accent, #2f6bff);
+}
+
+.branch-chevron {
+  width: 10px;
+  height: 10px;
+  transition: transform 0.15s ease;
+}
+
+.branch-chevron.collapsed {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .branch-toggle,
+  .branch-chevron {
+    transition: none;
+  }
 }
 </style>

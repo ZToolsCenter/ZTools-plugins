@@ -27,6 +27,10 @@ const props = defineProps<{
   depthCycle?: number
   /** 复制所有子分支下的待办时写入的文本；非空时显示「复制所有子分支」按钮。 */
   branchText?: string
+  /** 被拖动的根分支正悬停在本卡片上，松手后加入此分支。 */
+  dropNested?: boolean
+  /** 被拖动的非根分支正悬停在本根分支卡片上，松手后脱离父级成为独立根分支。 */
+  dropToRoot?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -147,6 +151,8 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       dragging,
       'drop-before': dropBefore,
       'drop-after': dropAfter,
+      'drop-inside': dropNested,
+      'drop-to-root': Boolean(dropToRoot),
     }"
     :data-id="item.id"
     :data-done="item.done ? 'true' : 'false'"
@@ -159,6 +165,9 @@ function handleEditorKeydown(event: KeyboardEvent): void {
     @drop="emit('drop', $event)"
     @dragend="emit('dragEnd')"
   >
+    <span v-if="dropNested" class="drop-nest-badge">松手加入此分支</span>
+    <span v-else-if="dropToRoot" class="drop-nest-badge drop-root-badge">松手独立成根</span>
+
     <button
       v-if="showHandle"
       type="button"
@@ -224,65 +233,67 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       </template>
     </div>
 
-    <button
-      v-if="canDerive"
-      type="button"
-      class="derive-btn"
-      title="派生子待办"
-      aria-label="派生子待办"
-      @click.stop="emit('derive')"
-      @dblclick.stop
-    >
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3.8 2.8v4.4c0 1.4.9 2.3 2.3 2.3h2.4" />
-        <path d="M10.8 6.6v3.8M8.9 8.5h3.8" />
-      </svg>
-    </button>
+    <div class="task-actions">
+      <button
+        v-if="canDerive"
+        type="button"
+        class="derive-btn"
+        title="派生子待办 (Ctrl+B)"
+        aria-label="派生子待办"
+        @click.stop="emit('derive')"
+        @dblclick.stop
+      >
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3.8 2.8v4.4c0 1.4.9 2.3 2.3 2.3h2.4" />
+          <path d="M10.8 6.6v3.8M8.9 8.5h3.8" />
+        </svg>
+      </button>
 
-    <button type="button" class="delete-btn" title="删除任务" aria-label="删除任务" @click.stop="emit('remove')">
-      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
-        <path d="M4 4l8 8M12 4l-8 8" />
-      </svg>
-    </button>
+      <button type="button" class="delete-btn" title="删除任务" aria-label="删除任务" @click.stop="emit('remove')">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M4 4l8 8M12 4l-8 8" />
+        </svg>
+      </button>
 
-    <button
-      v-if="branchText"
-      type="button"
-      class="copy-branch-btn"
-      :class="{ copied: branchCopied }"
-      :title="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
-      :aria-label="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
-      @click.stop="handleCopyBranch"
-      @dblclick.stop
-    >
-      <svg v-if="!branchCopied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 2.8v9.4c0 .8.6 1.3 1.4 1.3H7" />
-        <path d="M3 6.2h3.5" />
-        <rect x="7.4" y="4.2" width="5.6" height="4.2" rx="1" />
-        <rect x="7.4" y="10" width="5.6" height="4.2" rx="1" />
-      </svg>
-      <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 8.2 6.2 11.4 12.8 4.6" />
-      </svg>
-    </button>
+      <button
+        v-if="branchText"
+        type="button"
+        class="copy-branch-btn"
+        :class="{ copied: branchCopied }"
+        :title="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
+        :aria-label="branchCopied ? '已复制分支' : '复制所有子分支下的待办'"
+        @click.stop="handleCopyBranch"
+        @dblclick.stop
+      >
+        <svg v-if="!branchCopied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 2.8v9.4c0 .8.6 1.3 1.4 1.3H7" />
+          <path d="M3 6.2h3.5" />
+          <rect x="7.4" y="4.2" width="5.6" height="4.2" rx="1" />
+          <rect x="7.4" y="10" width="5.6" height="4.2" rx="1" />
+        </svg>
+        <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 8.2 6.2 11.4 12.8 4.6" />
+        </svg>
+      </button>
 
-    <button
-      type="button"
-      class="copy-btn"
-      :class="{ copied }"
-      :title="copied ? '已复制' : '复制单条待办'"
-      :aria-label="copied ? '已复制' : '复制单条待办'"
-      @click.stop="handleCopy"
-      @dblclick.stop
-    >
-      <svg v-if="!copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <rect x="5.4" y="5.4" width="7" height="7" rx="1.4" />
-        <path d="M3.4 10.4V4.1c0-.66.54-1.2 1.2-1.2h5.5" />
-      </svg>
-      <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <path d="M3 8.2 6.2 11.4 12.8 4.6" />
-      </svg>
-    </button>
+      <button
+        type="button"
+        class="copy-btn"
+        :class="{ copied }"
+        :title="copied ? '已复制' : '复制单条待办'"
+        :aria-label="copied ? '已复制' : '复制单条待办'"
+        @click.stop="handleCopy"
+        @dblclick.stop
+      >
+        <svg v-if="!copied" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="5.4" y="5.4" width="7" height="7" rx="1.4" />
+          <path d="M3.4 10.4V4.1c0-.66.54-1.2 1.2-1.2h5.5" />
+        </svg>
+        <svg v-else viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 8.2 6.2 11.4 12.8 4.6" />
+        </svg>
+      </button>
+    </div>
   </article>
 </template>
 
@@ -315,6 +326,31 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 
 .task-card.dragging {
   opacity: 0.45;
+}
+
+.task-card.drop-inside,
+.task-card.drop-to-root {
+  border-color: var(--plugin-accent, #2f6bff);
+  background: color-mix(in srgb, var(--plugin-accent, #2f6bff) 10%, var(--plugin-surface, #fff));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--plugin-accent, #2f6bff) 35%, transparent);
+}
+
+.drop-nest-badge {
+  position: absolute;
+  top: 50%;
+  right: 8px;
+  z-index: 3;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--plugin-accent, #2f6bff);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translateY(-50%);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
 }
 
 .task-card.drop-before::before,
@@ -507,6 +543,41 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   outline: none;
 }
 
+/* 右侧操作区脱离文档流：未悬停时不占位，任务文字可一直延伸到卡片右侧内边距。 */
+.task-actions {
+  position: absolute;
+  top: 50%;
+  right: 6px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--plugin-border, #e6e8eb) 78%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--plugin-surface, #fff) 88%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--plugin-text, #1f2329) 12%, transparent);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) translateX(4px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+
+/* 仅在悬停待办框或键盘可见焦点进入按钮时显示，移开后隐藏；鼠标点击后的焦点不驻留。 */
+.task-card:not(.editing):hover .task-actions,
+.task-card:not(.editing):has(:focus-visible) .task-actions {
+  opacity: 0.9;
+  pointer-events: auto;
+  transform: translateY(-50%);
+}
+
+.task-card.drop-inside .task-actions,
+.task-card.drop-to-root .task-actions {
+  opacity: 0;
+  pointer-events: none;
+}
+
 .derive-btn,
 .delete-btn,
 .copy-branch-btn,
@@ -518,24 +589,8 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   height: 22px;
   border-radius: 6px;
   color: var(--plugin-text-muted, #8a919f);
-  opacity: 0;
+  opacity: 0.88;
   transition: opacity 0.15s ease, background 0.15s ease, color 0.15s ease;
-}
-
-/* 派生与删除：悬停或选中该条时显示；复制按钮仅在该条悬停（或键盘聚焦）时显示。 */
-.task-card:hover .derive-btn,
-.task-card.selected .derive-btn,
-.derive-btn:focus-visible,
-.task-card:hover .delete-btn,
-.task-card.selected .delete-btn,
-.delete-btn:focus-visible,
-.task-card:hover .copy-branch-btn,
-.copy-branch-btn:focus-visible,
-.copy-branch-btn.copied,
-.task-card:hover .copy-btn,
-.copy-btn:focus-visible,
-.copy-btn.copied {
-  opacity: 1;
 }
 
 .derive-btn:hover,
@@ -543,6 +598,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 .copy-btn:hover {
   background: var(--plugin-accent-soft, rgba(47, 107, 255, 0.14));
   color: var(--plugin-accent, #2f6bff);
+  opacity: 1;
 }
 
 .copy-branch-btn.copied,
@@ -553,6 +609,7 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 .delete-btn:hover {
   background: var(--plugin-danger-soft, rgba(229, 72, 77, 0.12));
   color: var(--plugin-danger, #e5484d);
+  opacity: 1;
 }
 
 .derive-btn svg,
@@ -564,10 +621,12 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 }
 
 @media (hover: none) {
-  .delete-btn,
-  .derive-btn,
-  .copy-branch-btn,
-  .copy-btn,
+  .task-card.selected:not(.editing) .task-actions {
+    opacity: 0.9;
+    pointer-events: auto;
+    transform: translateY(-50%);
+  }
+
   .drag-handle {
     opacity: 1;
   }
