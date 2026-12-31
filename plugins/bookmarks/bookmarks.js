@@ -1,6 +1,115 @@
 const path = require('path')
 const fs = require('fs')
 
+const ENABLED_BROWSERS_KEY = 'bookmarks_enabled_browsers'
+
+const SUPPORTED_BROWSERS = [
+  {
+    id: 'chrome',
+    name: 'Google Chrome',
+    icon: 'chrome.png',
+    getDataDir (appData) {
+      if (process.platform === 'win32') {
+        return process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Google/Chrome/User Data') : ''
+      }
+      if (process.platform === 'darwin') {
+        const appDataPath = appData || path.join(process.env.HOME, 'Library/Application Support')
+        return path.join(appDataPath, 'Google/Chrome')
+      }
+      return ''
+    }
+  },
+  {
+    id: 'edge',
+    name: 'Microsoft Edge',
+    icon: 'edge.png',
+    getDataDir (appData) {
+      if (process.platform === 'win32') {
+        return process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Microsoft/Edge/User Data') : ''
+      }
+      if (process.platform === 'darwin') {
+        const appDataPath = appData || path.join(process.env.HOME, 'Library/Application Support')
+        return path.join(appDataPath, 'Microsoft Edge')
+      }
+      return ''
+    }
+  },
+  {
+    id: 'egolite',
+    name: 'ego lite',
+    icon: 'egolite.png',
+    getDataDir (appData) {
+      if (process.platform === 'win32') {
+        return process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Citro Labs/ego lite/User Data') : ''
+      }
+      if (process.platform === 'darwin') {
+        const appDataPath = appData || path.join(process.env.HOME, 'Library/Application Support')
+        return path.join(appDataPath, 'Citro Labs/ego lite')
+      }
+      return ''
+    }
+  }
+]
+
+const VALID_BROWSER_IDS = new Set(SUPPORTED_BROWSERS.map(b => b.id))
+
+function getDbStorage () {
+  if (typeof window !== 'undefined' && window.ztools && window.ztools.dbStorage) {
+    return window.ztools.dbStorage
+  }
+  return null
+}
+
+function getEnabledBrowsers () {
+  const storage = getDbStorage()
+  if (!storage || typeof storage.getItem !== 'function') {
+    return SUPPORTED_BROWSERS.map(b => b.id)
+  }
+  try {
+    let raw = storage.getItem(ENABLED_BROWSERS_KEY)
+    if (raw === null || raw === undefined) {
+      return SUPPORTED_BROWSERS.map(b => b.id)
+    }
+    if (typeof raw === 'string') {
+      raw = JSON.parse(raw)
+    }
+    if (Array.isArray(raw)) {
+      return raw.filter(id => VALID_BROWSER_IDS.has(id))
+    }
+  } catch (e) {}
+  return SUPPORTED_BROWSERS.map(b => b.id)
+}
+
+function setEnabledBrowsers (browserIds) {
+  const validIds = Array.isArray(browserIds)
+    ? Array.from(new Set(browserIds.filter(id => VALID_BROWSER_IDS.has(id))))
+    : SUPPORTED_BROWSERS.map(b => b.id)
+  const storage = getDbStorage()
+  if (storage && typeof storage.setItem === 'function') {
+    try {
+      storage.setItem(ENABLED_BROWSERS_KEY, JSON.stringify(validIds))
+    } catch (e) {}
+  }
+  BOOKMARKS_DATA = null
+  return validIds
+}
+
+function getBrowserStatusList (appData) {
+  const enabledSet = new Set(getEnabledBrowsers())
+  return SUPPORTED_BROWSERS.map(browser => {
+    const dataDir = browser.getDataDir(appData)
+    const detected = Boolean(dataDir && fs.existsSync(dataDir))
+    return {
+      id: browser.id,
+      name: browser.name,
+      icon: browser.icon,
+      enabled: enabledSet.has(browser.id),
+      detected,
+      dataDir
+    }
+  })
+}
+
 function getProfileDirs (dataDir) {
   try {
     return fs.readdirSync(dataDir, { withFileTypes: true })
@@ -61,23 +170,23 @@ function getBookmarks (dataDir, browser) {
 }
 
 let BOOKMARKS_DATA = null
-function readBookmarksData (appData) {
+
+function isBookmarksLoaded () {
+  return Array.isArray(BOOKMARKS_DATA)
+}
+
+function readBookmarksData (appData, enabledBrowsers) {
   BOOKMARKS_DATA = []
-  let chromeDataDir
-  let edgeDataDir
-  if (process.platform === 'win32') {
-    chromeDataDir = path.join(process.env.LOCALAPPDATA, 'Google/Chrome/User Data')
-    edgeDataDir = path.join(process.env.LOCALAPPDATA, 'Microsoft/Edge/User Data')
-  } else if (process.platform === 'darwin') {
-    const appDataPath = appData || path.join(process.env.HOME, 'Library/Application Support')
-    chromeDataDir = path.join(appDataPath, 'Google/Chrome')
-    edgeDataDir = path.join(appDataPath, 'Microsoft Edge')
-  } else { return }
-  if (fs.existsSync(chromeDataDir)) {
-    BOOKMARKS_DATA.push(...getBookmarks(chromeDataDir, 'chrome'))
+  if (process.platform !== 'win32' && process.platform !== 'darwin') {
+    return
   }
-  if (fs.existsSync(edgeDataDir)) {
-    BOOKMARKS_DATA.push(...getBookmarks(edgeDataDir, 'edge'))
+  const enabledSet = new Set(Array.isArray(enabledBrowsers) ? enabledBrowsers : getEnabledBrowsers())
+  for (const browser of SUPPORTED_BROWSERS) {
+    if (!enabledSet.has(browser.id)) continue
+    const dataDir = browser.getDataDir(appData)
+    if (dataDir && fs.existsSync(dataDir)) {
+      BOOKMARKS_DATA.push(...getBookmarks(dataDir, browser.id))
+    }
   }
   if (BOOKMARKS_DATA.length > 0) {
     BOOKMARKS_DATA = BOOKMARKS_DATA.sort((a, b) => a.addAt - b.addAt)
@@ -103,8 +212,13 @@ function searchBookmarks (searchWord) {
 }
 
 module.exports = {
+  SUPPORTED_BROWSERS,
   readBookmarksData,
   searchBookmarks,
+  isBookmarksLoaded,
+  getEnabledBrowsers,
+  setEnabledBrowsers,
+  getBrowserStatusList,
   BOOKMARKS_DATA,
   getBookmarks
 }

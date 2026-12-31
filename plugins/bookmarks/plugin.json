@@ -1,24 +1,30 @@
 {
+  "main": "index.html",
   "preload": "preload.js",
   "logo": "logo.png",
   "platform": ["win32", "darwin"],
   "features": [
     {
       "code": "bookmarks",
-      "explain": "Chrome、Edge 收藏书签",
+      "explain": "Chrome、Edge、ego lite 收藏书签",
       "cmds": ["书签"]
     },
     {
       "code": "search",
-      "explain": "Chrome、Edge 收藏书签查找",
+      "explain": "Chrome、Edge、ego lite 收藏书签查找",
       "mainPush": true,
       "cmds": [{ "type": "over", "maxLength": 40, "label": "浏览器书签搜索" }]
+    },
+    {
+      "code": "settings",
+      "explain": "配置需要扫描书签的浏览器",
+      "cmds": ["书签设置", "浏览器书签设置"]
     }
   ],
   "tools": {
     "bookmarks_query": {
       "title": "书签搜索",
-      "description": "在 Chrome、Edge 浏览器的书签中进行搜索",
+      "description": "在 Chrome、Edge、ego lite 浏览器的书签中进行搜索",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -42,6 +48,6 @@
   },
   "name": "bookmarks",
   "title": "浏览器书签搜索",
-  "description": "Chrome、Edge 浏览器书签搜索",
-  "version": "2.1.3"
+  "description": "Chrome、Edge、ego lite 浏览器书签搜索",
+  "version": "2.2.0"
 }
