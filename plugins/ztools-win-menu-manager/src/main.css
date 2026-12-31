@@ -1,0 +1,39 @@
+:root {
+  --light: #fff;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  /* 插件背景保持完全透明，由 ZTools 宿主窗口材质作为底层 */
+  background: transparent !important;
+}
+
+#root {
+  height: 100vh;
+}
+
+button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+button:not(:disabled):active {
+  opacity: 0.7;
+}
+
+textarea {
+  display: block;
+  margin: 0;
+}
