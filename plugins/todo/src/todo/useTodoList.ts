@@ -1,9 +1,10 @@
 import { computed, ref, watch } from 'vue'
+import { sortAllTree } from './allSort'
 import { doneSectionOf } from './date'
 import { flushSave, loadState, scheduleSave } from './storage'
-import { buildDoneTree, buildTodoTree, findSiblings, flattenTree } from './tree'
+import { buildAllTree, buildDoneTree, buildTodoTree, collectSubtreeIds, findSiblings, flattenTree } from './tree'
 import type { TodoTreeNode } from './tree'
-import type { DoneSection, GroupId, TodoItem, TodoSettings, TodoState } from './types'
+import type { AllSortKey, DoneSection, GroupId, TodoItem, TodoSettings, TodoState } from './types'
 
 /** 更早分区首批渲染条数。 */
 const OLDER_PAGE_SIZE = 20
@@ -11,6 +12,36 @@ const OLDER_PAGE_SIZE = 20
 const RECENT_PAGE_SIZE = 40
 /** 搜索输入防抖毫秒数。 */
 const SEARCH_DEBOUNCE_MS = 120
+/** 最多保留的删除撤销步数。 */
+const UNDO_LIMIT = 20
+
+/** 被删除任务及其在 items 数组中的原始位置。 */
+interface RemovedTaskEntry {
+  /** 删除前的数组下标。 */
+  index: number
+  /** 删除前的任务快照。 */
+  item: TodoItem
+}
+
+/** 删除时为保留分支结构而调整的存活任务父级引用。 */
+interface ParentAdjustment {
+  /** 存活任务 id。 */
+  id: string
+  /** 删除前的父级 id。 */
+  before: string | null
+}
+
+/** 一次可撤销的删除操作。 */
+interface UndoEntry {
+  /** 提示给用户的删除摘要。 */
+  message: string
+  /** 被删除任务的快照。 */
+  removed: RemovedTaskEntry[]
+  /** 需要恢复的存活任务父级引用。 */
+  parentAdjustments: ParentAdjustment[]
+  /** 删除前的选中任务 id。 */
+  selectedIdBefore: string | null
+}
 
 /**
  * 生成任务唯一标识。
@@ -27,6 +58,8 @@ function createId(): string {
 export function useTodoList() {
   const state = ref<TodoState>(loadState())
   const activeGroup = ref<GroupId>('pending')
+  /** 「全部」分组当前使用的排序字段，默认按创建时间。 */
+  const allSortBy = ref<AllSortKey>('created')
   const selectedId = ref<string | null>(null)
   const editingId = ref<string | null>(null)
   const editingText = ref('')
@@ -34,6 +67,9 @@ export function useTodoList() {
   const searchQuery = ref('')
   const olderLimit = ref(OLDER_PAGE_SIZE)
   const recentLimit = ref(RECENT_PAGE_SIZE)
+  const undoStack = ref<UndoEntry[]>([])
+  /** 撤销提示版本号；每次产生新的删除记录时递增，用于 3 秒后隐藏提示条。 */
+  const undoNoticeVersion = ref(0)
 
   let searchTimer: number | null = null
   watch(searchInput, (value) => {
@@ -52,6 +88,64 @@ export function useTodoList() {
   function commit(mutate: () => void): void {
     mutate()
     scheduleSave(state.value)
+  }
+
+  /**
+   * 压缩并截短任务文字，用于撤销提示。
+   * @param text 任务原文。
+   * @returns 适合一行展示的摘要。
+   */
+  function shortTaskText(text: string): string {
+    const compact = text.replace(/\s+/g, ' ').trim()
+    return compact.length > 16 ? `${compact.slice(0, 16)}…` : compact
+  }
+
+  /**
+   * 记录一次可撤销的删除操作，超过上限时丢弃最早的记录。
+   * @param entry 撤销记录。
+   * @returns 无返回值。
+   */
+  function pushUndo(entry: UndoEntry): void {
+    undoStack.value.push(entry)
+    if (undoStack.value.length > UNDO_LIMIT) {
+      undoStack.value.splice(0, undoStack.value.length - UNDO_LIMIT)
+    }
+    undoNoticeVersion.value += 1
+  }
+
+  /** 是否存在可撤销的删除。 */
+  const canUndo = computed(() => undoStack.value.length > 0)
+  /** 最近一次删除的提示文字。 */
+  const undoMessage = computed(() => undoStack.value[undoStack.value.length - 1]?.message ?? '')
+
+  /**
+   * 撤销最近一次删除，恢复被删任务及为保树而调整的父级引用。
+   * @returns 是否执行了撤销。
+   */
+  function undoLastAction(): boolean {
+    const entry = undoStack.value.pop()
+    if (!entry) return false
+    commit(() => {
+      const items = state.value.items
+      const byId = new Map(items.map((item) => [item.id, item]))
+      for (const adjustment of entry.parentAdjustments) {
+        const item = byId.get(adjustment.id)
+        if (item) item.parentId = adjustment.before
+      }
+      const removed = [...entry.removed].sort((a, b) => a.index - b.index)
+      for (const removedEntry of removed) {
+        if (items.some((item) => item.id === removedEntry.item.id)) continue
+        const insertAt = Math.min(Math.max(removedEntry.index, 0), items.length)
+        items.splice(insertAt, 0, { ...removedEntry.item })
+      }
+    })
+    const selectedBefore = entry.selectedIdBefore
+    if (selectedBefore && state.value.items.some((item) => item.id === selectedBefore)) {
+      selectedId.value = selectedBefore
+    } else if (entry.removed.length > 0) {
+      selectedId.value = entry.removed[0].item.id
+    }
+    return true
   }
 
   const keyword = computed(() => searchQuery.value.trim().toLowerCase())
@@ -77,6 +171,18 @@ export function useTodoList() {
 
   const pendingItems = computed<TodoItem[]>(() => flattenTree(pendingTree.value))
 
+  /**
+   * 「全部」分组使用的待办树：保留父子结构，包含待处理与已完成任务；
+   * 根树按当前排序字段排列，同一分支内已完成子任务移到末尾。
+   */
+  const allTree = computed<TodoTreeNode[]>(() => {
+    const roots = buildAllTree(state.value.items, (item) => matches(item))
+    return sortAllTree(roots, allSortBy.value)
+  })
+
+  /** 「全部」分组按展示顺序展开的任务（不含占位节点），用于键盘导航与匹配计数。 */
+  const allItems = computed<TodoItem[]>(() => flattenTree(allTree.value))
+
   const doneItems = computed<TodoItem[]>(() => state.value.items.filter((item) => item.done && matches(item)))
 
   const doneByDate = computed(() => state.value.settings.groupDoneByDate)
@@ -96,22 +202,29 @@ export function useTodoList() {
   const recentDone = computed<TodoItem[]>(() => recentDoneAll.value.slice(0, recentLimit.value))
   const olderDone = computed<TodoItem[]>(() => olderDoneAll.value.slice(0, olderLimit.value))
 
+  /** 已完成根任务下仍需展示的待处理子任务过滤函数。 */
+  const includePendingInDone = (item: TodoItem): boolean => !item.done && matches(item)
+
   const recentDoneTree = computed<TodoTreeNode[]>(() => {
     const ids = new Set(recentDone.value.map((item) => item.id))
     return buildDoneTree(state.value.items, (item) => ids.has(item.id), {
       sortRootsByCompletedAt: true,
+      includePendingDescendants: includePendingInDone,
     })
   })
 
   const olderDoneTree = computed<TodoTreeNode[]>(() => {
     const ids = new Set(olderDone.value.map((item) => item.id))
-    return buildDoneTree(state.value.items, (item) => ids.has(item.id))
+    return buildDoneTree(state.value.items, (item) => ids.has(item.id), {
+      includePendingDescendants: includePendingInDone,
+    })
   })
 
   const allDoneTree = computed<TodoTreeNode[]>(() => {
     const ids = new Set([...recentDone.value, ...olderDone.value].map((item) => item.id))
     return buildDoneTree(state.value.items, (item) => ids.has(item.id), {
       sortRootsByCompletedAt: true,
+      includePendingDescendants: includePendingInDone,
     })
   })
 
@@ -124,6 +237,7 @@ export function useTodoList() {
    */
   const visibleItems = computed<TodoItem[]>(() => {
     if (activeGroup.value === 'pending') return pendingItems.value
+    if (activeGroup.value === 'all') return allItems.value
     return doneByDate.value ? [] : doneItems.value
   })
 
@@ -134,7 +248,7 @@ export function useTodoList() {
       if (item.done) done += 1
       else pending += 1
     }
-    return { pending, done }
+    return { pending, done, all: pending + done }
   })
 
   const totalCount = computed(() => state.value.items.length)
@@ -154,10 +268,20 @@ export function useTodoList() {
 
   const subtitle = computed(() => {
     if (keyword.value) {
-      const total = activeGroup.value === 'pending' ? pendingItems.value.length : doneItems.value.length
+      const total =
+        activeGroup.value === 'pending'
+          ? pendingItems.value.length
+          : activeGroup.value === 'all'
+            ? allItems.value.length
+            : doneItems.value.length
       return `${total} 项匹配`
     }
-    const total = activeGroup.value === 'pending' ? counts.value.pending : doneItems.value.length
+    const total =
+      activeGroup.value === 'pending'
+        ? counts.value.pending
+        : activeGroup.value === 'all'
+          ? totalCount.value
+          : doneItems.value.length
     return `${total} 项`
   })
 
@@ -169,6 +293,7 @@ export function useTodoList() {
       }
       return '没有待处理的任务'
     }
+    if (activeGroup.value === 'all') return '还没有待办任务'
     return '还没有已完成的任务'
   })
 
@@ -183,6 +308,15 @@ export function useTodoList() {
     editingId.value = null
     recentLimit.value = RECENT_PAGE_SIZE
     olderLimit.value = OLDER_PAGE_SIZE
+  }
+
+  /**
+   * 切换「全部」分组的排序字段。
+   * @param key 排序字段。
+   * @returns 无返回值。
+   */
+  function setAllSortBy(key: AllSortKey): void {
+    allSortBy.value = key
   }
 
   /**
@@ -234,34 +368,69 @@ export function useTodoList() {
   }
 
   /**
-   * 删除任务。
+   * 删除任务：无论是否根分支，都连同其全部后代一起销毁，不把子待办越级提升。
    * @param id 任务 id。
    * @returns 无返回值。
    */
   function removeTask(id: string): void {
+    const items = state.value.items
+    const target = items.find((item) => item.id === id)
+    if (!target) return
+    const isRoot = (target.parentId ?? null) === null
+    const removedIds = new Set(collectSubtreeIds(items, id))
+    const removed: RemovedTaskEntry[] = items
+      .map((item, index) => ({ index, item: { ...item } }))
+      .filter((entry) => removedIds.has(entry.item.id))
+    if (removed.length === 0) return
+    const selectedBefore = selectedId.value
+    const fallbackParentId = target.parentId ?? null
+    const parentAdjustments: ParentAdjustment[] = []
+
     commit(() => {
-      const target = state.value.items.find((item) => item.id === id)
-      const fallbackParentId = target && target.parentId !== target.id ? target.parentId : null
-      state.value.items = state.value.items.filter((item) => item.id !== id)
-      // 子待办重挂到被删节点的父节点上，保持原有的分支树结构。
-      for (const item of state.value.items) {
-        if (item.parentId === id) item.parentId = fallbackParentId
-      }
+      state.value.items = items.filter((item) => !removedIds.has(item.id))
     })
-    if (editingId.value === id) cancelEdit()
+
+    const branchPrefix = isRoot ? '根分支' : '分支'
+    pushUndo({
+      message:
+        removed.length > 1
+          ? `已删除${branchPrefix}「${shortTaskText(target.text)}」及 ${removed.length - 1} 项子任务`
+          : `已删除「${shortTaskText(target.text)}」`,
+      removed,
+      parentAdjustments,
+      selectedIdBefore: selectedBefore,
+    })
+
+    if (selectedId.value && removedIds.has(selectedId.value)) {
+      selectedId.value =
+        fallbackParentId && state.value.items.some((item) => item.id === fallbackParentId)
+          ? fallbackParentId
+          : null
+    }
+    if (editingId.value && removedIds.has(editingId.value)) cancelEdit()
   }
 
   /**
-   * 清空全部已完成任务。
+   * 清空全部已完成任务，并记录可撤销的删除快照。
    * @returns 无返回值。
    */
   function clearCompleted(): void {
+    const items = state.value.items
+    const removedIds = new Set(items.filter((item) => item.done).map((item) => item.id))
+    if (removedIds.size === 0) return
+    const removed: RemovedTaskEntry[] = items
+      .map((item, index) => ({ index, item: { ...item } }))
+      .filter((entry) => removedIds.has(entry.item.id))
+    const selectedBefore = selectedId.value
+    const parentAdjustments: ParentAdjustment[] = []
+
     commit(() => {
-      const byId = new Map(state.value.items.map((item) => [item.id, item]))
-      const remaining = state.value.items.filter((item) => !item.done)
+      const byId = new Map(items.map((item) => [item.id, item]))
+      const remaining = items.filter((item) => !item.done)
       const survivingIds = new Set(remaining.map((item) => item.id))
       for (const item of remaining) {
         if (!item.parentId || survivingIds.has(item.parentId)) continue
+        const before = item.parentId
         const visited = new Set<string>([item.id])
         let ancestorId: string | null = item.parentId
         while (ancestorId && !visited.has(ancestorId)) {
@@ -269,13 +438,24 @@ export function useTodoList() {
           if (survivingIds.has(ancestorId)) break
           ancestorId = byId.get(ancestorId)?.parentId ?? null
         }
-        item.parentId = ancestorId && survivingIds.has(ancestorId) ? ancestorId : null
+        const after = ancestorId && survivingIds.has(ancestorId) ? ancestorId : null
+        if (after !== before) {
+          parentAdjustments.push({ id: item.id, before })
+          item.parentId = after
+        }
       }
       state.value.items = remaining
     })
-    if (editingId.value && !state.value.items.some((item) => item.id === editingId.value)) {
-      cancelEdit()
-    }
+
+    pushUndo({
+      message: `已清空 ${removed.length} 项已完成任务`,
+      removed,
+      parentAdjustments,
+      selectedIdBefore: selectedBefore,
+    })
+
+    if (selectedId.value && removedIds.has(selectedId.value)) selectedId.value = null
+    if (editingId.value && removedIds.has(editingId.value)) cancelEdit()
   }
 
   /**
@@ -338,6 +518,83 @@ export function useTodoList() {
   }
 
   /**
+   * 把一个根分支整体挂到另一个根分支下，成为其最后一个子分支。
+   * 只允许待处理的根任务作为拖动源与目标，拖动源的全部后代随分支一起移动。
+   * @param sourceId 被拖动根任务 id。
+   * @param targetId 目标根任务 id。
+   * @returns 无返回值。
+   */
+  function nestRootTask(sourceId: string, targetId: string): void {
+    if (sourceId === targetId) return
+    commit(() => {
+      const items = state.value.items
+      const source = items.find((item) => item.id === sourceId)
+      const target = items.find((item) => item.id === targetId)
+      if (!source || !target || source.done || target.done) return
+      if ((source.parentId ?? null) !== null || (target.parentId ?? null) !== null) return
+      const sourceIds = new Set(collectSubtreeIds(items, sourceId))
+      const targetIds = new Set(collectSubtreeIds(items, targetId))
+      if (sourceIds.has(targetId) || targetIds.has(sourceId)) return
+      const sourceItems = items.filter((item) => sourceIds.has(item.id))
+      const remaining = items.filter((item) => !sourceIds.has(item.id))
+      let insertAt = -1
+      remaining.forEach((item, index) => {
+        if (targetIds.has(item.id)) insertAt = index
+      })
+      if (insertAt < 0) return
+      source.parentId = targetId
+      remaining.splice(insertAt + 1, 0, ...sourceItems)
+      state.value.items = remaining
+      selectedId.value = sourceId
+    })
+  }
+
+  /**
+   * 把非根分支连同其子树挂到根级，成为独立根分支（可指定插到目标根分支之前或之后）。
+   * 仅允许待处理任务；`targetId` 为 null 时挂到根分支列表末尾（拖到根分支区域空白处）。
+   * @param sourceId 被拖动任务 id。
+   * @param targetId 目标根任务 id；null 表示追加为最后一个根分支。
+   * @param placeBefore 是否插入到目标根分支之前。
+   * @returns 无返回值。
+   */
+  function detachTaskToRoot(sourceId: string, targetId: string | null, placeBefore: boolean): void {
+    if (sourceId === targetId) return
+    commit(() => {
+      const items = state.value.items
+      const source = items.find((item) => item.id === sourceId)
+      if (!source || source.done) return
+      if ((source.parentId ?? null) === null) return
+      const sourceIds = new Set(collectSubtreeIds(items, sourceId))
+      const sourceItems = items.filter((item) => sourceIds.has(item.id))
+      const remaining = items.filter((item) => !sourceIds.has(item.id))
+      if (targetId === null) {
+        source.parentId = null
+        remaining.push(...sourceItems)
+        state.value.items = remaining
+        selectedId.value = sourceId
+        return
+      }
+      const target = remaining.find((item) => item.id === targetId)
+      if (!target || target.done) return
+      if ((target.parentId ?? null) !== null) return
+      const targetIds = new Set(collectSubtreeIds(remaining, targetId))
+      let targetFirst = -1
+      let targetLast = -1
+      remaining.forEach((item, index) => {
+        if (!targetIds.has(item.id)) return
+        if (targetFirst < 0) targetFirst = index
+        targetLast = index
+      })
+      if (targetFirst < 0) return
+      source.parentId = null
+      const insertAt = placeBefore ? targetFirst : targetLast + 1
+      remaining.splice(insertAt, 0, ...sourceItems)
+      state.value.items = remaining
+      selectedId.value = sourceId
+    })
+  }
+
+  /**
    * 按相对位移在同一级任务中移动待处理任务（键盘兜底）。
    * @param id 任务 id。
    * @param delta -1 上移，1 下移。
@@ -389,6 +646,7 @@ export function useTodoList() {
     editingId.value = null
     recentLimit.value = RECENT_PAGE_SIZE
     olderLimit.value = OLDER_PAGE_SIZE
+    undoStack.value = []
   }
 
   /**
@@ -417,19 +675,29 @@ export function useTodoList() {
     recentDoneTree,
     olderDoneTree,
     allDoneTree,
+    allSortBy,
+    allItems,
+    allTree,
     hasMoreRecent,
     hasMoreOlder,
     visibleItems,
     doneByDate,
     setActiveGroup,
+    setAllSortBy,
     addTask,
     toggleDone,
     removeTask,
     clearCompleted,
+    canUndo,
+    undoMessage,
+    undoNoticeVersion,
+    undoLastAction,
     startEdit,
     commitEdit,
     cancelEdit,
     moveTask,
+    nestRootTask,
+    detachTaskToRoot,
     moveTaskBy,
     updateSetting,
     loadMoreOlder,

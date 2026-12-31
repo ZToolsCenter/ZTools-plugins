@@ -45,23 +45,23 @@ v1 在 150 条数据下会卡死，根因不是「渲染慢」，而是三件事
 
 v2 的做法：写入防抖 250ms（`onPluginOut`/卸载时 flush）、已完成按「近三天/更早」分区并分批（40/20 条 + 加载更多）、搜索防抖 120ms、`v-memo`、选中滚动改 `scrollTop` 计算、编辑框用模板 ref 而不是 `document.querySelector`。
 
-实测（真实宿主、150 条数据）：打开到可交互 255ms、连续 20 次搜索 338ms、连续勾选 10 次只写盘 2 次。
+实测（ZTools 宿主、150 条样例数据）：打开到可交互 255ms、连续 20 次搜索 338ms、连续勾选 10 次只写盘 2 次。
 
 ## 3. 数据兼容：先定「真源」，再谈迁移
 
 - 存储键 `todo-plugin-state-v1` 与插件 `name: "todo"` **都不能改**：改了就是新的命名空间，用户数据全部"消失"。
 - 数组顺序就是用户可见顺序（拖动 = 数组重排），不额外引入 `order` 字段，避免两套真源。
 - v1 → v2 迁移只**加** `completedAt`（旧数据为 `null`，归入「更早」并显示「完成时间未知」），`id/text/createdAt/done` 与顺序一律不动。
-- 迁移前先备份真实用户数据（`.tmp/todo-state-latest.json`），迁移后用条数 + 首尾 id 对比验证零丢失。
+- 迁移前先备份用户数据（备份放在工作区归档目录），迁移后用条数 + 首尾 id 对比验证零丢失。
 
 ## 4. 目录卫生：一次真实的发布阻断
 
-v2 开发期间，项目根被塞进了备份数据、解包目录和构建产物；如果直接 `ztools publish`，这些文件会被**原样复制进发布 PR**——CLI 的忽略表只有 `.git`、`node_modules`、`dist`、`build` 等少数目录名，不认识 `.tmp/`、`docs/screenshots/`。
+v2 开发期间，项目根被塞进了备份数据、解包目录和构建产物；如果直接 `ztools publish`，这些文件会被**原样复制进发布 PR**——CLI 的忽略表只有 `.git`、`node_modules`、`dist`、`build` 等少数目录名，不认识 `scratch/`、`docs/screenshots/` 等。
 
 因此：
 
 - `.gitignore` 改成白名单，任何新增文件默认不发布；
-- 备份、解包、一次性脚本统一放工作区级 `.tmp/`（不属于插件项目），用完即删；
+- 备份、解包、一次性脚本统一放工作区级 `scratch/<项目标识>/`（不属于插件项目，用完即删）；历史备份与数据快照归 `archive/<归属>/`，不留在活动项目里；
 - 发布前用 `git status --porcelain` 确认待提交清单里只有预期文件。
 
 ## 5. 发布链路（ztools CLI 1.3.2）的真实约束
@@ -82,6 +82,6 @@ v2 开发期间，项目根被塞进了备份数据、解包目录和构建产�
 
 1. 读 `AGENTS.md` + Skill `develop-ztools-plugin`，确认目录约定没变。
 2. 检查上游 `plugins/<name>/` 当前内容，确定这次是 Add 还是 Update，以及有没有需要先 `sync-upstream` 的官方改动。
-3. 改代码前先备份真实用户数据，改完后做条数/顺序对比。
+3. 改代码前先备份用户数据，改完后做条数/顺序对比。
 4. `npm run build` → `validate_plugin.py` → `node --check preload/services.js` → E2E。
 5. `git status --porcelain` 逐条确认，再 `ztools publish`；Device Flow 授权交回用户。

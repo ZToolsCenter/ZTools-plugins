@@ -1,5 +1,8 @@
-/** 待办分组：待处理与已完成。 */
-export type GroupId = 'pending' | 'done'
+/** 待办分组：待处理、已完成与全部。 */
+export type GroupId = 'pending' | 'done' | 'all'
+
+/** 「全部」分组的排序字段：创建时间或完成时间。 */
+export type AllSortKey = 'created' | 'completed'
 
 /** 已完成列表的时间分区。 */
 export type DoneSection = 'recent' | 'older'
