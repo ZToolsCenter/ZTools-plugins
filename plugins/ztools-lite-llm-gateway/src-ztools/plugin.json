@@ -1,0 +1,33 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "ztools-lite-llm-gateway",
+  "title": "LiteLLMGateway",
+  "description": "轻量级的大模型路由网关，主要是进行LLM请求的转发，做故障转移和数据统计",
+  "author": "Agitator",
+  "version": "0.1.0",
+  "main": "dist/index.html",
+  "preload": "preload/services.js",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "pluginSetting": {
+    "single": true,
+    "height": 700
+  },
+  "features": [
+    {
+      "code": "gateway",
+      "explain": "轻量级 LLM 路由网关：多协议转发、自动故障转移与请求统计",
+      "icon": "logo.png",
+      "cmds": [
+        "LLM 网关",
+        "LLM网关",
+        "网关",
+        "LiteLLM Gateway",
+        "litellm",
+        "llm gateway"
+      ]
+    }
+  ]
+}
