@@ -4,9 +4,10 @@ import { ref, watch } from 'vue'
 const props = defineProps({
   show: { type: Boolean, default: false },
   preferences: { type: Object, default: null },
+  viewPreferences: { type: Object, default: () => ({ dedupeHistory: true, includeImageFilesInImageTab: true }) },
   error: { type: String, default: '' }
 })
-const emit = defineEmits(['close', 'save-action', 'open-hotkey'])
+const emit = defineEmits(['close', 'save-action', 'save-view-preference', 'open-hotkey'])
 const dialog = ref(null)
 const triggers = [
   { key: 'doubleClick', label: '鼠标双击' },
@@ -63,6 +64,53 @@ watch(() => props.show, syncDialog, { flush: 'post' })
             </button>
           </div>
         </div>
+
+        <div class="settings-row toggle-row">
+          <div class="toggle-label">
+            <span>隐藏重复历史记录</span>
+            <small>列表仅保留最新一条相同内容</small>
+          </div>
+          <div class="action-choices" role="group" aria-label="隐藏重复历史记录">
+            <button
+              type="button"
+              :aria-pressed="Boolean(viewPreferences?.dedupeHistory)"
+              @click="emit('save-view-preference', 'dedupeHistory', true)"
+            >
+              开启
+            </button>
+            <button
+              type="button"
+              :aria-pressed="!viewPreferences?.dedupeHistory"
+              @click="emit('save-view-preference', 'dedupeHistory', false)"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+
+        <div class="settings-row">
+          <div class="toggle-label">
+            <span>图像栏包含图片文件</span>
+            <small>兼容 QQ/微信等写入文件路径的截图</small>
+          </div>
+          <div class="action-choices" role="group" aria-label="图像栏包含图片文件">
+            <button
+              type="button"
+              :aria-pressed="Boolean(viewPreferences?.includeImageFilesInImageTab)"
+              @click="emit('save-view-preference', 'includeImageFilesInImageTab', true)"
+            >
+              开启
+            </button>
+            <button
+              type="button"
+              :aria-pressed="!viewPreferences?.includeImageFilesInImageTab"
+              @click="emit('save-view-preference', 'includeImageFilesInImageTab', false)"
+            >
+              关闭
+            </button>
+          </div>
+        </div>
+
         <div class="settings-row hotkey-row">
           <span>全局快捷键</span>
           <button type="button" class="hotkey-btn" @click="emit('open-hotkey')">
@@ -73,6 +121,10 @@ watch(() => props.show, syncDialog, { flush: 'post' })
             </svg>
           </button>
         </div>
+
+        <p class="privacy-note">
+          本插件纯本地运行，不会联网上传任何剪贴板或收藏数据。
+        </p>
         <p v-if="error" class="settings-error" role="alert">{{ error }}</p>
       </div>
     </div>
@@ -81,7 +133,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
 
 <style scoped>
 .settings-dialog {
-  width: min(370px, calc(100% - 32px));
+  width: min(410px, calc(100% - 32px));
   max-height: calc(100% - 32px);
   margin: auto;
   padding: 0;
@@ -101,7 +153,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .settings-header {
@@ -120,6 +172,23 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   gap: 12px;
   padding: 14px 16px;
   font-size: 14px;
+}
+
+.toggle-row {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-color);
+}
+
+.toggle-label {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.toggle-label small {
+  font-size: 11px;
+  color: var(--text-tertiary);
 }
 
 .close-btn,
@@ -154,6 +223,7 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   padding: 2px;
   border: 1px solid var(--border-color);
   border-radius: 8px;
+  flex-shrink: 0;
 }
 
 .action-choices button:hover,
@@ -183,6 +253,12 @@ watch(() => props.show, syncDialog, { flush: 'post' })
   gap: 4px;
   border: 1px solid var(--border-color);
   color: var(--primary-color);
+}
+
+.privacy-note {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-tertiary);
 }
 
 .settings-error {

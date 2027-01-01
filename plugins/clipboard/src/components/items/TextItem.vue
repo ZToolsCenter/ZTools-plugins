@@ -7,10 +7,12 @@ const props = defineProps({
   listIndex: { type: Number, required: true },
   isExpanded: { type: Boolean, default: false },
   needsExpand: { type: Boolean, default: false },
-  isFavoriteTab: { type: Boolean, default: false }
+  isFavoriteTab: { type: Boolean, default: false },
+  canLocate: { type: Boolean, default: false },
+  groupName: { type: String, default: '' }
 })
 
-const emit = defineEmits(['toggle-expand', 'delete-favorite'])
+const emit = defineEmits(['toggle-expand', 'delete-favorite', 'locate'])
 const preview = computed(() => createTextPreview(props.item.content ?? ''))
 </script>
 
@@ -29,8 +31,19 @@ const preview = computed(() => createTextPreview(props.item.content ?? ''))
     </div>
     <div class="item-meta">
       <span class="meta-time">{{ item.time }}</span>
+      <span v-if="groupName" class="meta-group" :title="`分组: ${groupName}`">{{ groupName }}</span>
       <span v-if="item.remark" class="meta-remark" :title="item.remark">{{ item.remark }}</span>
       <span v-if="item.appName" class="meta-app">{{ item.appName }}</span>
+      <button
+        v-if="canLocate"
+        type="button"
+        class="locate-btn"
+        title="清空搜索并定位到该记录前后的剪贴板上下文"
+        @click.stop="emit('locate', item)"
+        @dblclick.stop
+      >
+        定位附近
+      </button>
       <button
         v-if="isExpanded || preview.truncated || needsExpand"
         class="expand-btn"
@@ -78,14 +91,29 @@ const preview = computed(() => createTextPreview(props.item.content ?? ''))
 .item-meta {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   color: var(--text-tertiary);
   font-size: 12px;
   position: relative;
+  margin-top: 4px;
 }
 
 .meta-time {
   flex: 1;
+}
+
+.meta-group {
+  display: inline-flex;
+  align-items: center;
+  max-width: 120px;
+  padding: 2px 7px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  border-radius: 4px;
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .meta-app {
@@ -103,7 +131,7 @@ const preview = computed(() => createTextPreview(props.item.content ?? ''))
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: 240px;
+  max-width: 220px;
   padding: 2px 8px;
   background: var(--bg-warning-light);
   color: var(--text-warning);
@@ -113,6 +141,22 @@ const preview = computed(() => createTextPreview(props.item.content ?? ''))
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.locate-btn {
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--primary-color);
+  border-radius: 4px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: background 0.18s, border-color 0.18s;
+}
+
+.locate-btn:hover {
+  background: var(--bg-accent-light);
+  border-color: var(--primary-color);
 }
 
 .expand-btn {
@@ -152,7 +196,6 @@ const preview = computed(() => createTextPreview(props.item.content ?? ''))
   border-radius: 4px;
   transition: all 0.2s;
   font-size: 16px;
-  margin-left: auto;
 }
 
 .delete-btn:hover {

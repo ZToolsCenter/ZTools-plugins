@@ -13,7 +13,10 @@ const props = defineProps({
   activeIndex: { type: Number, default: -1 },
   selectedItems: { type: Set, default: () => new Set() },
   activeTab: { type: String, required: true },
-  expandedItems: { type: Set, default: () => new Set() }
+  expandedItems: { type: Set, default: () => new Set() },
+  isSearching: { type: Boolean, default: false },
+  highlightedItemId: { type: [String, Number], default: null },
+  groupMap: { type: Object, default: () => ({}) }
 })
 
 const emit = defineEmits([
@@ -24,7 +27,9 @@ const emit = defineEmits([
   'toggle-expand',
   'delete-favorite',
   'toggle-selection',
-  'reorder-favorite'
+  'reorder-favorite',
+  'preview-image',
+  'locate-item'
 ])
 
 const listRef = ref(null)
@@ -66,6 +71,28 @@ const draggedIndex = ref(null)
 const dropTargetIndex = ref(null)
 const dropPosition = ref(null)
 const canReorder = computed(() => props.activeTab === 'favorite' && props.items.length > 1)
+const canLocateItem = computed(() =>
+  props.activeTab !== 'favorite' && (props.isSearching || props.activeTab !== 'all')
+)
+
+/**
+ * 将指定索引的列表项滚动到可见区域居中位置，供“定位附近记录”使用。
+ * @param {number} index 目标记录下标。
+ * @returns {void} 无返回值。
+ */
+const scrollToIndex = (index) => {
+  const list = listRef.value
+  if (!list || index < 0) return
+  const target = list.querySelector(`.clipboard-item[data-item-index="${index}"]`)
+  if (target?.scrollIntoView) {
+    target.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+}
+
+defineExpose({
+  scrollToIndex,
+  getScrollContainer: () => listRef.value
+})
 
 let autoScrollFrame = null
 let autoScrollDirection = 0
@@ -233,10 +260,12 @@ onBeforeUnmount(resetDragState)
     <div
       v-for="(item, index) in items"
       :key="getItemKey(item, index)"
+      :data-item-index="index"
       class="clipboard-item"
       :class="{
         selected: selectedItems.has(item),
         active: activeIndex === index,
+        'locate-highlight': highlightedItemId !== null && item.id === highlightedItemId,
         'is-sortable': canReorder,
         'is-dragging': draggedIndex === index,
         'drop-before': dropTargetIndex === index && dropPosition === 'before',
@@ -289,22 +318,33 @@ onBeforeUnmount(resetDragState)
         :is-expanded="expandedItems.has(item.id)"
         :needs-expand="textOverflow.get(item) === true"
         :is-favorite-tab="activeTab === 'favorite'"
+        :can-locate="canLocateItem"
+        :group-name="activeTab === 'favorite' ? (groupMap[item.groupId] || '') : ''"
         @toggle-expand="emit('toggle-expand', item.id)"
         @delete-favorite="emit('delete-favorite', index)"
+        @locate="emit('locate-item', $event)"
       />
       <ImageItem
         v-else-if="item.type === 'image'"
         :item="item"
         :is-favorite-tab="activeTab === 'favorite'"
+        :can-locate="canLocateItem"
+        :group-name="activeTab === 'favorite' ? (groupMap[item.groupId] || '') : ''"
         @delete-favorite="emit('delete-favorite', index)"
+        @preview-image="emit('preview-image', $event)"
+        @locate="emit('locate-item', $event)"
       />
       <FileItem
         v-else-if="item.type === 'file'"
         :item="item"
         :is-expanded="expandedItems.has(item.id)"
         :is-favorite-tab="activeTab === 'favorite'"
+        :can-locate="canLocateItem"
+        :group-name="activeTab === 'favorite' ? (groupMap[item.groupId] || '') : ''"
         @toggle-expand="emit('toggle-expand', item.id)"
         @delete-favorite="emit('delete-favorite', index)"
+        @preview-image="(record, file) => emit('preview-image', record, file)"
+        @locate="emit('locate-item', $event)"
       />
     </div>
 
@@ -459,6 +499,21 @@ onBeforeUnmount(resetDragState)
 .clipboard-item.active {
   box-shadow: inset 0 0 0 2px var(--primary-color);
   border-radius: 5px;
+}
+
+.clipboard-item.locate-highlight {
+  animation: locate-pulse 2.2s ease-out;
+}
+
+@keyframes locate-pulse {
+  0%, 25% {
+    background: rgba(255, 193, 7, 0.28);
+    box-shadow: inset 0 0 0 2px #f59e0b;
+  }
+  100% {
+    background: var(--bg-accent-light);
+    box-shadow: inset 0 0 0 2px var(--primary-color);
+  }
 }
 
 .loading-more {
