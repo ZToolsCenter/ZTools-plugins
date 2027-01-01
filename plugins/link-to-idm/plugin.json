@@ -1,0 +1,36 @@
+{
+  "name": "link-to-idm",
+  "title": "链接转 IDM 下载",
+  "description": "粘贴下载链接，自动识别文件名并交给 Internet Download Manager 下载",
+  "version": "1.0.0",
+  "author": "qixin",
+  "platform": "win32",
+  "main": "index.html",
+  "preload": "preload.js",
+  "logo": "logo.png",
+  "features": [
+    {
+      "code": "send-to-idm",
+      "explain": "用 IDM 下载该链接",
+      "icon": "logo.png",
+      "mainPush": true,
+      "cmds": [
+        {
+          "type": "regex",
+          "label": "用 IDM 下载",
+          "match": "/https?:\\/\\/[^\\s\"'<>`\\u3000-\\u303f\\uff00-\\uffef]+/i",
+          "minLength": 10
+        }
+      ]
+    },
+    {
+      "code": "open-panel",
+      "explain": "打开链接转 IDM 面板",
+      "icon": "logo.png",
+      "cmds": ["链接转IDM", "IDM下载", "link to idm"]
+    }
+  ],
+  "pluginSetting": {
+    "single": true
+  }
+}
