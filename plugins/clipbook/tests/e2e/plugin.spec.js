@@ -178,7 +178,7 @@ test('从独立的 src-ztools 目录加载生产页面和 CommonJS preload', asy
     await inClipboard(`document.querySelectorAll('.clipboard-item')[1].click()`)
     await inClipboard(`document.querySelector('.preview-btn').click()`)
     await expect.poll(() => inClipboard(`Array.from(document.querySelectorAll('.image-details dd'), el => el.textContent)`))
-      .toEqual(['PNG', `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)} px`, `${Number((png.length / 1024).toFixed(2))} KB`])
+      .toEqual(['PNG', `${png.readUInt32BE(16)} × ${png.readUInt32BE(20)} px`, `${Number((png.length / 1024 / 1024).toFixed(2))} MB`])
     expect(await inClipboard(`document.querySelector('.record-preview footer .source').textContent`)).toBe('画图')
     await inClipboard(`document.querySelector('[aria-label="关闭预览"]').click()`)
     const readError = () => inClipboard(`document.querySelector('.load-error span')?.textContent.trim()`)
