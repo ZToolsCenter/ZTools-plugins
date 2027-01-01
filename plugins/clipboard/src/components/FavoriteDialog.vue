@@ -1,17 +1,27 @@
 <script setup>
-import { ref, watch, nextTick, onUnmounted } from 'vue'
+import { ref, computed, watch, nextTick, onUnmounted } from 'vue'
+import { getSingleImageFile, toFileUrl } from '@/utils/imageFile'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
-  item: { type: Object, default: null }
+  mode: { type: String, default: 'add' },
+  item: { type: Object, default: null },
+  initialRemark: { type: String, default: '' },
+  initialGroupId: { type: String, default: null },
+  groups: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['confirm', 'cancel'])
+const emit = defineEmits(['confirm', 'cancel', 'create-group'])
 
 const remark = ref('')
+const selectedGroupId = ref('')
+const newGroupName = ref('')
 const dialogContentRef = ref(null)
 const remarkInputRef = ref(null)
 let focusableEls = []
+
+const dialogTitle = computed(() => (props.mode === 'edit' ? '编辑收藏' : '添加收藏'))
+const singleImageFile = computed(() => getSingleImageFile(props.item))
 
 const updateFocusableEls = () => {
   const el = dialogContentRef.value
@@ -40,25 +50,34 @@ const handleKeydown = (e) => {
     return
   }
   if (e.key === 'Enter') {
-    // 如果用户通过 Tab 聚焦到了某个按钮，让按钮原生 Enter 行为触发点击
     if (document.activeElement?.tagName === 'BUTTON') {
       return
     }
-    // 如果聚焦在输入框且已有 @keyup.enter，这里 let it pass through
-    // 否则直接提交
     if (document.activeElement?.tagName !== 'INPUT') {
       e.preventDefault()
-      emit('confirm', remark.value)
+      handleConfirm()
     }
   } else if (e.key === 'Escape') {
     emit('cancel')
   }
 }
 
-// 弹窗打开时重置备注
+const handleQuickCreateGroup = () => {
+  const trimmed = newGroupName.value.trim()
+  if (!trimmed) return
+  emit('create-group', trimmed, (createdGroup) => {
+    if (createdGroup?.id) {
+      selectedGroupId.value = createdGroup.id
+    }
+  })
+  newGroupName.value = ''
+}
+
 watch(() => props.show, (val) => {
   if (val) {
-    remark.value = ''
+    remark.value = props.initialRemark || ''
+    selectedGroupId.value = props.initialGroupId || ''
+    newGroupName.value = ''
     window.addEventListener('keydown', handleKeydown)
     nextTick(() => {
       updateFocusableEls()
@@ -75,7 +94,10 @@ onUnmounted(() => {
 })
 
 const handleConfirm = () => {
-  emit('confirm', remark.value)
+  emit('confirm', {
+    remark: remark.value,
+    groupId: selectedGroupId.value || null
+  })
 }
 </script>
 
@@ -83,8 +105,8 @@ const handleConfirm = () => {
   <div v-if="show" class="dialog-overlay" @click="emit('cancel')">
     <div ref="dialogContentRef" class="dialog-content" @click.stop>
       <div class="dialog-header">
-        <h3>添加收藏</h3>
-        <button class="dialog-close" @click="emit('cancel')">✕</button>
+        <h3>{{ dialogTitle }}</h3>
+        <button type="button" class="dialog-close" @click="emit('cancel')">✕</button>
       </div>
       <div class="dialog-body">
         <div class="dialog-preview">
@@ -93,6 +115,9 @@ const handleConfirm = () => {
           </div>
           <div v-else-if="item?.type === 'image'" class="preview-image">
             <img :src="item.content" alt="预览图" />
+          </div>
+          <div v-else-if="singleImageFile" class="preview-image">
+            <img :src="toFileUrl(singleImageFile.path)" :alt="singleImageFile.name" />
           </div>
           <div v-else-if="item?.type === 'file'" class="preview-files">
             <div
@@ -107,6 +132,31 @@ const handleConfirm = () => {
             </div>
           </div>
         </div>
+
+        <div class="dialog-field">
+          <label>收藏分组</label>
+          <div class="group-selector-row">
+            <select v-model="selectedGroupId" class="group-select">
+              <option value="">未分组</option>
+              <option v-for="group in groups" :key="group.id" :value="group.id">
+                {{ group.name }}
+              </option>
+            </select>
+          </div>
+          <div class="quick-group-row">
+            <input
+              v-model="newGroupName"
+              type="text"
+              maxlength="24"
+              placeholder="输入新分组名快速创建"
+              @keyup.enter.stop="handleQuickCreateGroup"
+            />
+            <button type="button" class="btn-quick-add" @click="handleQuickCreateGroup">
+              + 添加
+            </button>
+          </div>
+        </div>
+
         <div class="dialog-field">
           <label>备注</label>
           <input
@@ -119,8 +169,8 @@ const handleConfirm = () => {
         </div>
       </div>
       <div class="dialog-footer">
-        <button class="btn-cancel" @click="emit('cancel')">取消</button>
-        <button class="btn-confirm" @click="handleConfirm">确定</button>
+        <button type="button" class="btn-cancel" @click="emit('cancel')">取消</button>
+        <button type="button" class="btn-confirm" @click="handleConfirm">确定</button>
       </div>
     </div>
   </div>
@@ -141,7 +191,7 @@ const handleConfirm = () => {
 }
 
 .dialog-content {
-  background: rgba(255, 255, 255, 0.95);
+  background: rgba(255, 255, 255, 0.96);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border-radius: 12px;
@@ -152,7 +202,7 @@ const handleConfirm = () => {
 
 @media (prefers-color-scheme: dark) {
   .dialog-content {
-    background: rgba(30, 30, 50, 0.95);
+    background: rgba(30, 30, 50, 0.96);
   }
 }
 
@@ -194,14 +244,16 @@ const handleConfirm = () => {
 
 .dialog-body {
   padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
 .dialog-preview {
-  margin-bottom: 16px;
   padding: 12px;
   background: var(--bg-hover-light);
   border-radius: 8px;
-  max-height: 200px;
+  max-height: 180px;
   overflow: auto;
 }
 
@@ -220,8 +272,9 @@ const handleConfirm = () => {
 
 .preview-image img {
   max-width: 100%;
-  max-height: 180px;
+  max-height: 160px;
   border-radius: 4px;
+  object-fit: contain;
 }
 
 .preview-files {
@@ -255,8 +308,9 @@ const handleConfirm = () => {
   color: var(--text-primary);
 }
 
-.dialog-field input {
-  padding: 10px 12px;
+.dialog-field input,
+.group-select {
+  padding: 9px 12px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   font-size: 14px;
@@ -264,10 +318,37 @@ const handleConfirm = () => {
   transition: border-color 0.2s;
   background: var(--bg-surface);
   color: var(--text-primary);
+  width: 100%;
 }
 
-.dialog-field input:focus {
+.dialog-field input:focus,
+.group-select:focus {
   border-color: var(--primary-color);
+}
+
+.quick-group-row {
+  display: flex;
+  gap: 8px;
+}
+
+.quick-group-row input {
+  flex: 1;
+}
+
+.btn-quick-add {
+  flex-shrink: 0;
+  padding: 0 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.btn-quick-add:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
 }
 
 .dialog-footer {

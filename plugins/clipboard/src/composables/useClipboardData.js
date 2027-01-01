@@ -1,14 +1,22 @@
 import { ref } from 'vue'
 import { formatTime } from '../utils/format.js'
 import { PAGE_SIZE } from '../constants/index.js'
+import {
+  getClipboardDedupeKey,
+  isImageLikeItem,
+  toFileUrl
+} from '../utils/imageFile.js'
 
 /**
- * 转换API数据为显示格式
+ * 转换 API 数据为显示格式。
+ * @param {object} item 宿主返回的原始剪贴板记录。
+ * @returns {object} 适配列表组件展示的记录对象。
  */
-const transformClipboardItem = (item) => {
+export const transformClipboardItem = (item) => {
   const baseItem = {
     id: item.id,
     type: item.type,
+    hash: item.hash || null,
     time: formatTime(item.timestamp),
     timestamp: item.timestamp,
     appName: item.appName || null
@@ -25,7 +33,7 @@ const transformClipboardItem = (item) => {
   if (item.type === 'image') {
     return {
       ...baseItem,
-      content: 'file://' + item.imagePath || '',
+      content: item.imagePath ? toFileUrl(item.imagePath) : '',
       imagePath: item.imagePath,
       preview: item.preview,
       size: item.resolution
@@ -67,11 +75,31 @@ const transformClipboardItem = (item) => {
 }
 
 /**
- * @param {import('vue').Ref<string>} activeTab
- * @param {import('vue').Ref<string>} searchText
- * @param {import('vue').Ref<Array>} favorites
+ * 检查收藏条目是否匹配搜索关键词。
+ * @param {object} item 收藏条目。
+ * @param {string} keyword 小写关键词。
+ * @returns {boolean} 是否匹配。
  */
-export function useClipboardData(activeTab, searchText, favorites) {
+function matchesFavoriteKeyword(item, keyword) {
+  if (!keyword) return true
+  if (typeof item.remark === 'string' && item.remark.toLowerCase().includes(keyword)) return true
+  if (typeof item.content === 'string' && item.content.toLowerCase().includes(keyword)) return true
+  if (typeof item.preview === 'string' && item.preview.toLowerCase().includes(keyword)) return true
+  if (Array.isArray(item.files)) {
+    return item.files.some(file => typeof file.name === 'string' && file.name.toLowerCase().includes(keyword))
+  }
+  return false
+}
+
+/**
+ * 管理剪贴板历史分页、分类筛选、去重展示以及从搜索结果定位上下文。
+ * @param {import('vue').Ref<string>} activeTab 当前选中的分类 Tab。
+ * @param {import('vue').Ref<string>} searchText 当前搜索关键词。
+ * @param {import('vue').Ref<Array>} favorites 当前可见的收藏列表（已按分组过滤）。
+ * @param {import('vue').Ref<{ dedupeHistory?: boolean, includeImageFilesInImageTab?: boolean } | null>} [viewPreferences] 可选视图偏好。
+ * @returns {object} 列表数据状态与加载控制方法。
+ */
+export function useClipboardData(activeTab, searchText, favorites, viewPreferences = null) {
   const filteredData = ref([])
   const loading = ref(false)
   const loadingMore = ref(false)
@@ -79,6 +107,7 @@ export function useClipboardData(activeTab, searchText, favorites) {
   const expandedItems = ref(new Set())
   let generation = 0
   let nextPage = 1
+  let seenDedupeKeys = new Set()
 
   // 切换展开/收起
   const toggleExpand = (id) => {
@@ -87,6 +116,24 @@ export function useClipboardData(activeTab, searchText, favorites) {
     } else {
       expandedItems.value.add(id)
     }
+  }
+
+  /**
+   * 对本批次记录执行展示去重，仅保留时间最新的一条。
+   * @param {Array<object>} batch 待追加的已转换记录。
+   * @param {boolean} dedupeEnabled 是否启用去重。
+   * @returns {Array<object>} 去重后的记录。
+   */
+  const applyDedupe = (batch, dedupeEnabled) => {
+    if (!dedupeEnabled) return batch
+    const output = []
+    for (const item of batch) {
+      const key = getClipboardDedupeKey(item)
+      if (key && seenDedupeKeys.has(key)) continue
+      if (key) seenDedupeKeys.add(key)
+      output.push(item)
+    }
+    return output
   }
 
   /**
@@ -102,6 +149,7 @@ export function useClipboardData(activeTab, searchText, favorites) {
       // 切换分类、关键词或刷新后，上一轮请求不得再提交数据和加载状态。
       generation++
       nextPage = 1
+      seenDedupeKeys = new Set()
       hasMore.value = false
       loadingMore.value = false
       loading.value = true
@@ -111,10 +159,17 @@ export function useClipboardData(activeTab, searchText, favorites) {
     const request = generation
     const tab = activeTab.value
     const keyword = searchText.value || undefined
-    const type = tab === 'all' ? undefined : tab
+    const dedupeEnabled = Boolean(viewPreferences?.value?.dedupeHistory)
+    const includeImageFiles = Boolean(viewPreferences?.value?.includeImageFilesInImageTab)
+    // 仅在启用“图像栏兼容图片文件”且位于图像 Tab 时，向宿主请求全量分页再按图像特征过滤。
+    const queryType = tab === 'all' || (tab === 'image' && includeImageFiles) ? undefined : tab
+
     try {
       if (tab === 'favorite') {
-        filteredData.value = favorites.value
+        const lowerKeyword = (searchText.value || '').trim().toLowerCase()
+        filteredData.value = lowerKeyword
+          ? favorites.value.filter(item => matchesFavoriteKeyword(item, lowerKeyword))
+          : favorites.value
         return
       }
 
@@ -123,14 +178,21 @@ export function useClipboardData(activeTab, searchText, favorites) {
       do {
         const page = nextPage
         const result = await window.ztools.clipboard.getHistory(
-          page, PAGE_SIZE, keyword, type ? { type } : undefined
+          page, PAGE_SIZE, keyword, queryType ? { type: queryType } : undefined
         )
         if (request !== generation) return
 
-        // 以宿主原始分页为准，跳过旧宿主返回的其他类型和空分类页。
-        for (const item of result.items) {
-          if (!type || item.type === type) items.push(transformClipboardItem(item))
+        const pageMatched = []
+        for (const rawItem of result.items) {
+          const transformed = transformClipboardItem(rawItem)
+          if (tab === 'image' && includeImageFiles) {
+            if (isImageLikeItem(transformed)) pageMatched.push(transformed)
+          } else if (!queryType || rawItem.type === queryType) {
+            pageMatched.push(transformed)
+          }
         }
+
+        items.push(...applyDedupe(pageMatched, dedupeEnabled))
         nextPage = page + 1
         more = result.items.length > 0 && page * PAGE_SIZE < result.total
       } while (more && items.length === 0)
@@ -142,6 +204,77 @@ export function useClipboardData(activeTab, searchText, favorites) {
       if (request !== generation) return
       console.error('获取剪贴板历史失败:', error)
       hasMore.value = false
+    } finally {
+      if (request === generation) {
+        loading.value = false
+        loadingMore.value = false
+      }
+    }
+  }
+
+  /**
+   * 在「全部」无搜索历史中连续翻页定位指定记录，并多加载一页以便查看前后上下文。
+   * @param {object} targetItem 需要定位的目标记录。
+   * @param {number} [maxPages=40] 最大向后扫描页数，避免超大历史阻塞。
+   * @returns {Promise<{ foundIndex: number, foundItem: object | null }>} 定位结果。
+   */
+  const locateItemInAllHistory = async (targetItem, maxPages = 40) => {
+    generation++
+    const request = generation
+    nextPage = 1
+    seenDedupeKeys = new Set()
+    hasMore.value = false
+    loadingMore.value = false
+    loading.value = true
+    filteredData.value = []
+
+    const dedupeEnabled = Boolean(viewPreferences?.value?.dedupeHistory)
+    const targetId = targetItem?.id
+    const targetDedupeKey = getClipboardDedupeKey(targetItem)
+    const accumulated = []
+    let foundIndex = -1
+    let more = false
+
+    try {
+      for (let scanned = 0; scanned < maxPages; scanned++) {
+        const page = nextPage
+        const result = await window.ztools.clipboard.getHistory(page, PAGE_SIZE, undefined, undefined)
+        if (request !== generation) return { foundIndex: -1, foundItem: null }
+
+        const transformed = result.items.map(transformClipboardItem)
+        const deduped = applyDedupe(transformed, dedupeEnabled)
+        for (const candidate of deduped) {
+          accumulated.push(candidate)
+          if (
+            foundIndex < 0 &&
+            ((targetId && candidate.id === targetId) ||
+              (targetDedupeKey && getClipboardDedupeKey(candidate) === targetDedupeKey))
+          ) {
+            foundIndex = accumulated.length - 1
+          }
+        }
+
+        nextPage = page + 1
+        more = result.items.length > 0 && page * PAGE_SIZE < result.total
+
+        if (!more) break
+        // 找到目标后，再多加载一页确保目标下方也有足够的相邻记录可供查看。
+        if (foundIndex >= 0 && accumulated.length - 1 >= foundIndex + Math.ceil(PAGE_SIZE / 2)) {
+          break
+        }
+      }
+
+      filteredData.value = accumulated
+      hasMore.value = more
+      return {
+        foundIndex,
+        foundItem: foundIndex >= 0 ? accumulated[foundIndex] : null
+      }
+    } catch (error) {
+      if (request !== generation) return { foundIndex: -1, foundItem: null }
+      console.error('定位剪贴板历史失败:', error)
+      hasMore.value = false
+      return { foundIndex: -1, foundItem: null }
     } finally {
       if (request === generation) {
         loading.value = false
@@ -173,6 +306,7 @@ export function useClipboardData(activeTab, searchText, favorites) {
     filteredData,
     toggleExpand,
     fetchClipboardHistory,
+    locateItemInAllHistory,
     loadMore,
     reload
   }

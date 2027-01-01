@@ -5,19 +5,25 @@ export function useContextMenu() {
     show: false,
     x: 0,
     y: 0,
-    item: null
+    item: null,
+    activeTab: 'all'
   })
 
   const showContextMenu = (event, item, activeTab) => {
-    // 收藏Tab不支持右键菜单
-    if (activeTab === 'favorite') return
-
     event.preventDefault()
+
+    // 防止右键菜单在窗口边缘溢出不可见。
+    const menuWidth = 176
+    const menuHeight = 196
+    const maxX = Math.max(8, window.innerWidth - menuWidth - 8)
+    const maxY = Math.max(8, window.innerHeight - menuHeight - 8)
+
     contextMenu.value = {
       show: true,
-      x: event.clientX,
-      y: event.clientY,
-      item: item
+      x: Math.min(event.clientX, maxX),
+      y: Math.min(event.clientY, maxY),
+      item,
+      activeTab
     }
   }
 
