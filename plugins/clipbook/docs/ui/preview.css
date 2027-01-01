@@ -1,0 +1,179 @@
+/* 方案选择器与模拟的宿主栏位于截图区域之外。 */
+:root {
+  --surface: #fff; --paper: #f6f8fb; --line: #e3e8f0; --text: #182237; --muted: #57657a;
+  --accent: #2656cc; --on: #fff; --wash: #eaf1ff; --edge: #b7cfff; --hover: #f2f5fa;
+  --star: #b57206; --danger: #bb3446; --canvas: #e9edf4; --key: #f9fafd;
+  font: 14px/1.45 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  color: var(--text); background: var(--canvas);
+}
+:root[data-layout=b] {
+  --text: #162f32; --muted: #50686b; --paper: #f5f9f8; --line: #dfe9e7;
+  --accent: #006b60; --wash: #dff5ef; --edge: #abdcd3; --hover: #f0f6f4; --key: #f8fbfa;
+}
+:root[data-layout=c] {
+  --text: #322b29; --muted: #6c6058; --line: #e7e2dc; --paper: #f6f4f0;
+  --accent: #af431f; --wash: #ffede2; --edge: #fac8ad; --hover: #faf5ee; --key: #fcfaf7;
+}
+:root[data-tone=dark] {
+  color-scheme: dark; --canvas: #0c0f16; --surface: #191e29; --paper: #131721; --line: #303847;
+  --text: #eff3fb; --muted: #adb9ce; --key: #242a37; --accent: #96baff; --on: #0c203e;
+  --wash: #233857; --edge: #415f90; --hover: #222a38; --star: #ffca67; --danger: #ff9299;
+}
+:root[data-tone=dark][data-layout=b] {
+  --surface: #162224; --text: #e5f4f3; --paper: #101b1e; --line: #2c4043; --muted: #a6bdc0;
+  --accent: #66e1c8; --on: #052f28; --wash: #17423e; --edge: #32665f; --hover: #1e3033; --key: #203133;
+}
+:root[data-tone=dark][data-layout=c] {
+  --surface: #282524; --paper: #1c1a19; --text: #fff6ec; --muted: #c7bcb4; --line: #423b37;
+  --accent: #ffab80; --on: #3c180d; --wash: #503428; --edge: #a75b39; --hover: #342d29; --key: #332e2b;
+}
+* { box-sizing: border-box }
+body, h2, p { margin: 0 }
+body { padding: clamp(12px, 5vh, 64px) 16px }
+main { max-width: 800px; margin: auto }
+button, input { border: none; color: inherit; background: none; font: inherit; padding: 0; min-width: 0 }
+button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; border-radius: 7px; white-space: nowrap }
+button:hover { background: var(--hover); color: var(--accent) }
+button:disabled { opacity: .48; cursor: default }
+button:focus-visible, #list:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+svg { display: block; width: 17px; height: 17px; flex: none }
+img { display: block; object-fit: cover }
+.choices, .note, .host, #versions, header, footer, nav, .tools, #hints, .mainline, .details, .record, .detail-title, .dialog-actions { display: flex; align-items: center }
+.choices, .note, .detail-title { justify-content: space-between; gap: 8px }
+.choices { margin-bottom: 16px }
+#versions { background: var(--surface); padding: 4px; gap: 3px; border-radius: 10px }
+.choices button { padding: 8px 14px; color: var(--muted); font-weight: 600 }
+#versions [aria-pressed=true] { background: var(--text); color: var(--surface) }
+.shell { overflow: hidden; border-radius: 14px; box-shadow: 0 14px 50px #101b3514, 0 2px 8px #101b350d; background: var(--surface) }
+.host { padding: 0 19px; height: 54px; gap: 12px; color: var(--muted); border-bottom: 1px solid var(--line) }
+.host svg { width: 20px; height: 20px }
+.host input { font-size: 16px; flex: 1; outline: none; color: var(--text) }
+.host:focus-within { box-shadow: inset 0 -2px var(--accent) }
+.note { color: var(--muted); font-size: 12px; margin: 16px 2px; flex-wrap: wrap }
+/* 插件视口 */
+#plugin { height: 552px; display: grid; grid-template-rows: 52px minmax(0,1fr) 52px; background: var(--surface); position: relative; user-select: none }
+header, footer { padding: 0 16px; border-color: var(--line); gap: 10px }
+header { border-bottom: 1px solid var(--line); justify-content: space-between }
+nav { gap: 5px }
+nav button { height: 32px; padding: 0 13px; font-size: 13px; font-weight: 500; color: var(--muted); gap: 7px }
+nav [aria-pressed=true] { background: var(--wash); color: var(--accent); font-weight: 700 }
+nav small { font: 600 11px/17px 'Segoe UI', sans-serif; min-width: 18px; padding: 0 4px; background: var(--paper); border-radius: 5px }
+.tools { gap: 6px; color: var(--muted) }
+.tools button, .favorite, .close { width: 30px; height: 30px; flex-shrink: 0 }
+.tools svg { width: 18px; height: 18px }
+#clear:hover { color: var(--danger) }
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0,1fr) }
+#list { min-width: 0; overflow: auto; padding: 4px 10px; scrollbar-width: thin; scrollbar-color: transparent transparent }
+#list:hover { scrollbar-color: var(--line) transparent }
+.record { position: relative; cursor: pointer; gap: 12px; padding: 0 10px; border-radius: 8px; height: 44px; min-width: 0 }
+.record:hover { background: var(--hover) }
+.record[aria-selected=true] { background: var(--wash) }
+.record.current { box-shadow: inset 0 0 0 1px var(--edge) }
+.pick { width: 24px; height: 32px; flex: none; margin-right: -6px; color: var(--on) }
+.check { display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid color-mix(in srgb,var(--muted) 75%,transparent); border-radius: 4px; font: 600 11px/1 'Segoe UI',sans-serif }
+.check svg { width: 12px; height: 12px; stroke-width: 3 }
+[aria-selected=true] .check { background: var(--accent); border-color: var(--accent) }
+.symbol { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; flex: none; color: var(--symbol); background: color-mix(in srgb,var(--symbol) 10%,var(--surface)) }
+.symbol img { width: 100%; height: 100%; border-radius: inherit; min-width: 0; min-height: 0 }
+.symbol svg { width: 16px; height: 16px; stroke-width: 2 }
+.text { --symbol: #396dc7 } .link { --symbol: #087e84 } .code { --symbol: #8252bc }
+.file { --symbol: #c64742 } .folder { --symbol: #a86410 } .sheet { --symbol: #268154 } .image { --symbol: #8350ad }
+[data-tone=dark] .symbol, [data-tone=dark] .kind svg { color: color-mix(in srgb, var(--symbol) 42%, white) }
+.body { min-width: 0; flex: 1 }
+.mainline { gap: 9px; line-height: 22px; min-width: 0 }
+.summary, .meta, .details, .detail-title strong { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.code .summary, .code .excerpt { font: 13px/1.6 'Cascadia Mono', Consolas, monospace }
+.details { display: none }
+.meta, .ago, .details { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums }
+.meta { width: 103px }
+.ago { width: 70px; text-align: right }
+.favorite { color: var(--muted) }
+.favorite[aria-pressed=true] { color: var(--star) }
+.favorite[aria-pressed=true] svg { fill: currentColor }
+.favorite[aria-pressed=false]:not(:hover,:focus-visible) { opacity: 0 }
+.record:hover .favorite, .record.current .favorite, #info .favorite { opacity: 1 }
+.card-top, .excerpt, .card-bottom, #info { display: none }
+.empty { color: var(--muted); text-align: center; padding-top: 140px; grid-column: 1/-1 }
+.empty svg { width: 32px; height: 32px; margin: 0 auto 12px }
+footer { border-top: 1px solid var(--line); font-size: 13px }
+#hints { flex: 1; min-width: 0; gap: 16px; font-size: 12px; color: var(--muted); white-space: nowrap }
+#hints span { display: flex; align-items: center; gap: 4px }
+#hints b { color: var(--accent) }
+kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; padding: 0 4px; height: 20px; font: 500 12px/1 'Segoe UI', sans-serif; background: var(--key); border: 1px solid var(--line); border-radius: 4px; color: var(--muted); box-shadow: 0 1px 0 var(--line) }
+footer button, .dialog-actions button { padding: 0 12px; height: 33px; gap: 7px; border: 1px solid var(--line); font-weight: 600 }
+footer button svg { width: 15px; height: 15px }
+footer button small { font-size: 12px; font-weight: 400; color: var(--muted); margin-left: 4px }
+#paste, button.primary { background: var(--accent); border-color: transparent; color: var(--on) }
+#paste:hover, button.primary:hover { filter: brightness(1.1) }
+#paste small { color: inherit; opacity: .94 }
+/* B：连续方向键只切换一个固定的预览区 */
+[data-layout=b] nav { background: var(--paper); padding: 3px; border-radius: 9px; gap: 2px }
+[data-layout=b] nav button { height: 30px }
+[data-layout=b] nav [aria-pressed=true] { background: var(--surface); box-shadow: 0 1px 4px #13292721 }
+[data-layout=b] .workspace { grid-template-columns: 40% minmax(0,1fr) }
+[data-layout=b] #list { padding: 7px 8px }
+[data-layout=b] .record { height: 62px; padding: 0 9px; gap: 10px }
+[data-layout=b] .symbol { width: 34px; height: 34px; border-radius: 8px }
+[data-layout=b] .details { display: block; margin-top: 2px }
+[data-layout=b] .meta, [data-layout=b] .ago, [data-layout=b] .record .favorite[aria-pressed=false] { display: none }
+[data-layout=b] .record .favorite { margin-left: -7px; width: 24px }
+[data-layout=b] #info { display: flex; flex-direction: column; border-left: 1px solid var(--line); padding: 12px 20px 16px; background: var(--paper); min-width: 0 }
+.detail-title { min-height: 36px; margin: 0 0 9px; font-size: 14px }
+.detail-title strong { display: flex; align-items: center; gap: 8px; font-weight: 600 }
+.detail-title strong svg { color: var(--accent) }
+.detail-title .favorite { width: auto; padding: 0 8px; font-size: 13px }
+.preview { display: flex; align-items: center; justify-content: center; min-height: 0; flex: 1; overflow: auto }
+.preview img { width: 100%; max-height: 100%; object-fit: contain; border-radius: 9px }
+.preview pre { height: 100%; width: 100%; background: var(--surface); margin: 0; padding: 16px; border-radius: 9px; font: 15px/1.8 'Segoe UI','Microsoft YaHei UI',sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text }
+.properties { display: grid; grid-template-columns: 86px minmax(0,1fr); row-gap: 7px; margin: 16px 0 0; border-top: 1px solid var(--line); padding-top: 13px; font-size: 13px }
+.properties dt { color: var(--muted) }
+.properties dd { margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+/* C：固定卡片尺寸，长内容用空格查看 */
+[data-layout=c] nav button { height: 51px; border-radius: 0; padding: 0 11px }
+[data-layout=c] nav [aria-pressed=true] { background: transparent; box-shadow: inset 0 -2px var(--accent) }
+[data-layout=c] #list { background: var(--paper); display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); grid-auto-rows: 134px; gap: 10px; padding: 13px 14px; align-content: start }
+[data-layout=c] .record { height: auto; background: var(--surface); padding: 9px 12px 7px; border-radius: 11px; box-shadow: inset 0 0 0 1px var(--line); display: flex; flex-direction: column; align-items: stretch; gap: 5px; overflow: hidden }
+[data-layout=c] .record:hover { box-shadow: inset 0 0 0 1px var(--muted) }
+[data-layout=c] .record[aria-selected=true] { background: var(--wash) }
+[data-layout=c] .record.current { box-shadow: inset 0 0 0 2px var(--accent) }
+.card-top, .card-bottom { height: 24px; flex: none; justify-content: space-between; font-size: 12px; color: var(--muted) }
+[data-layout=c] .card-top, [data-layout=c] .card-bottom, .kind { display: flex; align-items: center; gap: 6px }
+.kind { font-weight: 600 }
+.kind svg { color: var(--symbol); width: 15px; height: 15px }
+.card-top .pick { height: 24px; margin-right: -4px }
+.card-bottom .favorite { width: 24px; height: 24px; margin-right: -4px }
+.card-bottom .favorite svg { width: 15px; height: 15px }
+[data-layout=c] .excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; flex: 1; line-height: 20px }
+[data-layout=c] .excerpt img { width: 100%; height: 60px; border-radius: 5px; object-position: 50% 47% }
+.card-bottom .source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+/* 临时反馈与对话框 */
+output:not(:empty) { position: absolute; z-index: 2; left: 50%; bottom: 65px; transform: translateX(-50%); background: var(--text); color: var(--surface); font-size: 13px; padding: 8px 14px; border-radius: 8px; white-space: nowrap }
+dialog { padding: 20px; border: 1px solid var(--line); border-radius: 14px; width: min(480px, 94vw); color: var(--text); background: var(--surface) }
+dialog::backdrop { background: #0e142951 }
+dialog h2 { font-size: 17px }
+dialog p { color: var(--muted); padding: 12px 0 }
+dialog label { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 }
+dialog select { font: inherit; border-radius: 5px; padding: 5px; border: 1px solid var(--line); background: var(--paper) }
+dialog .preview { max-height: 48vh }
+.dialog-actions { justify-content: flex-end; gap: 8px; margin-top: 16px }
+button.destructive { background: var(--danger); color: var(--surface) }
+@media (max-width: 720px) {
+  body { padding: 10px }
+  [data-layout=b] .workspace { grid-template-columns: minmax(0,1fr) }
+  [data-layout=b] #info, #hints span:nth-child(n+2), .meta { display: none }
+  [data-layout=c] #list { grid-template-columns: repeat(2,minmax(0,1fr)) }
+  .choices button, nav button, [data-layout=c] nav button { padding-inline: 8px; font-size: 12px }
+  nav button svg { display: none }
+}
+@media (max-width: 540px) {
+  #theme { font-size: 0; gap: 0 }
+  header, footer { padding: 0 8px; gap: 4px }
+  .tools, nav, #versions { gap: 0 }
+  nav small, footer small, #hints span { display: none }
+  .record { gap: 7px; padding-inline: 5px }
+  .ago { width: auto }
+  .choices button, nav button, [data-layout=c] nav button { padding-inline: 6px }
+  [data-layout=c] #list { padding-inline: 8px; gap: 8px }
+  [data-layout=c] .record { padding-inline: 8px }
+  .card-bottom { font-size: 11px }
+}
