@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN" data-layout="a" data-tone="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>剪贴簿 · 界面方案对比（早期原型）</title>
+  <link rel="stylesheet" href="preview.css">
+  <script defer src="preview.js"></script>
+</head>
+<body>
+  <main>
+    <section class="choices" aria-label="切换方案">
+      <div id="versions">
+        <button data-version="a">A · 紧凑列表</button>
+        <button data-version="b">B · 分栏预览</button>
+        <button data-version="c">C · 卡片浏览</button>
+      </div>
+      <button id="theme"></button>
+    </section>
+    <section class="shell" aria-label="剪贴板演示">
+      <label class="host"><span id="searchIcon"></span><input id="search" type="search" placeholder="搜索剪贴簿内容或收藏备注…" aria-label="模拟宿主搜索"><kbd>Ctrl F</kbd></label>
+      <div id="plugin">
+        <header>
+          <nav aria-label="分类"></nav>
+          <div class="tools">
+            <button id="settings" title="动作设置" aria-label="动作设置"></button>
+            <button id="clear" title="清空历史记录" aria-label="清空历史记录"></button>
+          </div>
+        </header>
+        <div class="workspace">
+          <div id="list" role="listbox" aria-label="剪贴板记录" aria-multiselectable="true" tabindex="0"></div>
+          <aside id="info" aria-label="当前记录详情"></aside>
+        </div>
+        <footer>
+          <div id="hints"></div>
+          <button id="copy"></button>
+          <button id="paste"></button>
+        </footer>
+        <output aria-live="polite"></output>
+        <dialog></dialog>
+      </div>
+    </section>
+    <div class="note"><span>仅用本地示例，复制和粘贴均为模拟。刷新可还原记录。</span><span>Ctrl / ⌘ + 单击多选，双击执行动作。</span></div>
+  </main>
+</body>
+</html>

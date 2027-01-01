@@ -1,0 +1,101 @@
+@import './variables.css';
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  background: transparent;
+  color: var(--text-primary);
+}
+
+::-webkit-scrollbar { width: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--border-color); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-secondary); }
+
+.clipboard-app {
+  --ease-out: cubic-bezier(.22, .78, .22, 1);
+  --motion-fast: 130ms;
+  --motion-surface: 250ms;
+  --motion-slide: 270ms;
+  --slide-distance: 18px;
+  --motion-distance: 8px;
+  --motion-scale: .975;
+}
+
+.clipboard-app[data-motion='subtle'] {
+  --motion-fast: 90ms;
+  --motion-surface: 120ms;
+  --motion-slide: 110ms;
+  --slide-distance: 6px;
+  --motion-distance: 2px;
+  --motion-scale: 1;
+}
+
+.clipboard-app :is(button, .context-menu-item, .clipboard-item) {
+  transition: background-color var(--motion-fast), color var(--motion-fast),
+    border-color var(--motion-fast), scale var(--motion-fast) var(--ease-out);
+}
+
+.clipboard-app button:enabled:active { scale: var(--motion-scale); }
+.settings-btn svg { transition: rotate var(--motion-surface) var(--ease-out); }
+.clipboard-app[data-motion='standard'] .settings-btn:enabled:hover svg { rotate: 30deg; }
+.clipboard-app :is(dialog[open]:not(.settings-dialog, .record-preview), .dialog-content, .context-menu) {
+  animation: surface-in var(--motion-surface) var(--ease-out);
+}
+.clipboard-app .context-menu { transform-origin: top left; }
+.clipboard-app dialog[open]:not(.settings-dialog, .record-preview)::backdrop, .dialog-overlay, .empty-state, .action-notice {
+  animation: fade-in var(--motion-fast) ease-out;
+}
+.clipboard-app aside.record-preview { animation: fade-in var(--motion-fast) ease-out; }
+
+/* 关闭后保留顶层画面直到淡出结束，不拦截下一次操作。 */
+dialog:is(.settings-dialog, .record-preview),
+dialog:is(.settings-dialog, .record-preview)::backdrop {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-fast) ease-out, transform var(--motion-fast) ease-out,
+    display var(--motion-fast) allow-discrete, overlay var(--motion-fast) allow-discrete;
+}
+dialog:is(.settings-dialog, .record-preview)[open],
+dialog:is(.settings-dialog, .record-preview)[open]::backdrop {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: var(--motion-surface);
+  transition-timing-function: var(--ease-out);
+}
+/* 预览正文位置固定，弹出时即可拖选文字。 */
+dialog.settings-dialog:not([open]) {
+  transform: translateY(var(--motion-distance)) scale(var(--motion-scale));
+}
+@starting-style {
+  dialog:is(.settings-dialog, .record-preview)[open],
+  dialog:is(.settings-dialog, .record-preview)[open]::backdrop { opacity: 0; }
+  dialog.settings-dialog[open] { transform: translateY(var(--motion-distance)) scale(var(--motion-scale)); }
+}
+
+.main-content[data-slide='forward'] { --slide-from: var(--slide-distance); }
+.main-content[data-slide='backward'] { --slide-from: calc(-1 * var(--slide-distance)); }
+.main-content[data-slide] :is(.clipboard-list, aside .preview-content) {
+  animation: tab-slide var(--motion-slide) cubic-bezier(.18, .8, .24, 1);
+}
+@keyframes tab-slide {
+  from { opacity: .55; translate: var(--slide-from) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+
+@keyframes surface-in {
+  from { opacity: 0; translate: 0 var(--motion-distance); scale: var(--motion-scale); }
+}
+@keyframes fade-in { from { opacity: 0; } }
+
+.clipboard-app[data-motion='off'] *, .clipboard-app[data-motion='off'] dialog::backdrop,
+.clipboard-app[data-motion='off'] .split-handle::before, .clipboard-app[data-motion='off'] .split-handle::after {
+  animation: none !important;
+  transition: none !important;
+  --motion-scale: 1;
+}

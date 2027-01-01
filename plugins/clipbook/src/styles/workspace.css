@@ -1,0 +1,117 @@
+.clipboard-app {
+  --primary-color:var(--theme-light, #006956);
+  --primary-hover:#005546;
+  --text-primary:#192c2b;
+  --text-secondary:#526866;
+  --text-tertiary:#607370;
+  --panel-bg:#fcfefd;
+  --bg-hover:rgba(85,131,120,.09);
+  --bg-accent-light:rgba(31,163,133,.14);
+  --border-color:rgba(51,87,80,.15);
+  --soft:rgba(95,143,132,.06);
+  --text-white:#fff;
+  font-variant-numeric:tabular-nums;
+}
+@media(prefers-color-scheme:dark){
+  .clipboard-app {
+    --primary-color:var(--theme-dark, #82dfc4);
+    --primary-hover:#9cebd4;
+    --text-primary:#edf5f4;
+    --text-secondary:#afc4bf;
+    --text-tertiary:#9ab5b0;
+    --text-white:#12362c;
+    --panel-bg:#1c2828;
+    --bg-hover:rgba(160,206,196,.1);
+    --bg-accent-light:rgba(66,196,157,.19);
+    --border-color:rgba(192,225,216,.15);
+    --soft:rgba(152,209,193,.045);
+  }
+}
+.clipboard-app:not([data-theme="#006956"]) {
+  --primary-hover:color-mix(in srgb,var(--primary-color) 84%,black);
+  --bg-hover:color-mix(in srgb,var(--primary-color) 8%,transparent);
+  --bg-accent-light:color-mix(in srgb,var(--primary-color) 14%,transparent);
+  --soft:color-mix(in srgb,var(--primary-color) 5%,transparent);
+  --border-color:color-mix(in srgb,var(--primary-color) 17%,transparent);
+  --text-primary:#20232d;
+  --text-secondary:#5b616f;
+  --text-tertiary:#686d78;
+  --panel-bg:#fcfcfe;
+}
+@media(prefers-color-scheme:dark) {
+  .clipboard-app:not([data-theme="#006956"]) {
+    --primary-hover:color-mix(in srgb,var(--primary-color) 80%,white);
+    --panel-bg:#20232b;
+    --text-white:#171b23;
+    --text-primary:#f1f2f7;
+    --text-secondary:#b9bfce;
+    --text-tertiary:#a5acc0;
+  }
+}
+.clipboard-app .tab-header .layout-switch button span { display:none }
+.clipboard-app .tab-header .layout-switch button { padding:5px 8px }
+.clipboard-app .tab-header .tab-item { font-size:13px; padding-inline:clamp(9px,1.7vw,18px) }
+.clipboard-app .clipboard-list .clipboard-item {border:0;border-radius:8px}
+.clipboard-app .clipboard-list .clipboard-item.active {box-shadow:inset 3px 0 var(--primary-color)}
+.clipboard-app .clipboard-list .clipboard-item:not(.selected):hover {background:var(--bg-hover)}
+.clipboard-list:not(.multi) .clipboard-item:not(:hover,:focus-within) .selection-checkbox {opacity:0}
+.clipboard-app .clipboard-list .record-icon {color:var(--text-secondary)}
+.clipboard-app .clipboard-list .code-summary .content-text { background:var(--soft);border-left-color:var(--primary-color);color:var(--text-primary) }
+.clipboard-app mark {background:var(--bg-accent-light);color:var(--primary-color);font-weight:650}
+.row-actions {display:flex;align-items:center;position:absolute;right:8px}
+.row-actions:has(+ .delete-btn) {right:40px}
+.clipboard-item:has(.saved):not(:hover,:focus-within) .summary::after {
+  content:'★';
+  margin-left:auto;
+  color:var(--primary-color);
+  font-size:15px;
+}
+.clipboard-item:is(:hover,:focus-within) .meta-time {visibility:hidden}
+.clipboard-item:is(:hover,:focus-within) .item-content {
+  mask-image:linear-gradient(to left,transparent 80px,black 104px);
+}
+.clipboard-item:is(:hover,:focus-within):has(.delete-btn) .item-content {mask-image:none}
+@container(max-width:320px) {
+  .clipboard-item:is(:hover,:focus-within) .item-content {
+    mask-image:linear-gradient(to left,transparent 47px,black 59px);
+  }
+}
+.row-actions button,.collection button,.flash button,.preview-body .tool {
+  cursor:pointer;font:inherit;border:0;background:none;color:inherit;border-radius:6px;padding:5px 8px
+}
+.row-actions button {width:27px;padding:0;height:28px;display:grid;place-items:center;font-size:17px;color:var(--text-secondary)}
+.row-actions .saved,.collection button[aria-pressed=true] {color:var(--primary-color)}
+.clipboard-app .context-menu {background:var(--panel-bg)}
+.clipboard-app .context-menu-item {font-size:13px}
+.clipboard-app .row-actions button:active {transform:scale(.96)}
+.clipboard-app .clipboard-list .clipboard-item:not(.is-sortable) {padding-left:34px}
+.clipboard-app .clipboard-list .item-content {align-content:center}
+.clipboard-app .clipboard-list .clipboard-item:not(:hover,:focus-within) .row-actions button {display:none}
+.clipboard-app .clipboard-list .clipboard-item .row-actions .saved {font-size:15px}
+@container(max-width:320px) {
+  .clipboard-app .clipboard-list .row-actions button[title*="置顶"] {display:none}
+  .clipboard-app .clipboard-list .item-content .meta-remark {max-width:28%;padding:0 2px}
+  .clipboard-app .clipboard-list .clipboard-item.is-sortable {padding-left:48px}
+  .clipboard-app .clipboard-list .clipboard-item:not(.image-row) .item-content {grid-template-columns:20px minmax(0,1fr) auto;column-gap:4px}
+}
+.clipboard-app :is(.row-actions,.collection,.preview-body) button:hover {background:var(--bg-hover)}
+.clipboard-app :focus-visible {outline:2px solid var(--primary-color);outline-offset:-2px}
+.clipboard-app aside.record-preview {background:var(--soft)}
+.clipboard-app .record-preview .preview-body {line-height:1.8}
+.clipboard-app .action-bar .copy-btn {border-color:transparent}
+.clipboard-app .action-bar .paste-btn {border-radius:8px}
+.clipboard-app .collection,.tools {display:flex;align-items:center;gap:6px;font-size:12px;flex:none;flex-wrap:wrap}
+.collection {padding:6px 12px;border-bottom:1px solid var(--border-color)}
+.collection button:last-child {margin-left:auto;color:var(--primary-color)}
+.collection button[aria-pressed=true] {background:var(--bg-accent-light)}
+.clipboard-app select,.action-bar input {
+  background:var(--panel-bg);border:1px solid var(--border-color);border-radius:6px;
+  color:var(--text-primary);font:inherit;padding:4px;max-width:135px
+}
+.flash {background:var(--panel-bg);color:var(--text-primary);border:1px solid var(--border-color);box-shadow:var(--panel-shadow);border-radius:12px;font-size:13px}
+.flash {position:fixed;bottom:64px;left:50%;transform:translateX(-50%);z-index:20;padding:8px 14px}
+.flash button {color:var(--primary-color);font-weight:600}
+.tools {margin-bottom:6px;color:var(--text-secondary)}
+.preview-body .tool {color:var(--primary-color);background:var(--bg-hover);font-size:12px}
+@container(max-width:300px){.clipboard-app .clipboard-list .clipboard-item {padding-right:4px}.row-actions button{width:23px}}
+@media(max-width:560px){.collection select{max-width:96px}}

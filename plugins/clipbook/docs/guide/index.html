@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>剪贴簿 1.0.0 · 界面与源码导览</title>
+  <link rel="stylesheet" href="guide.css">
+  <script defer src="guide.js"></script>
+</head>
+<body>
+  <header class="wrap">
+    <a class="brand" href="#scenes">
+      <svg viewBox="0 0 36 40" width="31" height="35" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4">
+        <rect x="4" y="6" width="28" height="31" rx="4"/>
+        <rect x="11" y="2" width="14" height="8" rx="3" fill="var(--paper)"/>
+        <path d="M10 18h16M10 24h16M10 30h9"/>
+      </svg>
+      剪贴簿 <span>1.0.0</span>
+    </a>
+    <nav aria-label="页内导航">
+      <a href="#scenes">操作示例</a><a href="#source">源码路径</a><a href="#archive">原型与文档</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section id="scenes" aria-label="当前构建的五个操作示例">
+      <div class="viewer">
+        <div class="copy">
+          <div class="eyebrow">ZTOOLS / CLIPBOOK <span>界面与源码导览</span></div>
+          <div id="captions" aria-live="polite" aria-atomic="true">
+            <article>
+              <h1>悬停看图，<br>选区不动</h1>
+              <p>左侧选中「集合通知」，鼠标移到下一条日落插画上。右侧随指针换图，底栏仍提示回车会粘贴集合时间。</p>
+              <p class="how">切到「分栏预览」，在设置中开启「悬停预览」。移出记录后，右侧恢复选中项。</p>
+              <a href="../../src/components/RecordPreview.vue">查看 RecordPreview.vue</a>
+            </article>
+            <article hidden>
+              <h1>看编号，<br>定合并顺序</h1>
+              <p>先选集合时间，再按住 Ctrl 或 ⌘ 点装备清单。左侧的 1 和 2 决定拼接顺序，顶部置顶的露营计划不会自动加入。</p>
+              <p class="how">在底栏选「换行」，点击「复制」得到两行文字。多选仅限同类型，写入需要 ZTools 3.0.2 或更高版本。</p>
+              <a href="../../src/utils/clipboardPayload.js">查看 clipboardPayload.js</a>
+            </article>
+            <article hidden>
+              <h1>展开 JSON，<br>复制原文</h1>
+              <p>在「代码」中选择营地信息，点「格式化」核对人数和装备。右侧增加了缩进，左侧仍保留单行摘要。</p>
+              <p class="how">「复制整条」按这条历史的 ID 写回原文。想只复制几行，可在预览中选中文字后按 Ctrl 或 ⌘ 加 C。</p>
+              <a href="../../src/components/items/TextItem.vue">查看 TextItem.vue</a>
+            </article>
+            <article hidden>
+              <h1>筛出常用的<br>出行模板</h1>
+              <p>在「收藏」里筛选「露营」分组并开启「快捷模板」，七条收藏中还剩四条。选中「出发前核对」，粘贴的是装备清单正文。</p>
+              <p class="how">继续搜索「拍摄」，仅剩「拍摄提醒」。关键词在本地匹配备注、正文、分组、标签和文件名。</p>
+              <a href="../../src/composables/useFavorites.js">查看 useFavorites.js</a>
+            </article>
+            <article hidden>
+              <h1>清理前，<br>先核对数量</h1>
+              <p>在设置里选择「按时间清理历史」和「全部时间」。示例的 13 条历史中，1 条置顶、6 条与收藏匹配，预计删除 6 条。</p>
+              <p class="how">示例停在确认页。按时间清理和自动规则会核对保护范围，手动按 Delete 删除选中历史走单独的确认流程。</p>
+              <a href="../../src/utils/historyCleanup.js">查看 historyCleanup.js</a>
+            </article>
+          </div>
+        </div>
+        <figure>
+          <a href="hover.png" id="original" title="打开原尺寸截图">
+            <img id="scene" src="hover.png" width="1680" height="1104" alt="深色分栏中选中集合通知，右侧悬停预览日落插画">
+          </a>
+          <figcaption><span id="figure-label">图 01 / 05　深色 · 收藏分栏</span><a id="full" href="hover.png">打开原图 ↗</a></figcaption>
+        </figure>
+      </div>
+      <div class="picker" role="group" aria-label="选择操作示例">
+        <button type="button" aria-pressed="true" data-src="hover.png" data-label="深色 · 收藏分栏" data-alt="深色分栏中选中集合通知，右侧悬停预览日落插画"><b>01</b>悬停预览</button>
+        <button type="button" aria-pressed="false" data-src="merge.png" data-label="浅色 · 紧凑列表" data-alt="集合时间和装备清单标为 1 和 2，底栏选用换行分隔"><b>02</b>多选合并</button>
+        <button type="button" aria-pressed="false" data-src="json.png" data-label="深色 · 代码分栏" data-alt="左侧代码分类命中四条，右侧格式化显示露营信息 JSON"><b>03</b>代码阅读</button>
+        <button type="button" aria-pressed="false" data-src="templates.png" data-label="浅色 · 收藏筛选" data-alt="收藏页按露营分组筛出四条快捷模板，选中装备清单"><b>04</b>收藏模板</button>
+        <button type="button" aria-pressed="false" data-src="cleanup.png" data-label="浅色 · 清理确认" data-alt="全部时间清理预览中预计删除六条，已排除七条"><b>05</b>清理范围</button>
+      </div>
+      <p class="note">五张图均来自 1.0.0 生产构建，使用 Chrome 模拟宿主与虚构露营记录。插画取自<a href="../ui/sunset.svg">原型素材</a>。本页仅切换截图，不读写系统剪贴板。</p>
+    </section>
+
+    <section id="source">
+      <h2>从一条记录读源码</h2>
+      <p class="intro">剪贴板历史由 ZTools 管理。剪贴簿负责检索、组织、预览与写回。先看记录来自哪里，再看用户选了几条，就能判断插件调用哪个接口。</p>
+      <div class="flow" aria-label="复制和粘贴的三种路径">
+        <div><strong>单条历史</strong><span>保留宿主记录 ID</span><code>clipboard.write(id, shouldPaste)</code></div>
+        <div><strong>多条历史</strong><span>同类型，按选择顺序合并</span><code>clipboard.writeContent(payload, shouldPaste)</code></div>
+        <div><strong>收藏或模板</strong><span>从收藏快照构造内容</span><code>clipboard.writeContent(payload, shouldPaste)</code></div>
+      </div>
+      <p class="note"><code>shouldPaste</code> 为 <code>false</code> 时只复制，为 <code>true</code> 时同时粘贴。多张图片按文件路径去重后写入。只有摘要的文本可单条按 ID 回写，不能合并或收藏。</p>
+      <div class="modules">
+        <h3>按问题找入口</h3>
+        <div>
+          <details open>
+            <summary>从哪里启动，退出时停了什么？</summary>
+            <p><a href="../../src-ztools/plugin.json">plugin.json</a> 注册「剪贴簿」与 <code>clipbook</code>，加载 CommonJS preload 与 <code>dist/index.html</code>。开发时 <a href="../../index.html">页面模板</a> 由 Vite 在 5179 端口提供，<a href="../../src/main.js">main.js</a> 挂载 Vue。交付整个 <code>src-ztools/</code>。</p>
+            <p><a href="../../src/App.vue">App.vue</a> 先注册进出事件，再等收藏加载完成，避免首次进入重复查询。退出会取消搜索、停止界面时钟、使在途查询失效。启用自动清理后，页面驻留期间仍可检查规则，卸载时停止。</p>
+          </details>
+          <details>
+            <summary>为什么有七个标签，历史只有三种类型？</summary>
+            <p><a href="../../src/constants/index.js">标签定义</a>包括全部、文本、代码、链接、图像、文件、收藏。「全部」不传类型。代码与链接共用文本查询，再用 <a href="../../src/utils/classifyText.js">classifyText.js</a> 在本机识别。收藏直接过滤内存数组。</p>
+            <p><a href="../../src/composables/useClipboardData.js">useClipboardData</a> 对非空历史搜索等待 80 毫秒，换词时丢弃旧响应。普通页每页 20 条。代码和链接每轮最多自动查 3 个普通页，可点「继续查找」。为找回跨页置顶，首屏还可能按每批 200 条补查。</p>
+          </details>
+          <details>
+            <summary>预览、选区和刷新如何协作？</summary>
+            <p><a href="../../src/components/ClipboardList.vue">ClipboardList</a> 和 <a href="../../src/composables/useSelection.js">useSelection</a> 管理列表与选择顺序。<a href="../../src/composables/useViewPreferences.js">布局偏好</a>默认紧凑，分栏列表占比 30%～65%，默认 40%。宽度低于 720 像素时临时回到单列，空格可打开预览。</p>
+            <p><a href="../../src/composables/useClipboardChanges.js">变更通知</a>合并后，列表位于顶部且空闲时可自动刷新。正在搜索、多选或看分栏预览时先提示刷新。<a href="../../src/App.vue">写入前</a>检查记录是否仍有效，再交给 <a href="../../src/composables/useClipboardActions.js">useClipboardActions</a>。写入失败不会自动重试，避免重复粘贴。</p>
+          </details>
+          <details>
+            <summary>置顶、收藏和清理各自保留什么？</summary>
+            <p>置顶只在 <code>dbStorage</code> 记 ID，其他偏好也使用 <code>clipbook-*</code> 键。<a href="../../src/composables/useFavorites.js">收藏</a>将快照串行写入 <code>ztools.db</code> 的 <code>clipbook_favorites</code>，失败时回滚。图片依赖本地文件，收藏不能保证宿主永久保留该文件。</p>
+            <p><a href="../../src/composables/useHistoryCleanup.js">清理流程</a>先读候选，按每批 20 条重新核对置顶、收藏和收藏共用的图片路径。自动规则先剔除过期项，再按数量保留最新普通记录，驻留期间每 15 分钟复查。历史页手动删除直接调用 <code>deleteHistory</code>，收藏页删除则更新收藏文档。</p>
+          </details>
+          <details>
+            <summary>MCP 工具和页面查询有什么不同？</summary>
+            <p><a href="../../src-ztools/preload/preload.js">search_clipbook_history</a> 直接查询宿主历史，不使用当前选区、收藏筛选或代码分类。可传 <code>text</code>、<code>image</code>、<code>files</code>、<code>all</code>。文件类型传给宿主时转为 <code>file</code>。默认返回 10 条，最多 100 条。</p>
+            <p>每条文本最多返回 5,000 个 UTF-16 码元，每条文件记录最多 20 项。若宿主只给摘要，工具会回退到 <code>preview</code>，此时 <code>truncated: false</code> 也无法保证拿到了全文。</p>
+            <p><strong>接口核对</strong>　<a href="../../src-ztools/plugin.json">清单</a>声明输出 <code>id</code> 为字符串，preload 直接透传。用<a href="../../tests/preload.test.js">现有测试</a>同类的数字 ID 模拟宿主，返回值仍为数字。严格按清单校验的调用方可能拒绝这类结果。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <section id="archive">
+      <h2>哪些图片对应当前版本？</h2>
+      <p class="intro">看当前行为用上面的五个场景。下方保留设计演变和旧版资料，便于追溯布局选择。</p>
+      <div class="archive-grid">
+        <a href="../screenshots/current.png"><img loading="lazy" src="../screenshots/current.png" alt="旧版使用大图和多行文本"><strong>基线 · 旧版列表</strong>clipboard 1.3.5</a>
+        <a href="../screenshots/a-light.png"><img loading="lazy" src="../screenshots/a-light.png" alt="浅色紧凑列表原型"><strong>A · 紧凑列表</strong>已采用，默认布局</a>
+        <a href="../screenshots/b-dark.png"><img loading="lazy" src="../screenshots/b-dark.png" alt="深色分栏预览原型"><strong>B · 分栏预览</strong>已采用，右侧核对详情</a>
+        <a href="../screenshots/c-light.png"><img loading="lazy" src="../screenshots/c-light.png" alt="浅色三列卡片浏览原型"><strong>C · 卡片浏览</strong>仅供设计比较</a>
+      </div>
+      <div class="archive-list">
+        <div><h3><a href="../ui/index.html">试用交互原型 ↗</a></h3>
+          <p>打开后切换 A、B、C 和深浅色，搜索「评审」再点「收藏」。原型有 12 条样本、5 个标签，复制和粘贴只显示模拟提示。<a href="../ui/preview.js">preview.js</a> 管理样本与交互，<a href="../ui/preview.css">preview.css</a> 控制布局。刷新即可还原。</p></div>
+        <div><h3>随包截图</h3>
+          <p><a href="../../src-ztools/screenshot.png">浅色列表</a>和<a href="../../src-ztools/screenshot-dark.png">深色分栏</a>展示同一露营主题。原图仍有「刚刚」「几分钟前」及列表来源。当前<a href="../../src/utils/format.js">时间格式</a>在当天显示时分，<a href="../../src/components/RecordSummary.vue">列表摘要</a>不显示来源应用，详情底部可查看来源。</p></div>
+        <div><h3>架构与流程图</h3>
+          <p><a href="../architecture.png">旧结构图</a>中的 5178、search_history 属于 clipboard 1.3.5。剪贴簿使用 5179、search_clipbook_history。<a href="../flow.png">旧流程图</a>中收藏不筛关键词、文本固定换行的说明已过时。当前实现见<a href="../architecture.md">架构正文</a>。</p></div>
+        <div><h3>使用与开发文档</h3>
+          <p><a href="../../src-ztools/README.md">使用说明</a>列出操作与快捷键。<a href="../../README.md">开发总览</a>记录构建、测试和存储键。<a href="../../CHANGELOG.md">版本记录</a>解释派生关系。<a href="../layout-and-categories.md">布局与分类</a>、<a href="../screenshots/code-layouts.png">代码示意图</a>和<a href="../optimization.md">性能测量</a>保留开发期编号，历史测量不能直接代表当前宿主耗时。</p></div>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><span>剪贴簿 1.0.0　/　源码仓库离线导览</span><a href="#scenes">返回操作示例 ↑</a></footer>
+</body>
+</html>
