@@ -1,0 +1,18 @@
+{
+  "name": "winc-recent",
+  "title": "Winc 最近项目",
+  "description": "快速打开最近用 Winc 打开过的项目文件夹",
+  "version": "1.0.0",
+  "author": "1xhh1",
+  "main": "index.html",
+  "logo": "logo.png",
+  "preload": "preload.js",
+  "platform": ["win32"],
+  "features": [
+    {
+      "code": "winc-recent",
+      "explain": "快速打开最近用 Winc 打开过的项目",
+      "cmds": ["winc", "winc最近项目", "最近项目"]
+    }
+  ]
+}
