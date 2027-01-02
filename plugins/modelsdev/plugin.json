@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/@ztools-center/ztools-api-types/resource/ztools.schema.json",
+  "name": "modelsdev",
+  "title": "模型速查",
+  "description": "中文速查 models.dev 大模型参数与价格：上下文、最大输出、输入输出模态、$/1M tokens 价格、发布时间与能力标签，支持搜索、筛选与离线缓存",
+  "author": "咖啡八杯",
+  "version": "1.0.0",
+  "categories": ["development"],
+  "main": "index.html",
+  "logo": "logo.png",
+  "development": {
+    "main": "http://localhost:5173"
+  },
+  "features": [
+    {
+      "code": "modelsdev",
+      "explain": "模型速查 - 中文速查 models.dev 大模型参数与价格",
+      "icon": "logo.png",
+      "cmds": ["modelsdev", "模型速查", "模型参数", "模型价格", "AI模型"]
+    }
+  ]
+}
