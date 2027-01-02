@@ -293,6 +293,23 @@ document.querySelectorAll('#fr-regex-toggle .seg-btn').forEach(b => {
 })
 $('fr-prev').addEventListener('click', () => frGoto(-1))
 $('fr-next').addEventListener('click', () => frGoto(1))
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || e.isComposing || !(e.ctrlKey || e.metaKey) ||
+      e.altKey || e.shiftKey || e.key.toLowerCase() !== 'f') return
+  const editor = $('editor')
+  const input = $('find-input')
+  if (e.target === document.body) {
+    if (!editor.getClientRects().length ||
+        Array.from(document.querySelectorAll('.modal-overlay, [aria-modal="true"]')).some(el => el.getClientRects().length)) return
+  } else if (e.target !== editor && e.target !== input && e.target !== $('replace-input')) {
+    return
+  }
+  e.preventDefault()
+  frMode = 'find'
+  switchToolTab('find-replace', { open: true })
+  input.focus()
+  input.select()
+})
 $('find-input').addEventListener('input', () => { if (frMode === 'find') scheduleFindRun(true) })
 $('find-input').addEventListener('keydown', e => {
   if (frMode === 'find' && e.key === 'Enter') {
