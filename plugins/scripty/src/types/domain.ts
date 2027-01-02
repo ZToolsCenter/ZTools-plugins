@@ -74,6 +74,8 @@ export interface Task extends TimestampedEntity {
   timeoutMs: number | null
   enabled: boolean
   concurrency: ConcurrencyConfig
+  /** Non-global environment variables explicitly selected for this task. */
+  environmentIds: EntityId[]
 }
 
 export interface EnvironmentVariable extends TimestampedEntity {

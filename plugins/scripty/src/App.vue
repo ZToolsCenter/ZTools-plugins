@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, h, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { FunctionalComponent } from 'vue'
-import { applyTheme, useToast, useZtoolsTheme } from 'ztools-ui'
+import {applyTheme, useToast, useZtoolsTheme, ZConfirmDialog, ZToast} from 'ztools-ui'
 import TasksView from './components/TasksView.vue'
 import ScriptsView from './components/ScriptsView.vue'
 import HistoryView from './components/HistoryView.vue'
@@ -55,21 +55,34 @@ const BackupsIcon: FunctionalComponent = () =>
     h('path', { d: 'M21 12C21 13.66 16.97 15 12 15C7.03 15 3 13.66 3 12', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
     h('path', { d: 'M3 5V19C3 20.66 7.03 22 12 22C16.97 22 21 20.66 21 19V5', stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })
   ])
-const sections = [
+type SectionId = 'tasks' | 'scripts' | 'dependencies' | 'environments' | 'history' | 'backups'
+
+interface AppSection {
+  id: SectionId
+  label: string
+  icon: FunctionalComponent
+  title: string
+  description: string
+}
+
+const sections: AppSection[] = [
   { id: 'tasks', label: '任务', icon: TasksIcon, title: '还没有任务', description: '创建任务后，可在这里管理运行方式、Cron 和启用状态。' },
   { id: 'scripts', label: '脚本', icon: ScriptsIcon, title: '还没有脚本', description: '新建脚本后，源码将由 Scripty 统一托管。' },
   { id: 'dependencies', label: '依赖', icon: DependenciesIcon, title: '还没有依赖', description: '在这里管理所有脚本共享的 Node.js 与 Python 直接依赖。' },
   { id: 'environments', label: '环境变量', icon: EnvironmentsIcon, title: '还没有环境变量', description: '在这里维护任务运行时需要注入的全局变量和任务变量。' },
   { id: 'history', label: '运行历史', icon: HistoryIcon, title: '暂无运行记录', description: '任务执行后，可在这里查看运行中任务、状态、执行时间、耗时和日志。' },
   { id: 'backups', label: '备份', icon: BackupsIcon, title: '尚未生成备份', description: '选择需要迁移的数据后，可在这里导出备份。' }
-] as const
+]
 
-const activeSection = ref<(typeof sections)[number]['id']>('tasks')
+const activeSection = ref<SectionId>('tasks')
+/** One-shot targets set when a task-card tag jumps to a script or environment variable. */
+const pendingScriptId = ref<string | null>(null)
+const pendingEnvironmentId = ref<string | null>(null)
 const currentSection = computed(() =>
   sections.find((section) => section.id === activeSection.value) ?? sections[0]
 )
 const { toastState, confirmState, success, error, confirm, handleConfirm, handleCancel } = useToast()
-const { isDark, primaryColor } = useZtoolsTheme()
+const { isDark, primaryColor, customColor } = useZtoolsTheme()
 const schedulerStatus = ref<SchedulerStatus>('unavailable')
 const schedulerStatusView = computed(() => ({
   active: { label: '调度生效', type: 'success' as const, description: '已加载启用的 Cron 任务' },
@@ -152,12 +165,35 @@ function synchronizeTheme(event?: MediaQueryListEvent) {
   applyTheme({
     isDark: event?.matches ?? colorSchemeQuery?.matches ?? isDark.value,
     primaryColor: primaryColor.value,
+    customColor: customColor.value,
     windowMaterial: document.documentElement.getAttribute('data-material') ?? ''
   })
 }
 
+/** Switches sections from the sidebar and clears any pending tag-focus target. */
+function navigateSection(section: SectionId) {
+  pendingScriptId.value = null
+  pendingEnvironmentId.value = null
+  activeSection.value = section
+}
+
+/** Opens the target section and focuses the script or environment variable clicked on a task card. */
+function handleTaskNavigate(target: { section: 'scripts' | 'environments'; id: string }) {
+  if (target.section === 'scripts') {
+    pendingScriptId.value = target.id
+    pendingEnvironmentId.value = null
+    activeSection.value = 'scripts'
+  } else {
+    pendingEnvironmentId.value = target.id
+    pendingScriptId.value = null
+    activeSection.value = 'environments'
+  }
+}
+
 /** Routes each plugin feature to its existing application section without interpreting host payloads as commands. */
 function handlePluginEnter(action: { code: string }) {
+  pendingScriptId.value = null
+  pendingEnvironmentId.value = null
   activeSection.value = resolvePluginSection(action.code)
 }
 
@@ -253,7 +289,7 @@ function showFeedback(type: 'success' | 'error', message: string) {
           type="button"
           :class="['app-nav__item', { 'app-nav__item--active': activeSection === section.id }]"
           :aria-current="activeSection === section.id ? 'page' : undefined"
-          @click="activeSection = section.id"
+          @click="navigateSection(section.id)"
         >
           <span class="app-nav__icon" aria-hidden="true"><component :is="section.icon" /></span>
           <span class="app-nav__label">{{ section.label }}</span>
@@ -283,7 +319,7 @@ function showFeedback(type: 'success' | 'error', message: string) {
             <div class="scheduler-hint">
               <p class="scheduler-hint__title">{{ schedulerStatusView.label }}</p>
               <p class="scheduler-hint__desc">{{ schedulerStatusView.description }}</p>
-              <p class="scheduler-hint__note">定时任务仅在 Scripty 插件存活期间调度，插件进程终止或 ZTools 退出后调度将停止。数据保存在当前设备。</p>
+              <p class="scheduler-hint__note">已同步到 ZTools 定时任务的任务由主程序调度，插件退出后仍可触发；未同步任务或宿主不支持时仅在插件存活期间调度。数据保存在当前设备。</p>
             </div>
           </ZPopover>
         </div>
@@ -296,13 +332,14 @@ function showFeedback(type: 'success' | 'error', message: string) {
         v-if="activeSection === 'tasks'"
         :request-confirmation="confirm"
         @feedback="showFeedback"
+        @navigate="handleTaskNavigate"
       />
 
-      <ScriptsView v-else-if="activeSection === 'scripts'" :request-confirmation="confirm" @feedback="showFeedback" />
+      <ScriptsView v-else-if="activeSection === 'scripts'" :request-confirmation="confirm" :focus-script-id="pendingScriptId" @feedback="showFeedback" />
 
       <DependenciesView v-else-if="activeSection === 'dependencies'" :request-confirmation="confirm" @feedback="showFeedback" />
 
-      <EnvironmentsView v-else-if="activeSection === 'environments'" :request-confirmation="confirm" @feedback="showFeedback" />
+      <EnvironmentsView v-else-if="activeSection === 'environments'" :request-confirmation="confirm" :focus-environment-id="pendingEnvironmentId" @feedback="showFeedback" />
 
       <HistoryView v-else-if="activeSection === 'history'" :request-confirmation="confirm" @feedback="showFeedback" />
 
@@ -324,98 +361,129 @@ function showFeedback(type: 'success' | 'error', message: string) {
 <style scoped lang="scss">
 .app-shell {
   display: grid;
-  grid-template-columns: 224px minmax(0, 1fr);
-  min-width: 800px;
+  grid-template-columns: 204px minmax(0, 1fr);
+  min-width: 0;
   height: 100vh;
 }
 
 .app-sidebar {
+  position: relative;
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 0;
-  padding: 20px 14px;
-  border-right: 1px solid var(--divider-color);
-  background: var(--card-bg);
+  background: var(--surface-sidebar);
+  user-select: none;
 }
 
 .app-nav {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   min-height: 0;
-  /* horizontal padding reserves room for the focus ring on nav buttons,
-     otherwise `overflow-y: auto` clips the ring on the left/right edges. */
-  padding: 8px;
+  padding: 12px 10px;
   overflow-y: auto;
 }
 
+.app-nav::-webkit-scrollbar-thumb {
+  background-color: transparent !important;
+}
+
+.app-nav:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-secondary) 30%, transparent) !important;
+}
+
 .app-nav__item {
-  display: flex;
+  position: relative;
+  display: inline-flex;
+  width: 100%;
+  height: 40px;
+  flex: 0 0 auto;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
+  justify-content: flex-start;
+  gap: 11px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 10px;
   background: transparent;
   color: var(--text-color);
   font-size: 14px;
+  font-weight: 400;
+  line-height: 1;
   text-align: left;
   cursor: pointer;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  outline: none;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.app-nav__item:hover {
+  background: color-mix(in srgb, var(--text-color) 5%, transparent);
+}
+
+.app-nav__item:focus-visible {
+  box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--plugin-primary-color) 42%, transparent);
 }
 
 .app-nav__icon {
   display: inline-flex;
+  flex: 0 0 auto;
   align-items: center;
   justify-content: center;
-  flex: 0 0 auto;
-  color: var(--text-secondary);
+  color: var(--text-color);
+  transition: color 0.15s ease;
 }
 
 .app-nav__icon :deep(svg) {
+  display: block;
   width: 18px;
   height: 18px;
+  flex-shrink: 0;
 }
 
 .app-nav__label {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.app-nav__item:hover {
-  background: var(--hover-bg);
-}
-
-.app-nav__item:hover .app-nav__icon {
-  color: var(--text-color);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .app-nav__item--active {
-  background: var(--primary-light-bg);
-  color: var(--primary-color);
-  font-weight: 600;
+  background: var(--surface-primary);
+  color: var(--plugin-primary-color);
+  font-weight: 500;
+}
+
+.app-nav__item--active:hover {
+  background: var(--surface-primary-strong);
 }
 
 .app-nav__item--active .app-nav__icon {
-  color: var(--primary-color);
+  color: var(--plugin-primary-color);
 }
 
 .app-sidebar__footer {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding-top: 14px;
+  padding: 10px;
   border-top: 1px solid var(--divider-color);
 }
 
 .scheduler-status {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 10px;
   color: var(--text-secondary);
   font-size: 12px;
   white-space: nowrap;
+  transition: background-color 0.15s ease;
+}
+
+.scheduler-status:hover {
+  background: color-mix(in srgb, var(--text-color) 5%, transparent);
 }
 
 .scheduler-status__dot {
@@ -497,7 +565,8 @@ function showFeedback(type: 'success' | 'error', message: string) {
   display: flex;
   min-width: 0;
   min-height: 0;
-  padding: 0 36px;
+  padding: 0 20px;
+  background: var(--surface-main);
   overflow: hidden;
 }
 
@@ -517,16 +586,35 @@ function showFeedback(type: 'success' | 'error', message: string) {
 
 @media (max-width: 760px) {
   .app-shell {
-    grid-template-columns: 176px minmax(0, 1fr);
+    grid-template-columns: 168px minmax(0, 1fr);
   }
 
-  .app-sidebar {
-    padding: 16px 10px;
+  .app-nav {
+    padding: 10px 8px;
+  }
+
+  .app-nav__item {
+    height: 36px;
+    padding: 0 10px;
+    font-size: 13px;
+  }
+
+  .app-nav__icon :deep(svg) {
+    width: 16px;
+    height: 16px;
   }
 
   .app-main {
-    padding-right: 24px;
-    padding-left: 24px;
+    padding-right: 12px;
+    padding-left: 12px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-nav__item,
+  .app-nav__icon,
+  .scheduler-status {
+    transition: none;
   }
 }
 </style>

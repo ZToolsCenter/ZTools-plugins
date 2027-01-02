@@ -57,6 +57,7 @@ export type ErrorCode =
   | 'TOKEN_EXPIRED'
   | 'CONFIRMATION_REQUIRED'
   | 'SCHEDULER_UNAVAILABLE'
+  | 'SCHEDULE_SYNC_FAILED'
   | 'PLUGIN_SHUTTING_DOWN'
   | 'INTERNAL_ERROR'
 
@@ -153,6 +154,7 @@ export interface TaskDraft {
   timeoutMs: number | null
   enabled: boolean
   concurrency: ConcurrencyConfig
+  environmentIds: EntityId[]
 }
 
 export type CreateTaskInput = TaskDraft
@@ -322,12 +324,30 @@ export interface BackupsApi {
   ): Promise<Result<BackupImportSummary>>
 }
 
+/** ZTools host-scheduled task availability and sync coverage for Scripty's scheduled tasks. */
+export interface HostScheduleState {
+  available: boolean
+  managedTaskIds: EntityId[]
+  unscheduledTaskIds: EntityId[]
+}
+
+/** Result of requesting ZTools host registration for pending scheduled tasks. */
+export interface HostScheduleSyncResult {
+  available: boolean
+  synced: number
+  cancelled: boolean
+  failed: number
+  state: HostScheduleState
+}
+
 /** Read-only runtime scheduler state and optional future host-integration operations. */
 export interface AppApi {
   initialize?(): Promise<Result<AppSnapshot>>
   getSchedulerStatus(): Promise<Result<SchedulerStatus>>
   subscribeSchedulerStatus(listener: (status: SchedulerStatus) => void): () => void
   openDataDirectory?(): Promise<Result<void>>
+  getHostScheduleState?(): Promise<Result<HostScheduleState>>
+  syncHostSchedules?(): Promise<Result<HostScheduleSyncResult>>
 }
 
 /** Managed script and directory operations constrained to Scripty's data root. */

@@ -2,6 +2,25 @@
 
 const { CronExpressionParser } = require('cron-parser')
 
+/** Special schedule marker: run once on the first plugin startup of each local day. */
+const DAILY_ONCE_SCHEDULE = '@daily-once'
+
+/** Returns the local calendar-day key (YYYY-MM-DD) used to refresh daily schedules. */
+function getLocalDayKey(date) {
+  const pad = value => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/** Returns the next local midnight instant strictly after the supplied date. */
+function getNextLocalMidnight(date) {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1, 0, 0, 0, 0)
+}
+
+/** True when a schedule value selects the once-per-day first-startup schedule. */
+function isDailyOnceSchedule(cron) {
+  return typeof cron === 'string' && cron.trim() === DAILY_ONCE_SCHEDULE
+}
+
 /**
  * Parses a standard five-field Cron expression with optional parser dates for deterministic scheduling.
  * Null is reserved for manual-only tasks; malformed or non-five-field values return null.
@@ -17,9 +36,16 @@ function parseFivePartCron(cron, options = {}) {
   }
 }
 
-/** Accepts null for manual-only tasks or an expression parsed by the shared five-field boundary. */
+/** Accepts null for manual-only tasks, the daily-once marker, or a parsed five-field Cron. */
 function isValidFivePartCron(cron) {
-  return cron === null || parseFivePartCron(cron) !== null
+  return cron === null || isDailyOnceSchedule(cron) || parseFivePartCron(cron) !== null
 }
 
-module.exports = { isValidFivePartCron, parseFivePartCron }
+module.exports = {
+  DAILY_ONCE_SCHEDULE,
+  getLocalDayKey,
+  getNextLocalMidnight,
+  isDailyOnceSchedule,
+  isValidFivePartCron,
+  parseFivePartCron
+}

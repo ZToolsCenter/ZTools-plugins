@@ -363,9 +363,9 @@ defineExpose({
   flex-direction: column;
   gap: 2px;
   padding: 4px;
-  border: 1px solid var(--border-color);
   border-radius: 12px;
-  background: var(--card-bg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .ztree__empty {
@@ -391,12 +391,12 @@ defineExpose({
 }
 
 :deep(.ztree-node__row:hover) {
-  background: var(--hover-bg);
+  background: var(--surface-hover);
 }
 
 :deep(.ztree-node__row--selected) {
-  background: var(--primary-light-bg);
-  color: var(--primary-color);
+  background: var(--surface-primary);
+  color: var(--plugin-primary-color);
 }
 
 :deep(.ztree-node__row--disabled) {
@@ -410,7 +410,7 @@ defineExpose({
 }
 
 :deep(.ztree-node__row:focus-visible) {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary-color) 55%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--plugin-primary-color) 55%, transparent);
 }
 
 /* inline rename input rendered in place of the static label.
@@ -456,7 +456,7 @@ defineExpose({
 }
 
 :deep(.ztree-node__icon--folder) {
-  color: color-mix(in srgb, var(--primary-color) 70%, var(--text-secondary));
+  color: color-mix(in srgb, var(--plugin-primary-color) 70%, var(--text-secondary));
 }
 
 :deep(.ztree-node__label) {

@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue'
 import type { BackupImportMode, ExportPreview, ImportChangePreview, ImportPackagePreview, SensitiveExportConfirmation } from '../types/api'
 import type { ExportOptions } from '../types/domain'
+import AppIcon from './AppIcon.vue'
 
 const emit = defineEmits<{
   (event: 'feedback', type: 'success' | 'error', message: string): void
@@ -239,7 +240,8 @@ onBeforeUnmount(() => {
       <div>
         <h2 id="backup-heading">备份与迁移</h2>
       </div>
-      <ZButton type="primary" :loading="operation === 'preview'" :disabled="!previewAvailable || operation !== null" @click="generatePreview">
+      <ZButton type="default" :loading="operation === 'preview'" :disabled="!previewAvailable || operation !== null" @click="generatePreview">
+        <template #icon><AppIcon name="download" :size="15" /></template>
         导出备份
       </ZButton>
     </div>
@@ -256,6 +258,7 @@ onBeforeUnmount(() => {
         <p>选择 ZIP 后会在临时目录完整校验，不会修改当前脚本、任务或设置。</p>
       </div>
       <ZButton :loading="operation === 'import-validation'" :disabled="operation !== null" @click="validateImportBackup">
+        <template #icon><AppIcon name="upload" :size="15" /></template>
         选择并校验备份
       </ZButton>
       <ZModal v-model:show="importPreviewModalVisible" :mask-closable="false" trap-focus auto-focus>
@@ -303,21 +306,21 @@ onBeforeUnmount(() => {
   margin: 0 0 18px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: var(--info-light-bg);
+  background: var(--surface-info);
   color: var(--text-secondary);
   line-height: 1.6;
 }
 
 .backup-risk {
   border-left: 3px solid var(--warning-color);
-  background: var(--warning-light-bg);
+  background: var(--surface-warning);
 }
 
 .backup-preview {
   padding: 20px;
-  border: 1px solid var(--border-color);
   border-radius: 14px;
-  background: var(--card-bg);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .backup-preview--modal {
@@ -366,12 +369,12 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 14px 20px;
-  margin-top: 24px;
-  padding: 20px;
-  border: 1px solid var(--border-color);
-  border-radius: 14px;
-  background: var(--card-bg);
+  gap: 12px 16px;
+  margin-top: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-card);
 }
 
 .backup-import h3,

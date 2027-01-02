@@ -40,7 +40,8 @@ const {
 } = require('./file-repositories')
 const {
   MetadataRepository,
-  RepositoryError
+  RepositoryError,
+  atomicWriteJson
 } = require('./metadata-repository')
 const { createAppApi } = require('./app-service')
 const { writeBackupArchive } = require('./backup-archive')
@@ -54,6 +55,7 @@ const { createInterpreterResolver } = require('./interpreter-resolver')
 const { createRunService, recoverInterruptedRuns } = require('./run-service')
 const { createSchedulerService, registerSchedulerLifecycle } = require('./scheduler-service')
 const { createScriptsApi } = require('./script-service')
+const { createHostSchedulerBridge } = require('./host-scheduler')
 const { createSettingsApi } = require('./settings-service')
 const { createTasksApi } = require('./task-service')
 const { registerScriptyMcpTools } = require('./mcp-tools')
@@ -98,11 +100,47 @@ const interpreterResolver = createInterpreterResolver({
 })()
 const dependencyService = createDependencyService(dataPaths.root, metadataRepository, interpreterResolver)
 dependencyService.initialize()
+/** Persists the local day key of each daily-once task so restarts on the same day do not re-run it. */
+function createDailyOnceStateStore(filePath) {
+  let state = {}
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'))
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      state = Object.fromEntries(Object.entries(parsed).filter(([, value]) => typeof value === 'string'))
+    }
+  } catch {}
+  return {
+    /** Returns the last local day key recorded for one task, or null when never run. */
+    get(taskId) {
+      return Object.prototype.hasOwnProperty.call(state, taskId) ? state[taskId] : null
+    },
+    /** Atomically records one task's run day while keeping the in-memory fallback consistent. */
+    set(taskId, dayKey) {
+      state = { ...state, [taskId]: dayKey }
+      try { atomicWriteJson(filePath, state) } catch {}
+    }
+  }
+}
+
+const dailyOnceState = createDailyOnceStateStore(path.join(dataPaths.metadata, 'daily-once-runs.json'))
 const runService = createRunService(metadataRepository, managedScriptRepository, logFileRepository, undefined, process.platform, undefined, interpreterResolver, dependencyService)
-const scheduler = createSchedulerService({ startScheduledRun: runService.startScheduled })
+const hostScheduler = createHostSchedulerBridge({
+  ztools: window.ztools,
+  metadataRepository,
+  startTask: taskId => runService.startScheduled(taskId)
+})
+const scheduler = createSchedulerService({
+  startScheduledRun: async taskId => {
+    // Host-managed schedules are delivered through ztools.scheduledTasks.on; skip the local timer copy.
+    if (await hostScheduler.isHostManaged(taskId)) return
+    return runService.startScheduled(taskId)
+  },
+  getDailyRunDay: taskId => dailyOnceState.get(taskId),
+  setDailyRunDay: (taskId, dayKey) => dailyOnceState.set(taskId, dayKey)
+})
 scheduler.initialize(metadataRepository.read('tasks'))
 registerSchedulerLifecycle(window.ztools, scheduler)
-const tasksApi = createTasksApi(metadataRepository, managedScriptRepository, scheduler, interpreterResolver, dependencyService)
+const tasksApi = createTasksApi(metadataRepository, managedScriptRepository, scheduler, interpreterResolver, dependencyService, hostScheduler)
 
 /** Creates a timestamped full portable backup in the fixed backups directory before overwrite restoration. */
 async function createAutomaticBackup() {
@@ -128,11 +166,12 @@ async function createAutomaticBackup() {
 }
 
 window.scripty = {
-  app: createAppApi(scheduler),
+  app: createAppApi(scheduler, hostScheduler),
   backups: createBackupsApi(metadataRepository, managedScriptRepository, {
     appVersion: require('../plugin.json').version,
     createAutomaticBackup,
     dataRoot: dataPaths.root,
+    hostScheduler,
     scheduler,
     ztools: window.ztools
   }),
