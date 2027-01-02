@@ -26,6 +26,12 @@ export interface TodoIndexTable {
 export interface BuildDoneTreeOptions {
   /** 是否按子树内最新完成时间倒序排列根节点。 */
   sortRootsByCompletedAt?: boolean
+  /**
+   * 已完成节点下尚未完成的子分支也要展示出来时的过滤函数。
+   * 传入后，已完成根任务的后代即使仍为待处理也会作为真实节点渲染；
+   * 遇到已完成后代即停止向下展开，避免跨时间分区重复渲染。
+   */
+  includePendingDescendants?: (item: TodoItem) => boolean
 }
 
 /**
@@ -91,14 +97,15 @@ function hasCompletedAncestorByIndex(
 }
 
 /**
- * 计算子树内真实（非占位）节点的最大完成时间戳。
+ * 计算子树内最新的任务完成时间戳。
  * @param node 树节点。
+ * @param includePlaceholders 是否把占位节点自身也算入（全部视图搜索时按整棵树排序使用）。
  * @returns 最新完成时间戳；不存在时返回 0。
  */
-function maxCompletedAt(node: TodoTreeNode): number {
-  let latest = !node.placeholder && node.item.completedAt ? node.item.completedAt : 0
+export function latestCompletedAt(node: TodoTreeNode, includePlaceholders = false): number {
+  let latest = (includePlaceholders || !node.placeholder) && node.item.completedAt ? node.item.completedAt : 0
   for (const child of node.children) {
-    const childLatest = maxCompletedAt(child)
+    const childLatest = latestCompletedAt(child, includePlaceholders)
     if (childLatest > latest) latest = childLatest
   }
   return latest
@@ -147,23 +154,17 @@ export function buildTodoTree(
 }
 
 /**
- * 构建「已完成」区域待办树；节点以 items 索引绑定。
- * 对于包含已完成子孙、但自身尚未完成（或不在当前筛选分区）的父级节点，保留为空圈占位节点以维持树结构。
- * @param items 全部任务（含待处理与已完成）。
- * @param include 当前分区需要真实展示的已完成任务过滤函数。
- * @param options 构树选项。
- * @returns 根节点数组。
+ * 根据真实展示的任务索引构建树，未命中的祖先以占位节点保留以维持层级。
+ * @param items 全部任务。
+ * @param parentIndexByIndex 父索引映射。
+ * @param realIndices 需要真实展示的任务索引集合。
+ * @returns 根节点数组；真实节点为空时返回空数组。
  */
-export function buildDoneTree(
+function buildTreeFromRealIndices(
   items: TodoItem[],
-  include: (item: TodoItem) => boolean,
-  options: BuildDoneTreeOptions = {},
+  parentIndexByIndex: Map<number, number | null>,
+  realIndices: Set<number>,
 ): TodoTreeNode[] {
-  const { parentIndexByIndex } = buildIndexTable(items)
-  const realIndices = new Set<number>()
-  for (let i = 0; i < items.length; i += 1) {
-    if (include(items[i])) realIndices.add(i)
-  }
   if (realIndices.size === 0) return []
 
   const includedIndices = new Set<number>(realIndices)
@@ -200,11 +201,70 @@ export function buildDoneTree(
     else roots.push(node)
   }
 
-  if (options.sortRootsByCompletedAt) {
-    roots.sort((a, b) => maxCompletedAt(b) - maxCompletedAt(a))
+  return roots
+}
+
+/**
+ * 构建「已完成」区域待办树；节点以 items 索引绑定。
+ * 对于包含已完成子孙、但自身尚未完成（或不在当前筛选分区）的父级节点，保留为空圈占位节点以维持树结构。
+ * @param items 全部任务（含待处理与已完成）。
+ * @param include 当前分区需要真实展示的已完成任务过滤函数。
+ * @param options 构树选项。
+ * @returns 根节点数组。
+ */
+export function buildDoneTree(
+  items: TodoItem[],
+  include: (item: TodoItem) => boolean,
+  options: BuildDoneTreeOptions = {},
+): TodoTreeNode[] {
+  const { parentIndexByIndex } = buildIndexTable(items)
+  const realIndices = new Set<number>()
+  for (let i = 0; i < items.length; i += 1) {
+    if (include(items[i])) realIndices.add(i)
+  }
+  if (realIndices.size === 0) return []
+
+  if (options.includePendingDescendants) {
+    const childrenByParent = new Map<number, number[]>()
+    for (const [index, parentIndex] of parentIndexByIndex) {
+      if (parentIndex === null) continue
+      const siblings = childrenByParent.get(parentIndex)
+      if (siblings) siblings.push(index)
+      else childrenByParent.set(parentIndex, [index])
+    }
+    const addPendingDescendants = (index: number): void => {
+      for (const childIndex of childrenByParent.get(index) ?? []) {
+        // 已完成的子节点由所在时间分区负责，避免同一节点跨分区分区重复出现。
+        if (items[childIndex].done) continue
+        if (options.includePendingDescendants?.(items[childIndex])) realIndices.add(childIndex)
+        addPendingDescendants(childIndex)
+      }
+    }
+    for (const index of [...realIndices]) {
+      if (items[index].done) addPendingDescendants(index)
+    }
   }
 
+  const roots = buildTreeFromRealIndices(items, parentIndexByIndex, realIndices)
+  if (options.sortRootsByCompletedAt) {
+    roots.sort((a, b) => latestCompletedAt(b) - latestCompletedAt(a))
+  }
   return roots
+}
+
+/**
+ * 构建「全部」分组待办树：include 命中的任务为真实节点，未命中的祖先保留为占位节点。
+ * @param items 全部任务（含待处理与已完成）。
+ * @param include 需要真实展示的任务过滤函数（例如搜索匹配）。
+ * @returns 根节点数组，尚未按排序字段重排。
+ */
+export function buildAllTree(items: TodoItem[], include: (item: TodoItem) => boolean): TodoTreeNode[] {
+  const { parentIndexByIndex } = buildIndexTable(items)
+  const realIndices = new Set<number>()
+  for (let i = 0; i < items.length; i += 1) {
+    if (include(items[i])) realIndices.add(i)
+  }
+  return buildTreeFromRealIndices(items, parentIndexByIndex, realIndices)
 }
 
 /**
@@ -236,6 +296,37 @@ export function findSiblings(roots: TodoTreeNode[], id: string): TodoItem[] | nu
     if (found) return found
   }
   return null
+}
+
+/**
+ * 收集指定任务及其所有后代的 id，结果保持 items 数组中的相对顺序。
+ * @param items 全部任务。
+ * @param rootId 起始任务 id。
+ * @returns 子树 id 数组；起始任务不存在时返回空数组。
+ */
+export function collectSubtreeIds(items: TodoItem[], rootId: string): string[] {
+  const { indexById, parentIndexByIndex } = buildIndexTable(items)
+  const rootIndex = indexById.get(rootId)
+  if (rootIndex === undefined) return []
+  const childrenByParent = new Map<number, number[]>()
+  for (const [index, parentIndex] of parentIndexByIndex) {
+    if (parentIndex === null) continue
+    const siblings = childrenByParent.get(parentIndex)
+    if (siblings) siblings.push(index)
+    else childrenByParent.set(parentIndex, [index])
+  }
+  const found = new Set<number>([rootIndex])
+  const stack = [rootIndex]
+  while (stack.length > 0) {
+    const current = stack.pop()
+    if (current === undefined) continue
+    for (const childIndex of childrenByParent.get(current) ?? []) {
+      if (found.has(childIndex)) continue
+      found.add(childIndex)
+      stack.push(childIndex)
+    }
+  }
+  return items.filter((_, index) => found.has(index)).map((item) => item.id)
 }
 
 /**
@@ -276,31 +367,50 @@ export function formatBranchLabel(depth: number, siblingIndex: number): string {
   return toAlphaLabel(safeIndex, false)
 }
 
-/**
- * 按先序收集当前节点及其所有子分支中的真实待办文本（自动跳过占位节点）。
- * @param node 起始树节点。
- * @returns 文本数组。
- */
-export function collectSubtreeTexts(node: TodoTreeNode): string[] {
-  const texts: string[] = []
-  const walk = (current: TodoTreeNode): void => {
-    if (!current.placeholder) texts.push(current.item.text)
-    for (const child of current.children) walk(child)
-  }
-  walk(node)
-  return texts
+/** 分支复制中的单条编号记录。 */
+interface NumberedBranchEntry {
+  /** 相对起始节点的层级（起始节点为 0）。 */
+  depth: number
+  /** 节点前缀编号：根节点为空，其后按层级循环使用数字、大写字母、小写字母（1、A、a、1…）。 */
+  label: string
+  /** 待办原文。 */
+  text: string
 }
 
 /**
- * 将子分支文本数组格式化为剪贴板文本。
- * @param texts 待办文本数组。
- * @param multiline true：每项独占一行（保留原文本换行）；false：多行合并为一行（以「；」分隔）。
- * @returns 格式化后的复制文本。
+ * 将当前节点及其所有子分支格式化为带前缀编号的剪贴板文本。
+ * 根待办不加前缀；一级子待办前加数字（1.、2.…），二级子待办前加大写字母（A.、B.…），
+ * 三级子待办前加小写字母（a.、b.…），再往下一层回到数字，依此循环；同级使用各自在同级中的序号。
+ * 占位节点不作为正文输出，只帮助维持层级。多行模式下每层缩进两个空格，
+ * 单行模式下用「；」连接。待办自身的换行在单行模式合并为空格，多行模式原样保留。
+ * @param node 起始树节点。
+ * @param multiline 是否每项独占一行。
+ * @returns 带前缀编号的复制文本。
  */
-export function formatBranchText(texts: string[], multiline: boolean): string {
-  if (multiline) return texts.join('\n')
-  return texts
-    .map((text) => text.replace(/\s*\r?\n\s*/g, ' ').trim())
-    .filter(Boolean)
-    .join('；')
+export function formatNumberedBranchText(node: TodoTreeNode, multiline: boolean): string {
+  const entries: NumberedBranchEntry[] = []
+  const walk = (current: TodoTreeNode, depth: number, siblingIndex: number): void => {
+    if (!current.placeholder) {
+      entries.push({
+        depth,
+        label: formatBranchLabel(depth, siblingIndex),
+        text: current.item.text,
+      })
+      current.children.forEach((child, index) => {
+        walk(child, depth + 1, index)
+      })
+      return
+    }
+    current.children.forEach((child, index) => {
+      walk(child, depth, index)
+    })
+  }
+  walk(node, 0, 0)
+  const formatEntry = (entry: NumberedBranchEntry, compact: boolean): string => {
+    const text = compact ? entry.text.replace(/\s*\r?\n\s*/g, ' ').trim() : entry.text
+    const prefix = entry.label ? `${entry.label}. ` : ''
+    return `${multiline ? '  '.repeat(entry.depth) : ''}${prefix}${text}`
+  }
+  if (multiline) return entries.map((entry) => formatEntry(entry, false)).join('\n')
+  return entries.map((entry) => formatEntry(entry, true)).join('；')
 }

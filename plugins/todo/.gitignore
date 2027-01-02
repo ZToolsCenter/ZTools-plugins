@@ -19,6 +19,11 @@
 !docs/
 !docs/**
 
+# git-worknode 工作节点（单项目规则、进度、交接与决策）
+!.ai/
+!.ai/**
+!AGENTS.md
+
 # 可安装插件目录：清单、Logo、preload 必须提交
 !src-ztools/
 !src-ztools/**
@@ -30,10 +35,14 @@ node_modules/
 test-results/
 playwright-report/
 coverage/
+# 真实宿主调试截图与记录可能包含个人待办数据，禁止入库
+screenshots/real-ztools-*.png
+docs/REAL-ZTOOLS-TEST-*.md
 src-ztools.zip
 .env
 .env.*
 *.log
 .DS_Store
+.mnemon/
 .vscode/
 .idea/
