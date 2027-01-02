@@ -1,11 +1,19 @@
 import { useState, useRef, useEffect, useCallback, type ReactNode } from 'react'
-import { FiLock, FiUnlock, FiAlertTriangle, FiCheck, FiChevronRight } from 'react-icons/fi'
+import { FiLock, FiUnlock, FiAlertTriangle, FiCheck, FiChevronRight, FiArrowUp, FiArrowDown } from 'react-icons/fi'
 import './index.css'
 import { searchProcesses } from './search'
-import { groupProcesses, type ProcessGroup } from './groupProcesses'
+import {
+  groupProcesses,
+  sortProcessGroups,
+  type ProcessGroup,
+  type ProcessSortKey,
+  type SortDirection
+} from './groupProcesses'
 import { useProcessData } from './useProcessData'
 import { useProcessIcons, iconInitial } from './useProcessIcons'
 import { basename, isPathLike, normalizePath } from './fileLock'
+import { formatMemory } from './memory'
+import PortTags from './PortTags'
 
 interface Props {
   keyword: string
@@ -55,6 +63,8 @@ export default function ProcessManager({ keyword }: Props) {
   const [toast, setToast] = useState('')
   const [killModal, setKillModal] = useState<KillTarget | null>(null)
   const [killing, setKilling] = useState(false)
+  const [sortKey, setSortKey] = useState<ProcessSortKey>('default')
+  const [sortDir, setSortDir] = useState<SortDirection>('asc')
   const [groupOverrides, setGroupOverrides] = useState<{ keyword: string; keys: Set<string> }>({
     keyword: '',
     keys: new Set()
@@ -233,8 +243,22 @@ export default function ProcessManager({ keyword }: Props) {
     confirmKill(pid, name, isHolder)
   }, [confirmKill])
 
+  const selectSort = useCallback((key: ProcessSortKey) => {
+    if (key === 'default') {
+      setSortKey('default')
+      setSortDir('asc')
+      return
+    }
+    if (sortKey === key) {
+      setSortDir(dir => dir === 'asc' ? 'desc' : 'asc')
+      return
+    }
+    setSortKey(key)
+    setSortDir(key === 'memory' ? 'desc' : 'asc')
+  }, [sortKey])
+
   const filtered = searchProcesses(keyword, processes)
-  const groups = groupProcesses(filtered)
+  const groups = sortProcessGroups(groupProcesses(filtered), sortKey, sortDir)
   const searching = keyword.trim().length > 0
   const overrideKeys = groupOverrides.keyword === keyword ? groupOverrides.keys : null
 
@@ -268,16 +292,19 @@ export default function ProcessManager({ keyword }: Props) {
               <span className="pm-tag pm-tag-name" title={p.name} onClick={() => copy(p.name)}>{p.name}</span>
             </span>
             <span className="pm-tag pm-tag-pid" onClick={() => copy(String(p.pid))}>{p.pid}</span>
+            <span
+              className="pm-tag pm-tag-mem"
+              title={`内存（工作集）${formatMemory(p.workingSetSize)} · 私有提交 ${formatMemory(p.privatePageCount)}`}
+              onClick={() => copy(formatMemory(p.workingSetSize))}
+            >
+              {formatMemory(p.workingSetSize)}
+            </span>
             {p.path ? (
               <span className="pm-path" onClick={() => copy(p.path)} title={p.path}>{p.path}</span>
             ) : null}
           </div>
           {p.ports.length > 0 && (
-            <div className="pm-tags">
-              {p.ports.map(port => (
-                <span key={port} className="pm-tag pm-tag-port" onClick={() => copy(String(port))}>{port}</span>
-              ))}
-            </div>
+            <PortTags ports={p.ports} onCopy={port => copy(String(port))} />
           )}
         </div>
         {p.path ? (
@@ -327,6 +354,13 @@ export default function ProcessManager({ keyword }: Props) {
                 </span>
               </span>
               <span className="pm-group-count" title={`${count} 个进程`}>{count} 个</span>
+              <span
+                className="pm-tag pm-tag-mem"
+                title={`${count} 个进程内存合计 ${formatMemory(group.workingSetSize)} · 私有提交 ${formatMemory(group.privatePageCount)}`}
+                onClick={(e) => { e.stopPropagation(); copy(formatMemory(group.workingSetSize)) }}
+              >
+                {formatMemory(group.workingSetSize)}
+              </span>
               {group.path ? (
                 <span
                   className="pm-path"
@@ -338,17 +372,7 @@ export default function ProcessManager({ keyword }: Props) {
               ) : null}
             </div>
             {group.ports.length > 0 && (
-              <div className="pm-tags">
-                {group.ports.map(port => (
-                  <span
-                    key={port}
-                    className="pm-tag pm-tag-port"
-                    onClick={(e) => { e.stopPropagation(); copy(String(port)) }}
-                  >
-                    {port}
-                  </span>
-                ))}
-              </div>
+              <PortTags ports={group.ports} onCopy={port => copy(String(port))} stopPropagation />
             )}
           </div>
         </div>
@@ -763,6 +787,37 @@ export default function ProcessManager({ keyword }: Props) {
             ? (lockMode === 'handles' ? '右键 Kill 会释放句柄' : '右键 Kill 会解除占用')
             : '点击字段复制 · 右键 Kill · 粘贴路径查占用'}
         </span>
+        {!lockView && (
+          <div className="pm-sort" role="group" aria-label="排序方式">
+            <button
+              type="button"
+              className={sortKey === 'default' ? 'active' : ''}
+              aria-pressed={sortKey === 'default'}
+              title="默认排序"
+              onClick={() => selectSort('default')}
+            >
+              默认
+            </button>
+            <button
+              type="button"
+              className={sortKey === 'name' ? 'active' : ''}
+              aria-pressed={sortKey === 'name'}
+              title="按名称排序，再次点击切换升降序"
+              onClick={() => selectSort('name')}
+            >
+              名称{sortKey === 'name' && (sortDir === 'asc' ? <FiArrowUp size={10} /> : <FiArrowDown size={10} />)}
+            </button>
+            <button
+              type="button"
+              className={sortKey === 'memory' ? 'active' : ''}
+              aria-pressed={sortKey === 'memory'}
+              title="按内存占用排序，再次点击切换升降序"
+              onClick={() => selectSort('memory')}
+            >
+              内存{sortKey === 'memory' && (sortDir === 'desc' ? <FiArrowDown size={10} /> : <FiArrowUp size={10} />)}
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="pm-context" aria-live="polite">{renderContext()}</div>

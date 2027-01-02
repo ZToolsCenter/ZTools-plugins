@@ -5,6 +5,8 @@ interface ProcessRaw {
   name: string
   pid: number
   path: string
+  workingSetSize: number
+  privatePageCount: number
 }
 
 interface PortEntry {
@@ -58,6 +60,8 @@ interface ProcessInfo {
   name: string
   path: string
   ports: number[]
+  workingSetSize: number
+  privatePageCount: number
 }
 
 interface Services {

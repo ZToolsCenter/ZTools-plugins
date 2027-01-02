@@ -15,7 +15,9 @@ function mergeData(rawList: ProcessRaw[], rawPorts: PortEntry[]): ProcessInfo[] 
     pid: p.pid,
     name: p.name,
     path: p.path,
-    ports: portMap[p.pid] || []
+    ports: portMap[p.pid] || [],
+    workingSetSize: p.workingSetSize || 0,
+    privatePageCount: p.privatePageCount || 0
   }))
 }
 
