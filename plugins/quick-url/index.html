@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>网址快开</title>
+  <link rel="icon" href="logo.png" type="image/png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="url-shell">
+    <h1 class="visually-hidden">网址快开</h1>
+
+    <section class="composer-panel" aria-label="网址输入与快捷操作">
+      <form id="url-form" class="composer-form" novalidate>
+        <div class="input-wrap">
+          <label for="url-input" class="visually-hidden">输入网址、IP、端口或本地网页文件路径</label>
+          <input
+            id="url-input"
+            class="url-input"
+            type="text"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="输入网址、localhost:5173、192.168.1.1、:8080 或本地 .html 文件路径"
+          >
+          <button
+            type="button"
+            id="clear-input-btn"
+            class="input-clear-btn"
+            aria-label="清空输入框"
+            title="清空输入"
+            hidden
+          >
+            <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
+              <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="composer-bar">
+          <div id="target-preview" class="target-preview" data-state="empty" aria-live="polite">
+            <span id="target-badge" class="target-badge">支持全类型</span>
+            <span id="target-display" class="target-display">支持 http(s)、IP/端口、localhost、局域网及本地网页路径</span>
+          </div>
+
+          <div class="composer-actions">
+            <button
+              type="button"
+              id="bookmark-btn"
+              class="btn-secondary"
+              aria-disabled="true"
+              data-bookmarked="false"
+              title="收藏当前网址，下次仅按域名/端口/根文件夹快捷匹配 (Ctrl+D)"
+            >
+              <svg class="icon-star-outline" aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                <path d="M8 2.2L9.75 5.75L13.65 6.32L10.82 9.08L11.49 12.96L8 11.12L4.51 12.96L5.18 9.08L2.35 6.32L6.25 5.75L8 2.2Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round"/>
+              </svg>
+              <svg class="icon-star-solid" aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                <path d="M8 2.2L9.75 5.75L13.65 6.32L10.82 9.08L11.49 12.96L8 11.12L4.51 12.96L5.18 9.08L2.35 6.32L6.25 5.75L8 2.2Z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>
+              </svg>
+              <span id="bookmark-btn-label">网址收藏</span>
+            </button>
+
+            <button
+              type="submit"
+              id="visit-btn"
+              class="btn-primary"
+              aria-disabled="true"
+              title="使用系统默认浏览器访问链接 (Enter)"
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
+                <path d="M5.5 10.5L11.5 4.5M7 4.5H11.5V9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <path d="M11.5 10.5V12.2A1.3 1.3 0 0 1 10.2 13.5H3.8A1.3 1.3 0 0 1 2.5 12.2V5.8A1.3 1.3 0 0 1 3.8 4.5H5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+              </svg>
+              <span>访问链接</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="token-strip" class="token-strip" hidden>
+          <span class="token-strip-label">快捷词</span>
+          <div id="token-chips" class="token-chips"></div>
+        </div>
+      </form>
+    </section>
+
+    <section class="bookmarks-section" aria-labelledby="bookmarks-heading">
+      <div class="bookmarks-header">
+        <div class="bookmarks-title-group">
+          <h2 id="bookmarks-heading" class="bookmarks-heading">网址收藏</h2>
+          <span id="bookmarks-count" class="bookmarks-count">0</span>
+
+          <div class="category-tabs" role="tablist" aria-label="收藏分类筛选">
+            <button type="button" role="tab" class="cat-tab" data-cat="all" aria-selected="true">全部</button>
+            <button type="button" role="tab" class="cat-tab" data-cat="web" aria-selected="false">网页</button>
+            <button type="button" role="tab" class="cat-tab" data-cat="service" aria-selected="false">本地服务</button>
+            <button type="button" role="tab" class="cat-tab" data-cat="local-file" aria-selected="false">本地文件</button>
+          </div>
+        </div>
+
+        <div class="filter-controls">
+          <div class="filter-input-wrap">
+            <svg class="filter-icon" aria-hidden="true" viewBox="0 0 16 16" fill="none">
+              <circle cx="7" cy="7" r="4.3" stroke="currentColor" stroke-width="1.35"/>
+              <path d="M10.3 10.3L13.5 13.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/>
+            </svg>
+            <label for="filter-input" class="visually-hidden">按域名、端口、根文件夹或备注筛选收藏</label>
+            <input
+              id="filter-input"
+              class="filter-input"
+              type="search"
+              autocomplete="off"
+              autocapitalize="off"
+              spellcheck="false"
+              placeholder="搜域名 / 端口 / 文件夹"
+            >
+          </div>
+          <button type="button" id="clear-all-btn" class="clear-all-btn" aria-disabled="true" title="清空全部收藏">清空</button>
+        </div>
+      </div>
+
+      <ol id="bookmark-list" class="bookmark-list"></ol>
+
+      <div id="bookmarks-empty" class="bookmarks-empty">
+        <p id="empty-primary" class="empty-primary">暂无网址收藏，在 ZTools 输入框直接点「网址收藏」按钮或在此添加。</p>
+        <p id="empty-hints" class="empty-hints">收藏后会自动注册快捷按钮：输入域名、端口或本地根文件夹名即可命中，自动屏蔽 http 与系统路径。</p>
+        <div id="empty-examples" class="empty-examples">
+          <button type="button" class="example-chip" data-fill="localhost:5173/admin">localhost:5173/admin</button>
+          <button type="button" class="example-chip" data-fill="192.168.1.1">192.168.1.1</button>
+          <button type="button" class="example-chip" data-fill="C:\Sites\demo-site\dist\index.html">demo-site\dist\index.html</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+
+  <!-- Native modal dialog (modern-web-guidance: dialog) -->
+  <dialog id="edit-dialog" class="edit-dialog" closedby="any" aria-labelledby="edit-dialog-title">
+    <form id="edit-form" class="edit-form" method="dialog" novalidate>
+      <div class="dialog-header">
+        <h1 id="edit-dialog-title" class="dialog-title">编辑网址收藏</h1>
+        <button type="button" id="edit-close-x" class="row-icon-btn" aria-label="关闭弹窗">
+          <svg aria-hidden="true" viewBox="0 0 16 16" fill="none">
+            <path d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="dialog-body">
+        <div class="field-group">
+          <label for="edit-title-input" class="field-label">显示名称 / 备注</label>
+          <input id="edit-title-input" class="field-input" type="text" autocomplete="off" placeholder="例如：公司内网后台">
+        </div>
+
+        <div class="field-group">
+          <label for="edit-url-input" class="field-label">目标地址（网址或本地网页路径）</label>
+          <input id="edit-url-input" class="field-input field-mono" type="text" autocomplete="off" spellcheck="false">
+        </div>
+
+        <div class="field-group">
+          <label for="edit-keywords-input" class="field-label">自定义快捷关键词（空格或逗号分隔）</label>
+          <input id="edit-keywords-input" class="field-input" type="text" autocomplete="off" placeholder="例如：后台 内网 erp">
+        </div>
+
+        <div class="field-group">
+          <span class="field-label">自动提取的精准匹配词（只读，已屏蔽 http 与系统路径）</span>
+          <div id="edit-auto-tokens" class="edit-auto-tokens"></div>
+        </div>
+
+        <p id="edit-error" class="edit-error" role="alert" hidden></p>
+      </div>
+
+      <div class="dialog-footer">
+        <button type="button" id="edit-cancel-btn" class="btn-secondary">取消</button>
+        <button type="submit" id="edit-save-btn" class="btn-primary" value="save">保存修改</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="lib/url-parser.js"></script>
+  <script src="lib/bookmarks.js"></script>
+  <script src="lib/dynamic-features.js"></script>
+  <script src="lib/search-engines.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
