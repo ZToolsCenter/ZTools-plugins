@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>Winc 最近项目</title>
+    <link rel="stylesheet" href="index.css" />
+  </head>
+  <body>
+    <div id="header">
+      <div id="summary">Winc 最近项目</div>
+      <div id="actions">
+        <button id="refresh" type="button" class="icon-button" title="刷新最近项目" aria-label="刷新最近项目">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M17.65 6.35A7.95 7.95 0 0 0 12 4a8 8 0 1 0 7.75 10h-2.1A6 6 0 1 1 12 6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35Z" />
+          </svg>
+        </button>
+        <button id="configure" type="button" class="icon-button" title="设置 Winc 可执行文件（winc.exe）" aria-label="设置 Winc 可执行文件">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.62l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96a7.1 7.1 0 0 0-1.62-.94L14.4 2.8a.48.48 0 0 0-.48-.4h-3.84a.48.48 0 0 0-.47.4l-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.48.48 0 0 0-.59.22L2.73 8.86a.48.48 0 0 0 .12.62l2.03 1.58c-.05.31-.08.65-.08.94s.03.63.08.94l-2.03 1.58a.49.49 0 0 0-.12.62l1.92 3.32c.12.22.38.31.59.22l2.39-.96c.49.38 1.03.7 1.62.94l.36 2.54c.04.23.24.4.47.4h3.84c.24 0 .44-.17.47-.4l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.62l-2.01-1.58ZM12 15.5A3.5 3.5 0 1 1 12 8a3.5 3.5 0 0 1 0 7.5Z" />
+          </svg>
+        </button>
+      </div>
+    </div>
+    <ul id="list" hidden></ul>
+    <div id="empty" hidden>
+      <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z" /></svg>
+      </div>
+      <div id="empty-title">没有找到 Winc 最近项目</div>
+      <div id="empty-hint">先在 Winc 中打开一个项目文件夹，再回来刷新。</div>
+    </div>
+    <pre id="diag" hidden></pre>
+    <script>
+      // Sandboxed renderer 可能没有 exports，预置对象以兼容旧版 ZTools。
+      if (typeof exports === "undefined") {
+        window.exports = {};
+      }
+    </script>
+    <script src="index.js"></script>
+  </body>
+</html>
