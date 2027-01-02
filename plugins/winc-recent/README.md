@@ -1,8 +1,6 @@
-# Winc 最近项目（ZTools 插件）
+﻿# Winc 最近项目（ZTools 插件）
 
 在 ZTools 里快速搜索并打开最近用 [Winc](https://winc.si) 打开过的项目文件夹。
-
-![预览](screenshots/01-preview.png)
 
 ## 功能
 
