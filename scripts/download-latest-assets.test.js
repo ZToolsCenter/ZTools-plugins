@@ -1,7 +1,7 @@
 import * as asar from '@electron/asar';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, WriteStream } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -540,6 +540,32 @@ test('addZpxDownloadUrlsToPluginsJson updates the original manifest and removes 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('ZPX compression waits for the last ASAR write even when the disk is slow', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ztools-zpx-slow-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const source = join(root, 'plugin');
+  const config = { name: 'slow', version: '1.0.0' };
+  const data = Buffer.from(JSON.stringify(config));
+  await mkdir(source);
+  await writeFile(join(source, 'plugin.json'), data);
+
+  // 让 ASAR 头部正常写入，延后唯一文件 plugin.json 的落盘。
+  const write = WriteStream.prototype._write;
+  let delayed = false;
+  t.mock.method(WriteStream.prototype, '_write', function (chunk, encoding, callback) {
+    if (this.path.endsWith('plugin.asar') && chunk.equals(data)) {
+      delayed = true;
+      setTimeout(() => write.call(this, chunk, encoding, callback), 30);
+      return;
+    }
+    write.call(this, chunk, encoding, callback);
+  });
+
+  const result = await packDirectoryAsZpx(source, join(root, 'slow.zpx'), [config]);
+  assert.ok(delayed);
+  assert.deepEqual(result.pluginConfig, config);
 });
 
 test('packDirectoryAsZpx creates a Brotli-compressed readable ASAR', async () => {

@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, unlink, writeFile 
 import { availableParallelism, tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { Readable } from 'node:stream';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
 import timers from 'node:timers/promises';
 import { execSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -450,7 +450,9 @@ export async function packDirectoryAsZpx(sourceDir, outputPath, references = [])
     validatePluginIdentity(pluginConfig, references, basename(outputPath));
 
     // ZPX 固定为“标准 ASAR + Brotli”，unpack 在客户端安装阶段处理。
-    await asar.createPackage(sourceDir, temporaryAsarPath);
+    const asarOutput = await asar.createPackage(sourceDir, temporaryAsarPath);
+    // createPackage 在调用 end() 后就返回，等写入完成再读取，避免压缩到截断的 ASAR。
+    await finished(asarOutput);
     await pipeline(
       createReadStream(temporaryAsarPath),
       createBrotliCompress({
