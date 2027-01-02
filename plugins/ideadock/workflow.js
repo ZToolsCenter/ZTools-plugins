@@ -389,25 +389,17 @@ async function execScript(i) {
   if (!s) return
   const text = $('editor').value
   if (!text.trim()) { showToast('编辑区无内容'); return }
+  const name = '执行脚本: ' + (s.name || '未命名')
   try {
     if (s.lang === 'python') {
       if (!window.textTool?.runPython) { showToast('Python 需要运行环境支持（uTools 插件环境）'); return }
-      const { python: pythonBin = '' } = loadRuntimeConfig()
-      const escaped = text.replace(/\\/g, '\\\\').replace(/"""/g, '\\"\\"\\"')
-      // 将用户代码包装为返回值的函数，和 JS 保持一致的 return 模式
-      const wrapped = `text = """${escaped}"""\ndef __script(text):\n${s.code.split('\n').map(l => '  ' + l).join('\n')}\nprint(__script(text))`
-      try {
-        const { stdout, stderr } = await window.textTool.runPython(wrapped, 30, pythonBin)
-        const result = (stdout || '').trimEnd()
-        if (!result && stderr) showToast('Python: ' + stderr.trim().split('\n').pop())
-        else applyOp('执行脚本: ' + (s.name || '未命名'), () => result)
-      } catch { showToast('Python 执行失败') }
+      await applyOp(name, () => execScriptStep(s, text))
       return
     }
     const fn = new Function('text', s.code)
     const result = fn(text)
     if (result !== undefined) {
-      applyOp('执行脚本: ' + (s.name || '未命名'), () => String(result))
+      applyOp(name, () => String(result))
     }
   } catch (err) { showToast('脚本错误: ' + err.message) }
 }

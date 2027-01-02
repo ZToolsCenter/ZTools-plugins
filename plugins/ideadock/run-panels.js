@@ -183,27 +183,19 @@ async function runPythonFormat() {
     showToast('格式化不可用（需在 uTools 环境中运行）')
     return
   }
-  const editor = $('editor')
-  const before = editor.value
-  // 去除所有行的公共前缀空白（dedent），保留相对缩进，避免顶层缩进导致 black 解析报错
-  const lines = before.split(/\r?\n/)
-  const minIndent = lines
-    .filter(l => l.trim().length > 0)
-    .reduce((min, l) => Math.min(min, l.match(/^[ \t]*/)[0].length), Infinity)
-  const dedented = minIndent > 0 ? lines.map(l => l.slice(minIndent)).join('\n') : before
   showToast('正在格式化...')
-  const { python: pythonBin = '' } = loadRuntimeConfig()
-  const { ok, result, error } = await window.textTool.formatPython(dedented, pythonBin)
-  if (ok) {
-    flushTyping()
-    pushUndo({ value: before, selectionStart: 0, selectionEnd: 0 })
-    editor.value = result
-    persistCurrent()
-    updateCount()
-    showUndo('代码格式化')
-  } else {
-    showUndo(null, error)
-  }
+  await applyOp('代码格式化', async before => {
+    // 保留相对缩进，避免顶层缩进导致 Black 解析报错。
+    const lines = before.split(/\r?\n/)
+    const minIndent = lines
+      .filter(line => line.trim())
+      .reduce((min, line) => Math.min(min, line.match(/^[ \t]*/)[0].length), Infinity)
+    const dedented = minIndent > 0 ? lines.map(line => line.slice(minIndent)).join('\n') : before
+    const { python: pythonBin = '' } = loadRuntimeConfig()
+    const { ok, result, error } = await window.textTool.formatPython(dedented, pythonBin)
+    if (!ok) throw new Error(error || '格式化失败')
+    return result
+  }, { wholeText: true })
 }
 
 let jsRunning = false

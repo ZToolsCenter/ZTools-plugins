@@ -31,7 +31,7 @@ function archiveFilenameForName(filename, name) {
   return dot > 0 ? `${name}${original.slice(dot)}` : name
 }
 
-function restoreBackupToArchive() {
+function restoreBackup() {
   if (!window.textTool?.importBackup || !window.textTool?.pickDirectory) {
     showToast('当前环境不支持恢复文档')
     return
@@ -51,24 +51,70 @@ function restoreBackupToArchive() {
     showToast('没有可恢复的文档')
     return
   }
-  const now = Date.now()
+  restoreBackupEntries(items)
+}
+
+function restoreBackupEntries(items) {
+  loadArchive()
+  const available = Math.max(0, ARCHIVE_LIMIT - archiveList.length)
+  const archiveCount = items.filter(item => item.source === 'archive').length
+  if (archiveCount > available) {
+    showToast(`备份包含 ${archiveCount} 条归档，当前只剩 ${available} 个空位`)
+    return false
+  }
+
+  flushTyping()
+  const current = getActiveSlot()
+  if (current) current.text = $('editor').value
   const usedArchiveNames = new Set(archiveList.map(item => item.name))
-  const restored = items.map((item, i) => {
-    const name = uniqueArchiveName(item.name || archiveNameFromFilename(item.filename), usedArchiveNames)
-    usedArchiveNames.add(name)
-    return {
-      id: now + i,
-      name,
+  let legacyArchiveSpaces = available - archiveCount
+  let legacyOverflow = 0
+  let slotId = nextSlotId()
+  const restoredSlots = []
+  const restoredArchives = []
+
+  for (const item of items) {
+    const legacy = !item.source
+    const backup = {
+      name: item.name || archiveNameFromFilename(item.filename),
       text: String(item.text || ''),
       lang: item.lang || '',
-      filename: archiveFilenameForName(item.filename || name, name),
-      time: now
+      filename: item.filename || ''
     }
-  })
-  archiveList.unshift(...restored)
-  saveArchive()
-  if (isResourceOpen() && storeGet(RESOURCE_TAB_KEY) === 'archive') renderArchive()
-  showToast(`已恢复 ${restored.length} 个文档到归档`)
+    if (item.source === 'slot' || (legacy && legacyArchiveSpaces === 0)) {
+      if (legacy) legacyOverflow++
+      restoredSlots.push({ ...backup, id: slotId++, named: legacy || !!item.named })
+      continue
+    }
+    if (legacy) {
+      legacyArchiveSpaces--
+      backup.name = uniqueArchiveName(backup.name, usedArchiveNames)
+      backup.filename = archiveFilenameForName(item.filename || backup.name, backup.name)
+    }
+    usedArchiveNames.add(backup.name)
+    restoredArchives.push(Number.isFinite(item.time) ? { ...backup, time: item.time } : backup)
+  }
+
+  const updatedSlots = slots.concat(restoredSlots)
+  if (restoredSlots.length && !storeSet(SLOTS_KEY, JSON.stringify(updatedSlots))) {
+    showToast('恢复失败：暂存槽保存失败')
+    return false
+  }
+  if (restoredArchives.length && !addArchiveEntries(restoredArchives)) {
+    if (restoredSlots.length && !storeSet(SLOTS_KEY, JSON.stringify(slots))) {
+      slots = updatedSlots
+      renderSlots()
+      showToast('仅恢复了暂存槽，归档保存失败')
+    }
+    return false
+  }
+  if (restoredSlots.length) {
+    slots = updatedSlots
+    renderSlots()
+  }
+  const legacyNote = legacyOverflow ? '（旧备份超出归档空位的文档已放入暂存）' : ''
+  showToast(`已恢复 ${restoredSlots.length} 个暂存槽和 ${restoredArchives.length} 条归档${legacyNote}`)
+  return true
 }
 
 // performBackup 定义在 export.js（在 archive.js 之后加载），故用箭头包裹，
@@ -78,9 +124,10 @@ if (backupBtn) backupBtn.addEventListener('click', () => performBackup())
 const archiveBackupBtn = $('btn-archive-backup')
 if (archiveBackupBtn) archiveBackupBtn.addEventListener('click', () => performBackup())
 const restoreBackupBtn = $('btn-restore-backup')
-if (restoreBackupBtn) restoreBackupBtn.addEventListener('click', restoreBackupToArchive)
+if (restoreBackupBtn) restoreBackupBtn.addEventListener('click', restoreBackup)
 
 const ARCHIVE_KEY = 'ideadock.archive'
+const ARCHIVE_LIMIT = 100
 let archiveList = []
 
 function loadArchive() {
@@ -93,6 +140,26 @@ function loadArchive() {
 
 function saveArchive() {
   storeSet(ARCHIVE_KEY, JSON.stringify(archiveList))
+}
+
+function addArchiveEntries(entries) {
+  loadArchive()
+  const available = Math.max(0, ARCHIVE_LIMIT - archiveList.length)
+  if (entries.length > available) {
+    showToast(available ? `归档只剩 ${available} 个空位，请减少数量` : `归档已满（${ARCHIVE_LIMIT} 条）`)
+    return false
+  }
+  const time = Date.now()
+  let id = archiveList.reduce((max, item) => Math.max(max, Number(item.id) || 0), time - 1)
+  const added = entries.map(entry => ({ time, ...entry, id: ++id }))
+  const updated = [...added, ...archiveList]
+  if (!storeSet(ARCHIVE_KEY, JSON.stringify(updated))) {
+    showToast('归档保存失败')
+    return false
+  }
+  archiveList = updated
+  if (isResourceOpen() && currentResourceTab === 'archive') renderArchive()
+  return true
 }
 
 function archiveItemName(text) {
@@ -108,6 +175,32 @@ function archiveTimestamp(ts) {
   const hh = String(d.getHours()).padStart(2, '0')
   const min = String(d.getMinutes()).padStart(2, '0')
   return `${mm}-${dd} ${hh}:${min}`
+}
+
+function restoreArchivedSlot(item) {
+  const index = archiveList.indexOf(item)
+  if (index < 0) return false
+  closeCompare()
+  flushTyping()
+  getActiveSlot().text = $('editor').value
+  const { name, text, lang, filename } = item
+  const slot = appendSlot({ name, text, lang, filename, named: true })
+  if (!storeSet(SLOTS_KEY, JSON.stringify(slots))) {
+    slots.pop()
+    showToast('暂存槽保存失败，归档已保留')
+    return false
+  }
+  const updated = archiveList.filter((_, position) => position !== index)
+  const moved = storeSet(ARCHIVE_KEY, JSON.stringify(updated))
+  if (moved) {
+    archiveList = updated
+    renderArchive()
+  }
+  bindSlotToPane(activePaneIndex, slot.id)
+  const slotStrip = $('slots')
+  slotStrip.scrollLeft = slotStrip.scrollWidth
+  if (!moved) showToast('已恢复到暂存槽，原归档仍保留')
+  return true
 }
 
 function renderArchive() {
@@ -152,12 +245,7 @@ function renderArchive() {
     const restoreBtn = document.createElement('button')
     restoreBtn.className = 'btn-mini'
     restoreBtn.textContent = '恢复'
-    restoreBtn.addEventListener('click', () => {
-      createSlotForPane(activePaneIndex, { name: item.name, named: true, text: item.text, lang: item.lang || '' })
-      archiveList.splice(i, 1)
-      saveArchive()
-      renderArchive()
-    })
+    restoreBtn.addEventListener('click', () => restoreArchivedSlot(item))
 
     const delBtn = document.createElement('button')
     delBtn.className = 'archive-del'
@@ -330,23 +418,40 @@ $('btn-workspace-pick').addEventListener('click', () => {
   renderWorkspaceRoot()
 })
 
-$('btn-archive').addEventListener('click', () => {
-  const text = $('editor').value
-  if (!text.trim()) { showToast('内容为空，无法归档'); return }
-  const slot = getActiveSlot()
-  const title = (slot.named && slot.name) ? slot.name : archiveItemName(text)
-  const item = { id: Date.now(), name: title, text, lang: $('lang-select').value, filename: slot.filename || '', time: Date.now() }
-  archiveList.unshift(item)
-  if (archiveList.length > 50) archiveList.pop()
-  saveArchive()
-  if (isResourceOpen() && storeGet(RESOURCE_TAB_KEY) === 'archive') renderArchive()
-  if (slots.length > 1) {
-    closeSlot(activeId)
-  } else {
+function archiveSlots(ids, { clearLast = false } = {}) {
+  const wanted = new Set(ids)
+  const entries = []
+  const archivedIds = []
+  for (const slot of slots) {
+    if (!wanted.has(slot.id)) continue
+    const text = slot.id === activeId ? $('editor').value : slot.text
+    if (!text.trim()) continue
+    entries.push({
+      name: (slot.named && slot.name) ? slot.name : archiveItemName(text),
+      text,
+      lang: slot.lang || '',
+      filename: slot.filename || ''
+    })
+    archivedIds.push(slot.id)
+  }
+  if (!entries.length) {
+    showToast('内容为空，无法归档')
+    return 0
+  }
+  if (!addArchiveEntries(entries)) return 0
+  if (clearLast && slots.length === 1) {
     flushTyping()
     $('editor').value = ''
     persistCurrent()
     updateCount()
+    if (isToolPanelOpen() && frActive()) frRunFind(true)
+  } else {
+    removeSlots(archivedIds)
   }
-  showToast('已归档：' + item.name)
-})
+  const skipped = wanted.size - entries.length
+  const message = entries.length === 1 && !skipped ? `已归档：${entries[0].name}` : `已归档 ${entries.length} 个文本槽`
+  showToast(skipped ? `${message}，跳过 ${skipped} 个空槽` : message)
+  return entries.length
+}
+
+$('btn-archive').addEventListener('click', () => archiveSlots([activeId], { clearLast: true }))

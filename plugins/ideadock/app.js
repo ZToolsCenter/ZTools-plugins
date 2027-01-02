@@ -19,8 +19,10 @@ function storeGet(key) {
 
 function storeSet(key, value) {
   const db = getDbStorage()
-  if (!db || typeof db.setItem !== 'function') return
-  try { db.setItem(key, value) } catch {}
+  if (!db || typeof db.setItem !== 'function') return false
+  try {
+    return db.setItem(key, value) !== false
+  } catch { return false }
 }
 
 function storeRemove(key) {
@@ -113,7 +115,7 @@ let slotDeleteUndo = null
 const FIND_HIGHLIGHT_TEXT_LIMIT = 120000
 const FIND_HIGHLIGHT_MATCH_LIMIT = 1000
 
-function loadSlots() {
+function loadSlots({ selectLatest = false } = {}) {
   try {
     const raw = storeGet(SLOTS_KEY)
     if (raw) slots = JSON.parse(raw)
@@ -121,8 +123,13 @@ function loadSlots() {
   if (!slots || slots.length === 0) {
     slots = [{ id: 1, name: '暂存1', text: '' }]
   }
-  activeId = parseInt(storeGet(ACTIVE_KEY), 10)
-  if (!slots.some(s => s.id === activeId)) activeId = slots[0].id
+  if (selectLatest) {
+    activeId = slots[slots.length - 1].id
+    storeSet(ACTIVE_KEY, String(activeId))
+  } else {
+    activeId = parseInt(storeGet(ACTIVE_KEY), 10)
+    if (!slots.some(s => s.id === activeId)) activeId = slots[0].id
+  }
 }
 
 function saveSlots() {
@@ -157,7 +164,11 @@ function loadSplitLayout() {
   } catch {}
   while (splitBindings.length < 4) splitBindings.push(null)
   splitBindings = splitBindings.map(id => slots.some(s => s.id === id) ? id : null)
-  splitBindings[0] = activeId
+  activePaneIndex = visiblePaneIndexForSlot(activeId)
+  if (activePaneIndex < 0) {
+    activePaneIndex = 0
+    splitBindings[0] = activeId
+  }
   const seen = new Set()
   splitBindings = splitBindings.map(id => {
     if (id == null) return null
@@ -218,7 +229,7 @@ function slotTitle(slot) {
   if (slot.named) return slot.name
   const text = slot.text.trim()
   if (!text) return slot.name
-  const firstLine = text.split(/\r?\n/)[0].trim()
+  const firstLine = text.split(/\r?\n/, 1)[0].trim()
   const title = firstLine || text
   return title.length > 8 ? title.slice(0, 8) + '…' : title
 }
@@ -253,7 +264,7 @@ function updateSlotsArrows() {
   right.classList.toggle('visible', wrap.scrollLeft < max - 1)
 }
 
-function renderSlots() {
+function renderSlots({ revealLatest = false } = {}) {
   const wrap = $('slots')
   wrap.innerHTML = ''
   slots.forEach(s => {
@@ -311,6 +322,7 @@ function renderSlots() {
   spacer.className = 'slots-end-spacer'
   spacer.setAttribute('aria-hidden', 'true')
   wrap.appendChild(spacer)
+  if (revealLatest) wrap.scrollLeft = wrap.scrollWidth
   updatePinButton()
   updateSlotsArrows()
 }
@@ -334,6 +346,16 @@ function updateSplitButtons() {
   document.querySelectorAll('.split-btn').forEach(btn => {
     btn.classList.toggle('active', parseInt(btn.dataset.cols, 10) === splitCols)
   })
+}
+
+function updatePanePreview(pane, slot) {
+  const wrap = pane?.querySelector('.pane-preview-wrap')
+  if (!wrap) return
+  const preview = wrap.querySelector('.pane-preview')
+  const numbers = wrap.querySelector('.pane-line-numbers')
+  wrap.title = slotTitle(slot)
+  preview.value = slot.text
+  renderTextareaLineNumbers(numbers, preview, slot.text.split(/\r?\n/).length, slot.text, !wrap.classList.contains('nowrap'))
 }
 
 function renderEditorPanes(focusEditor = false) {
@@ -361,15 +383,11 @@ function renderEditorPanes(focusEditor = false) {
     } else if (slot) {
       const previewWrap = document.createElement('div')
       previewWrap.className = 'pane-preview-wrap' + (wrapEnabled ? '' : ' nowrap')
-      previewWrap.title = slotTitle(slot)
-
-      const lines = slot.text === '' ? 1 : slot.text.split(/\r?\n/).length
       const nums = document.createElement('div')
       nums.className = 'line-numbers pane-line-numbers'
 
       const preview = document.createElement('textarea')
       preview.className = 'pane-preview'
-      preview.value = slot.text
       preview.readOnly = true
       preview.spellcheck = false
       preview.addEventListener('scroll', () => { nums.scrollTop = preview.scrollTop })
@@ -382,7 +400,7 @@ function renderEditorPanes(focusEditor = false) {
       previewWrap.appendChild(nums)
       previewWrap.appendChild(preview)
       pane.appendChild(previewWrap)
-      lineNumberJob = () => renderTextareaLineNumbers(nums, preview, lines, slot.text, wrapEnabled)
+      lineNumberJob = () => updatePanePreview(pane, slot)
     } else {
       const empty = document.createElement('div')
       empty.className = 'editor-placeholder'
@@ -527,14 +545,20 @@ function restoreDeletedSlot() {
   const snap = slotDeleteUndo
   slotDeleteUndo = null
   flushTyping()
-  const insertAt = Math.max(0, Math.min(snap.index, slots.length))
-  slots.splice(insertAt, 0, snap.slot)
-  if (snap.pinnedBounds) {
-    pinnedRecords.set(snap.slot.id, snap.pinnedBounds)
-    savePinned()
-    createNoteWindow(snap.slot, snap.pinnedBounds)
+  const blank = snap.replacement
+  if (blank && !blank.text && !blank.named && !blank.lang && !pinnedRecords.has(blank.id)) {
+    slots = slots.filter(slot => slot !== blank)
+    slotHistory.delete(blank.id)
   }
-  slotHistory.set(snap.slot.id, snap.history || { undo: [], redo: [] })
+  for (const { slot, index, history, pinnedBounds } of snap.removed) {
+    slots.splice(index, 0, slot)
+    if (history) slotHistory.set(slot.id, history)
+    if (pinnedBounds) {
+      pinnedRecords.set(slot.id, pinnedBounds)
+      createNoteWindow(slot, pinnedBounds)
+    }
+  }
+  savePinned()
   splitBindings = snap.splitBindings.slice(0, 4)
   while (splitBindings.length < 4) splitBindings.push(null)
   splitCols = snap.splitCols
@@ -548,10 +572,11 @@ function restoreDeletedSlot() {
   updateCount()
   hideUndo()
   applyLang(getActiveSlot()?.lang || '')
+  if (isToolPanelOpen() && frActive()) frRunFind(true)
   return true
 }
 
-function showSlotDeleteUndo(message) {
+function showSlotDeleteUndo(message, duration = 3500) {
   const bar = $('undo-bar')
   const msg = $('undo-msg')
   const btn = $('btn-undo')
@@ -563,37 +588,47 @@ function showSlotDeleteUndo(message) {
   undoBarTimer = setTimeout(() => {
     slotDeleteUndo = null
     hideUndo()
-  }, 3500)
+  }, duration)
 }
 
 function deleteSlotWithUndo(id, message = '已删除文本槽') {
-  const idx = slots.findIndex(s => s.id === id)
-  if (idx < 0 || slots.length <= 1) return false
+  return slots.length > 1 && removeSlots([id], { undoMessage: message }) > 0
+}
+
+function removeSlots(ids, { undoMessage, undoDuration } = {}) {
+  const removedIds = new Set(ids)
+  const removed = []
+  slots.forEach((slot, index) => {
+    if (removedIds.has(slot.id)) {
+      removed.push({ slot, index, history: slotHistory.get(slot.id), pinnedBounds: pinnedRecords.get(slot.id) })
+    }
+  })
+  if (!removed.length) return 0
   flushTyping()
-  if (id === activeId) {
-    const slot = getActiveSlot()
-    if (slot) slot.text = $('editor').value
-  }
-  const pinnedBounds = pinnedRecords.has(id) ? { ...pinnedRecords.get(id) } : null
-  const history = slotHistory.get(id)
-  slotDeleteUndo = {
-    slot: JSON.parse(JSON.stringify(slots[idx])),
-    index: idx,
+  getActiveSlot().text = $('editor').value
+  const replacement = removed.length === slots.length ? { id: nextSlotId(), name: '暂存1', text: '' } : null
+  slotDeleteUndo = undoMessage ? {
+    removed,
+    replacement,
     activeId,
     activePaneIndex,
     splitCols,
-    splitBindings: splitBindings.slice(0, 4),
-    pinnedBounds,
-    history: history ? JSON.parse(JSON.stringify(history)) : { undo: [], redo: [] }
+    splitBindings: splitBindings.slice()
+  } : null
+  for (const { slot, pinnedBounds } of removed) {
+    if (pinnedBounds) unpinSlot(slot.id, false)
+    slotHistory.delete(slot.id)
   }
-  if (pinnedRecords.has(id)) unpinSlot(id)
-  slots.splice(idx, 1)
-  splitBindings = splitBindings.map(slotId => slotId === id ? null : slotId)
-  slotHistory.delete(id)
-  if (activeId === id || !slots.some(s => s.id === activeId)) {
-    activeId = slots[Math.max(0, Math.min(idx, slots.length - 1))].id
-    activePaneIndex = Math.min(activePaneIndex, splitCols - 1)
-    splitBindings[activePaneIndex] = activeId
+  slots = slots.filter(slot => !removedIds.has(slot.id))
+  if (replacement) slots.push(replacement)
+  splitBindings = splitBindings.map(id => removedIds.has(id) ? null : id)
+  if (removedIds.has(activeId)) {
+    const index = removed.findIndex(entry => entry.slot.id === activeId)
+    const remainingBeforeActive = removed[index].index - index
+    activeId = slots[Math.min(remainingBeforeActive, slots.length - 1)].id
+    const pane = visiblePaneIndexForSlot(activeId)
+    if (pane >= 0) activePaneIndex = pane
+    else splitBindings[activePaneIndex] = activeId
     $('editor').value = getActiveSlot().text
     applyLang(getActiveSlot().lang || '')
   }
@@ -602,8 +637,9 @@ function deleteSlotWithUndo(id, message = '已删除文本槽') {
   renderSlots()
   renderEditorPanes()
   updateCount()
-  showSlotDeleteUndo(message)
-  return true
+  if (isToolPanelOpen() && frActive()) frRunFind(true)
+  if (undoMessage) showSlotDeleteUndo(undoMessage, undoDuration)
+  return removed.length
 }
 
 function removeEmptyActiveSlot(reason = '已移除空文本槽') {
@@ -648,30 +684,35 @@ function removeSlotAfterTodo(id) {
   renderEditorPanes()
 }
 
-function createSlotForPane(paneIndex, initial = {}) {
-  flushTyping()
-  const current = getActiveSlot()
-  if (current) current.text = $('editor').value
-  const id = nextSlotId()
-  slots.push({
-    id,
+function appendSlot(initial = {}) {
+  const slot = {
+    id: nextSlotId(),
     name: initial.name || nextDefaultSlotName(),
     text: initial.text || '',
     named: !!initial.named,
     lang: initial.lang || '',
     filename: initial.filename || ''
-  })
-  splitBindings[paneIndex] = id
+  }
+  slots.push(slot)
+  return slot
+}
+
+function createSlotForPane(paneIndex, initial = {}) {
+  flushTyping()
+  const current = getActiveSlot()
+  if (current) current.text = $('editor').value
+  const slot = appendSlot(initial)
+  splitBindings[paneIndex] = slot.id
   activePaneIndex = paneIndex
-  activeId = id
+  activeId = slot.id
   saveSlots()
   saveSplitLayout()
-  $('editor').value = initial.text || ''
+  $('editor').value = slot.text
   renderEditorPanes(true)
-  renderSlots()
+  renderSlots({ revealLatest: true })
   updateCount()
   hideUndo()
-  applyLang(initial.lang || '')
+  applyLang(slot.lang)
 }
 
 function addSlot() {
@@ -804,7 +845,7 @@ function togglePin(id) {
   renderSlots()
 }
 
-function unpinSlot(id) {
+function unpinSlot(id, refresh = true) {
   pinnedRecords.delete(id)
   savePinned()
   const win = pinnedWindows.get(id)
@@ -812,7 +853,7 @@ function unpinSlot(id) {
     try { win.webContents.executeJavaScript('window.close()') } catch {}
     pinnedWindows.delete(id)
   }
-  renderSlots()
+  if (refresh) renderSlots()
 }
 
 // 启动时把上次固定在桌面的悬浮便签重新打开
@@ -975,9 +1016,9 @@ function persistCurrentNow() {
 
 // ==================== 撤销 / 重做 ====================
 
-function getHistory() {
-  if (!slotHistory.has(activeId)) slotHistory.set(activeId, { undo: [], redo: [] })
-  return slotHistory.get(activeId)
+function getHistory(id = activeId) {
+  if (!slotHistory.has(id)) slotHistory.set(id, { undo: [], redo: [] })
+  return slotHistory.get(id)
 }
 
 function currentState() {
@@ -986,8 +1027,8 @@ function currentState() {
 }
 
 // 在修改内容前调用：记录修改前的状态，供 Ctrl+Z 恢复
-function pushUndo(state) {
-  const h = getHistory()
+function pushUndo(state, id = activeId) {
+  const h = getHistory(id)
   h.undo.push(state)
   if (h.undo.length > MAX_HISTORY) h.undo.shift()
   h.redo = []
@@ -1046,35 +1087,51 @@ function redo() {
   hideUndo()
 }
 
-async function applyOp(name, fn) {
+async function applyOp(name, fn, { wholeText = false } = {}) {
+  const slot = getActiveSlot()
+  const sourceTitle = slotTitle(slot)
+  const sourceLang = slot.lang
   const editor = $('editor')
-  const before = editor.value
-  const { selectionStart, selectionEnd } = editor
-  const hasSelection = selectionEnd > selectionStart
+  const state = currentState()
+  const { value: before, selectionStart, selectionEnd } = state
+  const hasSelection = !wholeText && selectionEnd > selectionStart
+  const input = hasSelection ? before.slice(selectionStart, selectionEnd) : before
   try {
+    const output = String(await fn(input))
+    if (output === input) return
+    const after = hasSelection ? before.slice(0, selectionStart) + output + before.slice(selectionEnd) : output
+    const isActive = getActiveSlot() === slot
+    const latestText = isActive ? editor.value : slot.text
+    const notify = !slotDeleteUndo || $('undo-bar').classList.contains('hidden')
+    if (!slots.includes(slot) || latestText !== before || (isActive && compareEditing)) {
+      appendSlot({ name: `${sourceTitle} · 处理结果`, named: true, text: after, lang: sourceLang })
+      saveSlots()
+      renderSlots({ revealLatest: true })
+      if (notify) showToast('原文本槽已变化，结果已存入新槽')
+      return
+    }
+    if (!isActive) {
+      pushUndo(state, slot.id)
+      slot.text = after
+      saveSlots()
+      renderSlots()
+      const pane = document.querySelector(`#editor-grid > .editor-pane[data-pane="${visiblePaneIndexForSlot(slot.id)}"]`)
+      updatePanePreview(pane, slot)
+      if (notify) showToast(`已应用到原文本槽：${sourceTitle}`)
+      return
+    }
+    flushTyping()
+    pushUndo(state)
+    editor.value = after
     if (hasSelection) {
-      const selected = before.slice(selectionStart, selectionEnd)
-      const replaced = await fn(selected)
-      if (replaced === selected) return
-      const after = before.slice(0, selectionStart) + replaced + before.slice(selectionEnd)
-      flushTyping()
-      pushUndo({ value: before, selectionStart, selectionEnd })
-      editor.value = after
       editor.focus()
-      editor.setSelectionRange(selectionStart, selectionStart + replaced.length)
-    } else {
-      const after = await fn(before)
-      if (after === before) return
-      flushTyping()
-      pushUndo({ value: before, selectionStart, selectionEnd })
-      editor.value = after
+      editor.setSelectionRange(selectionStart, selectionStart + output.length)
     }
     persistCurrent()
     updateCount()
-    if ($('lang-select').value === 'markdown') renderMarkdown()
-    if ($('lang-select').value === 'csv') renderCsv()
-    if ($('lang-select').value === 'html') renderHtml()
-    showUndo(name)
+    renderLangPanel($('lang-select').value)
+    if (isToolPanelOpen() && frActive()) frRunFind(true)
+    if (notify) showUndo(name)
   } catch (e) {
     showUndo(null, e.message)
   }
@@ -1179,7 +1236,7 @@ $('editor').addEventListener('input', () => {
 window.addEventListener('beforeunload', flushSlotsSave)
 
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Delete') return
+  if (e.key !== 'Delete' || e.target.closest?.('#slot-organizer')) return
   if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return
   if (e.target && e.target.closest && e.target.closest('input, textarea, select, [contenteditable="true"]')) return
   if (deleteSlotWithUndo(activeId, '已删除文本槽')) e.preventDefault()
@@ -1944,10 +2001,10 @@ document.querySelectorAll('.tool-tab-btn').forEach(btn => {
 // 拆分后 csv.js / sketch.js 在本文件之后加载；applyLang 可能触发 renderCsv，
 // 故把引导延到全部脚本解析完（DOMContentLoaded）再跑，确保相关函数已定义。
 function bootstrap() {
-  loadSlots()
+  loadSlots({ selectLatest: true })
   loadPinned()
   loadArchive()
-  renderSlots()
+  renderSlots({ revealLatest: true })
   initSlotsScroll()
   $('editor').value = getActiveSlot().text
   loadSplitLayout()

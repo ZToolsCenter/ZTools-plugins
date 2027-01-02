@@ -32,6 +32,7 @@
     isCalcOpen() ? closeCalcBoard() : openCalcBoard()
   })
   $('btn-calc-collapse').addEventListener('click', closeCalcBoard)
+  window.openCalcBoard = openCalcBoard
 
   // ---------- Tab 闂傚倷绀侀幉锛勬暜閹烘嚚娲晝閳ь剟鎮鹃悜钘夎摕闁靛闄勫▍鏍⒑閸撴彃浜栭柛搴㈠絻椤╁ジ濡搁埡鍌滃幐?/ 闂傚倷鐒﹂惇褰掑垂婵傚壊鏁嬬憸宥夋箒濠殿喗銇涢崑鎾绘煛?----------
   let activeTab = 'keypad'

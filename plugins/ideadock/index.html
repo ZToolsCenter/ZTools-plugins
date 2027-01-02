@@ -37,6 +37,9 @@
       <button class="btn-icon btn-add-slot-styled" id="btn-add-slot" title="新增暂存槽">
         <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
       </button>
+      <button type="button" class="btn-icon" id="btn-slot-organizer" title="整理文本槽" aria-label="整理文本槽" aria-haspopup="dialog">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      </button>
       <button class="btn-icon" id="btn-compare" title="文本对比">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="7" height="16" rx="1"/><rect x="14" y="4" width="7" height="16" rx="1"/><line x1="6" y1="9" x2="7" y2="9"/><line x1="17" y1="9" x2="18" y2="9"/></svg>
       </button>
@@ -1161,6 +1164,29 @@
     </div>
   </div>
 
+  <dialog id="slot-organizer" class="slot-organizer" aria-modal="true" aria-labelledby="slot-organizer-title">
+    <header class="slot-organizer-header">
+      <h2 id="slot-organizer-title">整理文本槽</h2>
+      <button type="button" class="btn-mini" id="slot-organizer-close">关闭</button>
+    </header>
+    <input type="search" id="slot-organizer-search" class="input-text" placeholder="搜索暂存和归档的标题或正文" aria-label="搜索标题或正文" autofocus>
+    <div class="slot-organizer-filters" id="slot-organizer-filters" role="group" aria-label="搜索范围">
+      <button type="button" class="btn-mini active" data-scope="all" aria-pressed="true">全部</button>
+      <button type="button" class="btn-mini" data-scope="slots" aria-pressed="false">暂存</button>
+      <button type="button" class="btn-mini" data-scope="archive" aria-pressed="false">归档</button>
+    </div>
+    <div class="slot-organizer-actions">
+      <span id="slot-organizer-count" role="status"></span>
+      <div class="slot-organizer-batch" id="slot-organizer-batch">
+        <button type="button" class="btn-mini" id="slot-organizer-select">全选当前暂存槽</button>
+        <button type="button" class="btn-mini" id="slot-organizer-archive">批量归档</button>
+        <button type="button" class="btn-mini slot-organizer-danger" id="slot-organizer-delete">批量删除</button>
+      </div>
+    </div>
+    <div class="slot-organizer-grid" id="slot-organizer-grid" tabindex="-1"></div>
+    <div class="slot-organizer-feedback" id="slot-organizer-feedback"></div>
+  </dialog>
+
   <!-- 设置弹窗 -->
   <div id="runtime-config-modal" style="display:none">
     <div class="modal-overlay" id="runtime-config-overlay"></div>
@@ -1473,6 +1499,7 @@
   <script src="compare.js"></script>
   <script src="workflow.js"></script>
   <script src="archive.js"></script>
+  <script src="slot-organizer.js"></script>
   <script src="todo.js"></script>
   <script src="run-panels.js"></script>
   <script src="markdown.js"></script>

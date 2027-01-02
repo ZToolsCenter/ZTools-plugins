@@ -84,22 +84,25 @@ function collectBackupItems() {
   flushTyping()
   const current = getActiveSlot()
   if (current) current.text = $('editor').value
+  loadArchive()
   const slotItems = slots
-    .filter(s => String(s.text || '').trim() !== '')
+    .filter(s => s.named || String(s.text || '') !== '')
     .map((s, i) => ({
-      name: (s.named && s.name) ? s.name : `暂存${i + 1}`,
+      source: 'slot',
+      name: s.name || `暂存${i + 1}`,
+      named: !!s.named,
       filename: s.filename || '',
       text: s.text || '',
       lang: s.lang || ''
     }))
-  const archivedItems = archiveList
-    .filter(a => String(a.text || '').trim() !== '')
-    .map((a, i) => ({
-      name: a.name || `归档${i + 1}`,
-      filename: a.filename || '',
-      text: a.text || '',
-      lang: a.lang || ''
-    }))
+  const archivedItems = archiveList.map((a, i) => ({
+    source: 'archive',
+    name: a.name || `归档${i + 1}`,
+    filename: a.filename || '',
+    text: a.text || '',
+    lang: a.lang || '',
+    time: a.time
+  }))
   return [...slotItems, ...archivedItems]
 }
 

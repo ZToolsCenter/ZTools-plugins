@@ -91,14 +91,10 @@ function quickAddToArchive() {
     return
   }
   const name = (titleEl.value || '').trim() || quickAddArchiveTitle(text)
-  const item = { id: Date.now(), name, text, lang: '', filename: '', time: Date.now() }
-  archiveList.unshift(item)
-  if (archiveList.length > 50) archiveList.pop()
-  saveArchive()
+  if (!addArchiveEntries([{ name, text, lang: '', filename: '' }])) return
   titleEl.value = ''
   contentEl.value = ''
   renderQuickList($('quick-input-search').value)
-  if (typeof isResourceOpen === 'function' && isResourceOpen() && storeGet(RESOURCE_TAB_KEY) === 'archive') renderArchive()
   showToast('已新增到归档：' + name)
   contentEl.focus()
 }
@@ -175,19 +171,38 @@ if (window.ideadockHost.supports('onPluginEnter')) {
     // single 模式下窗口复用、脚本不会重新执行，每次进入时重新读取暂存槽数据，
     // 这样 MCP 工具在窗口隐藏期间写入的内容也能反映到界面上
     flushTyping()
-    loadSlots()
+    loadSlots({ selectLatest: true })
     loadPinned()
-    renderSlots()
-    $('editor').value = getActiveSlot().text
+    renderSlots({ revealLatest: true })
+    const slot = getActiveSlot()
+    const editor = $('editor')
+    const editorFocused = document.activeElement === editor
+    editor.value = slot.text
+    loadSplitLayout()
+    renderEditorPanes(editorFocused)
     updateCount()
+    applyLang(slot.lang || '')
+    if (isToolPanelOpen() && frActive()) frRunFind(true)
     hideUndo()
     closeQuickInput() // 清掉可能残留的快捷输入浮层
+    $('slot-organizer').close()
 
     // 每次进入插件时补一次剪贴板同步，防止隐藏期间限流漏捕
     if (window.syncClipboardOnce) window.syncClipboardOnce()
 
     // 快捷输入：匹配命名槽标题粘贴，不落入下面的通用 over 处理
     if (window.checkDueTodos) window.checkDueTodos()
+
+    // 计算器 / 画板：宿主功能入口直达，用户可在 uTools、ZTools 设置里为其绑定全局快捷键
+    if (code === 'open-calc') {
+      if (typeof window.openCalcBoard === 'function') window.openCalcBoard()
+      return
+    }
+
+    if (code === 'open-sketch') {
+      if (typeof window.openSketchBoard === 'function') window.openSketchBoard()
+      return
+    }
 
     if (code === 'quick-input') {
       const raw = typeof payload === 'string' ? payload : (payload && payload.data) || ''

@@ -6,6 +6,7 @@ const path = require('path')
 const crypto = require('crypto')
 
 const MAX_TEXT_FILE_BYTES = 5 * 1024 * 1024
+const BACKUP_MANIFEST = '.ideadock-backup.json'
 
 // ==================== 剪贴板历史（本机持久化，不走同步库） ====================
 // 全局用户目录下带 ideadock 标识，避免污染 home 根目录
@@ -128,16 +129,49 @@ function postBackupAsset(filePath) {
 
 function restoreMarkdownAssets(text, baseDir) {
   const assetsDir = path.join(baseDir, 'assets')
-  if (!fs.existsSync(assetsDir) || !fs.statSync(assetsDir).isDirectory()) return text
+  if (!fs.existsSync(assetsDir) || !fs.lstatSync(assetsDir).isDirectory()) return text
   let out = text
-  const files = fs.readdirSync(assetsDir).filter(name => fs.statSync(path.join(assetsDir, name)).isFile())
-  files.forEach(name => {
+  const files = fs.readdirSync(assetsDir, { withFileTypes: true })
+  files.forEach(entry => {
+    const { name } = entry
+    const assetPath = 'assets/' + name
+    if (!entry.isFile() || !out.includes(assetPath)) return
     const id = postBackupAsset(path.join(assetsDir, name))
     if (!id) return
-    const assetPath = `assets/${name}`
     out = out.split(assetPath).join(`img://${id}`)
   })
   return out
+}
+
+function readBackupManifest(dir) {
+  const manifestPath = path.join(dir, BACKUP_MANIFEST)
+  if (!fs.existsSync(manifestPath)) return null
+  if (!fs.lstatSync(manifestPath).isFile()) throw new Error('备份清单无效')
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
+  if (manifest?.version !== 1 || !Array.isArray(manifest.entries)) throw new Error('备份清单不完整或版本不受支持')
+  const root = fs.realpathSync(dir)
+  return manifest.entries.map(entry => {
+    if (!entry || !['slot', 'archive'].includes(entry.source) || typeof entry.file !== 'string' ||
+        !entry.file || path.isAbsolute(entry.file)) throw new Error('备份条目无效')
+    const document = fs.realpathSync(path.resolve(root, entry.file))
+    const relative = path.relative(root, document)
+    if (!relative || relative.startsWith('..' + path.sep) || relative === '..' ||
+        path.isAbsolute(relative) || relative === BACKUP_MANIFEST || !fs.statSync(document).isFile()) {
+      throw new Error('备份文件路径无效')
+    }
+    let text = fs.readFileSync(document, manifest.encoding === 'utf16le' ? 'utf16le' : 'utf8')
+    if (manifest.encoding === 'utf16le' || manifest.encoding === 'utf8bom') text = text.replace(/^\uFEFF/, '')
+    if (entry.bundle === true) text = restoreMarkdownAssets(text, path.dirname(document))
+    return {
+      source: entry.source,
+      name: typeof entry.name === 'string' ? entry.name : '',
+      named: entry.named === true,
+      filename: typeof entry.filename === 'string' ? entry.filename : '',
+      lang: typeof entry.lang === 'string' ? entry.lang : '',
+      time: Number.isFinite(entry.time) ? entry.time : undefined,
+      text
+    }
+  })
 }
 
 window.textTool = {
@@ -459,6 +493,8 @@ window.textTool = {
   importBackup(dir) {
     try {
       if (!dir || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return { ok: false, error: '备份目录不存在' }
+      const manifestItems = readBackupManifest(dir)
+      if (manifestItems) return { ok: true, items: manifestItems }
       const supported = new Set(['txt', 'md', 'markdown', 'json', 'yaml', 'yml', 'py', 'js', 'mjs', 'cjs', 'html', 'htm', 'css', 'csv', 'xml', 'log'])
       const items = []
       const readDoc = (filePath, bundleDir) => {
@@ -572,7 +608,7 @@ window.textTool = {
         }
       }
       const res = this.saveFile(out, path.join(container, `${clean}.md`), { encoding, eol })
-      return res.ok ? { ok: true, path: container, images: written } : res
+      return res.ok ? { ok: true, path: container, documentPath: res.path, images: written } : res
     } catch (e) {
       return { ok: false, error: e.message }
     }
@@ -587,27 +623,41 @@ window.textTool = {
       let i = 1
       while (fs.existsSync(root)) { root = path.join(dir, `ideadoc-${backupTimestamp()}(${i})`); i++ }
       fs.mkdirSync(root, { recursive: true })
+      const manifestPath = path.join(root, BACKUP_MANIFEST)
+      fs.writeFileSync(manifestPath, JSON.stringify({ version: 1 }), { flag: 'wx' })
 
       let files = 0
       let bundles = 0
       let images = 0
-      list.forEach((item, index) => {
+      const entries = list.map((item, index) => {
         const text = String(item.text || '')
-        if (!text) return
         const { base, ext } = splitBackupName(item, index)
         const isImageMd = (item.lang === 'markdown' || ext.toLowerCase() === 'md' || ext.toLowerCase() === 'markdown') && /img:\/\//.test(text)
-        if (isImageMd && this.exportMarkdown) {
+        let documentPath
+        if (isImageMd) {
           const res = this.exportMarkdown(text, root, base, { encoding, eol })
           if (!res.ok) throw new Error(res.error || `导出失败：${base}`)
+          documentPath = res.documentPath
           bundles++
           images += res.images || 0
         } else {
-          const savePath = this.uniqueSavePath(root, base, ext)
-          const res = this.saveFile(text, savePath, { encoding, eol })
+          documentPath = this.uniqueSavePath(root, base, ext)
+          const res = this.saveFile(text, documentPath, { encoding, eol })
           if (!res.ok) throw new Error(res.error || `导出失败：${base}`)
           files++
         }
+        return {
+          file: path.relative(root, documentPath).split(path.sep).join('/'),
+          bundle: isImageMd,
+          source: item.source === 'slot' ? 'slot' : 'archive',
+          name: item.name,
+          named: item.named,
+          filename: item.filename,
+          lang: item.lang,
+          time: item.time
+        }
       })
+      fs.writeFileSync(manifestPath, JSON.stringify({ version: 1, encoding, entries }, null, 2), 'utf8')
       return { ok: true, path: root, files, bundles, images }
     } catch (e) {
       return { ok: false, error: e.message }

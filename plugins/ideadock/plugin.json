@@ -3,7 +3,7 @@
   "title": "IdeaDock 闪念文本工坊",
   "description": "灵感闪现、文字临时落脚的桌面工坊。提供多槽位暂存、文本处理、对比、工作流、桌面便签等功能。",
   "author": "kang",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "logo": "logo.png",
   "main": "index.html",
   "preload": "preload.js",
@@ -49,6 +49,18 @@
       "explain": "把选中文字存入新暂存槽并钉到桌面",
       "icon": "logo.png",
       "cmds": [{ "type": "over", "label": "存入文本并钉到桌面" }]
+    },
+    {
+      "code": "open-calc",
+      "explain": "打开计算器与函数绘图",
+      "icon": "logo.png",
+      "cmds": ["ideadock-calc"]
+    },
+    {
+      "code": "open-sketch",
+      "explain": "打开临时画板",
+      "icon": "logo.png",
+      "cmds": ["ideadock-sketch"]
     }
   ],
   "platform": ["darwin", "win32", "linux"]
