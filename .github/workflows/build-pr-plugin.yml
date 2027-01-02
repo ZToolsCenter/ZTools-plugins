@@ -168,7 +168,7 @@ jobs:
           mkdir -p release
 
           node --input-type=module <<'NODE'
-          import { appendFileSync, writeFileSync } from 'node:fs'
+          import { appendFileSync, statSync, writeFileSync } from 'node:fs'
 
           const token = process.env.GH_TOKEN
           const repository = process.env.REPOSITORY
@@ -198,11 +198,18 @@ jobs:
             }
           }
 
-          const changedPlugins = [...new Set(
+          const affectedPlugins = [...new Set(
             files
               .map(file => file.match(/^plugins\/([^/]+)\//)?.[1])
               .filter(Boolean),
           )].sort()
+
+          // 删除部分文件仍需构建，仅跳过合并后整个目录已移除的插件。
+          const changedPlugins = affectedPlugins.filter(name => {
+            if (statSync(`plugins/${name}`, { throwIfNoEntry: false })?.isDirectory()) return true
+            console.log(`Skipping deleted plugin: ${name}`)
+            return false
+          })
 
           const hasChanges = changedPlugins.length > 0
           const buildInfo = {
@@ -219,7 +226,7 @@ jobs:
           if (hasChanges) {
             console.log(`Changed plugins: ${changedPlugins.join(', ')}`)
           } else {
-            console.log('No plugin changes detected.')
+            console.log('No plugins to build.')
           }
           NODE
 
